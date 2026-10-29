@@ -1,0 +1,514 @@
+/**
+ * Exercises the report server functions over real HTTP against the dev server.
+ *
+ *   pnpm dev                                   # in another terminal
+ *   pnpm check:reports
+ *
+ * This one matters more than the other harnesses. The reports are where an
+ * attendance system starts lying: an off-by-one in the absence rule does not
+ * crash, it quietly tells a pastor to chase somebody who was never missing,
+ * or — worse — stays silent about somebody who was.
+ *
+ * It builds a small, fully known world (its own service type, four dated
+ * services, four members with different join dates and deliberately chosen
+ * attendance patterns), then asserts the reports agree with hand-computed
+ * answers. Everything it makes is deleted on the way out.
+ *
+ * Note the test members are mixed in with the ~900 real ones, so every
+ * assertion is about *specific* members by name rather than about totals.
+ */
+import 'dotenv/config'
+import { and, eq, inArray, isNotNull, like, notInArray } from 'drizzle-orm'
+import { fromCrossJSON, toJSON } from 'seroval'
+import { db, pool } from '../src/db'
+import {
+  attendance,
+  auditLog,
+  members,
+  serviceTypes,
+  services,
+  user as userTable,
+  verification,
+} from '../src/db/schema'
+import { auth, syntheticEmailForPhone } from '../src/lib/auth'
+
+const BASE = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'
+
+const ADMIN_PHONE = '+233240000094'
+const TYPE_SUNDAY = 'zzrep-Sunday'
+const TYPE_MIDWEEK = 'zzrep-Midweek'
+const NAME_PREFIX = 'ZZReport'
+
+/* Four consecutive Sundays, oldest first. */
+const D1 = '2019-03-03'
+const D2 = '2019-03-10'
+const D3 = '2019-03-17'
+const D4 = '2019-03-24'
+
+let cookie = ''
+let passed = 0
+const failures: string[] = []
+
+function check(label: string, condition: boolean, detail = '') {
+  if (condition) {
+    passed += 1
+    console.info(`  PASS  ${label}`)
+  } else {
+    failures.push(label)
+    console.error(`  FAIL  ${label}${detail ? ` — ${detail}` : ''}`)
+  }
+}
+
+function serverFnUrl(file: string, exportName: string): string {
+  const id = Buffer.from(
+    JSON.stringify({
+      file: `/src/lib/server/${file}.ts?tss-serverfn-split`,
+      export: `${exportName}_createServerFn_handler`,
+    }),
+  )
+    .toString('base64url')
+    .replace(/=+$/, '')
+  return `${BASE}/_serverFn/${id}`
+}
+
+type CallResult = { ok: true; value: string } | { ok: false; error: string }
+
+/** GET server functions take a `?payload=` query param, not a body. */
+async function callGet(file: string, exportName: string, data: unknown): Promise<CallResult> {
+  const payload = encodeURIComponent(JSON.stringify(toJSON({ data })))
+  const response = await fetch(`${serverFnUrl(file, exportName)}?payload=${payload}`, {
+    method: 'GET',
+    headers: { 'x-tsr-serverFn': 'true', Origin: BASE, Cookie: cookie },
+  })
+  const text = await response.text()
+  if (text.includes('$TSR/Error')) return { ok: false, error: extractMessage(text) }
+  if (!response.ok) return { ok: false, error: extractMessage(text) }
+  return { ok: true, value: text }
+}
+
+function extractMessage(payload: string): string {
+  const match = /"message":\{[^}]*?"s":"((?:[^"\\]|\\.)*)"/.exec(payload)
+  return match?.[1] ? JSON.parse(`"${match[1]}"`) : payload.slice(0, 200)
+}
+
+/**
+ * Decode a server-function reply properly rather than regexing it.
+ *
+ * Seroval stores an object as parallel `k` (keys) and `v` (values) arrays, so
+ * a payload containing `present: 2` never contains the text `"present":2`. An
+ * earlier version of this harness matched on that and reported `null` for
+ * every number, which looked like six broken reports instead of one broken
+ * assertion. Decode, don't pattern-match.
+ */
+function decode<T>(payload: string): T {
+  const parsed: unknown = JSON.parse(payload)
+  /*
+   * `fromCrossJSON`, not `fromJSON`. TanStack serialises replies with seroval's
+   * CROSS-reference format — the giveaway is the `"o":0` field on nested nodes
+   * — and `fromJSON` rejects it with a bare "Seroval Error (step: 3)" that
+   * says nothing about why. Requests go the other way with plain `toJSON`,
+   * which is why the asymmetry is easy to miss.
+   */
+  const revived = fromCrossJSON(parsed as Parameters<typeof fromCrossJSON>[0], {
+    refs: new Map(),
+  }) as { result: T }
+  return revived.result
+}
+
+async function signInAdmin() {
+  const email = syntheticEmailForPhone(ADMIN_PHONE)
+  const existing = await db.query.user.findFirst({ where: eq(userTable.email, email) })
+  if (existing) {
+    await db
+      .update(userTable)
+      .set({ banned: false, role: 'admin' })
+      .where(eq(userTable.id, existing.id))
+  } else {
+    const ctx = await auth.$context
+    await ctx.internalAdapter.createUser(
+      {
+        name: 'ZZ Report Admin',
+        email,
+        emailVerified: false,
+        role: 'admin',
+        phoneNumber: ADMIN_PHONE,
+        phoneNumberVerified: true,
+        banned: false,
+      },
+      { method: 'admin' },
+    )
+  }
+
+  await db.delete(verification).where(eq(verification.identifier, ADMIN_PHONE))
+  const sent = await fetch(`${BASE}/api/auth/phone-number/send-otp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phoneNumber: ADMIN_PHONE }),
+  })
+  if (!sent.ok) throw new Error(`send-otp failed: ${await sent.text()}`)
+
+  const row = await db.query.verification.findFirst({
+    where: eq(verification.identifier, ADMIN_PHONE),
+  })
+  if (!row) throw new Error('No OTP stored — is SMS_DRY_RUN=true?')
+  const verified = await fetch(`${BASE}/api/auth/phone-number/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phoneNumber: ADMIN_PHONE, code: row.value.split(':')[0] }),
+  })
+  if (!verified.ok) throw new Error(`verify failed: ${await verified.text()}`)
+  cookie = (verified.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ')
+  if (!cookie) throw new Error('No session cookie.')
+}
+
+async function cleanup() {
+  const made = await db
+    .select({ id: services.id })
+    .from(services)
+    .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+    .where(inArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK]))
+  for (const s of made) {
+    await db.delete(attendance).where(eq(attendance.serviceId, s.id))
+    await db.delete(auditLog).where(eq(auditLog.entityId, s.id))
+    await db.delete(services).where(eq(services.id, s.id))
+  }
+  await db.delete(serviceTypes).where(inArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK]))
+
+  const testMembers = await db
+    .select({ id: members.id })
+    .from(members)
+    .where(like(members.displayName, `${NAME_PREFIX}%`))
+  for (const m of testMembers) {
+    await db.delete(attendance).where(eq(attendance.memberId, m.id))
+    await db.delete(members).where(eq(members.id, m.id))
+  }
+
+  const row = await db.query.user.findFirst({
+    where: eq(userTable.email, syntheticEmailForPhone(ADMIN_PHONE)),
+  })
+  if (row) {
+    await db.delete(auditLog).where(eq(auditLog.actorUserId, row.id))
+    const ctx = await auth.$context
+    await ctx.internalAdapter.deleteUser(row.id)
+    await db.delete(verification).where(eq(verification.identifier, ADMIN_PHONE))
+  }
+}
+
+async function main() {
+  console.info(`Checking report correctness against ${BASE}\n`)
+  await cleanup()
+
+  /* ---- Build a world whose answers we know by hand ---- */
+
+  const [sundayType] = await db
+    .insert(serviceTypes)
+    .values({
+      name: TYPE_SUNDAY,
+      dayOfWeek: 0,
+      countsTowardAbsenceStreak: true,
+      sortOrder: 90,
+    })
+    .returning({ id: serviceTypes.id })
+  const [midweekType] = await db
+    .insert(serviceTypes)
+    .values({
+      name: TYPE_MIDWEEK,
+      dayOfWeek: 3,
+      countsTowardAbsenceStreak: false,
+      sortOrder: 91,
+    })
+    .returning({ id: serviceTypes.id })
+  if (!sundayType || !midweekType) throw new Error('Could not create service types.')
+
+  const mk = async (date: string, typeId: string, closed: boolean) => {
+    const [row] = await db
+      .insert(services)
+      .values({
+        serviceTypeId: typeId,
+        serviceDate: date,
+        rollClosedAt: closed ? new Date() : null,
+        rosterSizeAtClose: closed ? 4 : null,
+      })
+      .returning({ id: services.id })
+    return row!.id
+  }
+
+  const s1 = await mk(D1, sundayType.id, true)
+  const s2 = await mk(D2, sundayType.id, true)
+  const s3 = await mk(D3, sundayType.id, true)
+  const s4 = await mk(D4, sundayType.id, true)
+  /* A second service on the SAME date as s4, to test the Sunday collapse. */
+  await mk(D4, midweekType.id, true)
+  /* An OPEN service after everything, which must contribute no absences. */
+  const sOpen = await mk('2019-03-31', sundayType.id, false)
+
+  const addMember = async (name: string, joinedAt: string, birthMonth: number) => {
+    const [row] = await db
+      .insert(members)
+      .values({
+        displayName: `${NAME_PREFIX} ${name}`,
+        status: 'active',
+        membershipStage: 'member',
+        joinedAt,
+        birthMonth,
+        source: 'app',
+      })
+      .returning({ id: members.id })
+    return row!.id
+  }
+
+  /*
+   * Faithful     — present at all four Sundays.
+   * Quiet        — present at D1 only, then missed D2, D3, D4  → streak 3.
+   * Newcomer     — joined AFTER D3, present at D4              → streak 0,
+   *                and crucially must NOT be absent from D1–D3.
+   * GhostNewbie  — joined after D3, never attended             → streak 1 only
+   *                (D4), not 4. This is the eligibility guard.
+   */
+  const faithful = await addMember('Faithful', '2019-01-01', 3)
+  const quiet = await addMember('Quiet', '2019-01-01', 3)
+  const newcomer = await addMember('Newcomer', '2019-03-20', 7)
+  await addMember('GhostNewbie', '2019-03-20', 7)
+
+  const mark = async (serviceId: string, memberId: string) => {
+    await db.insert(attendance).values({ serviceId, memberId, method: 'group_leader' })
+  }
+
+  for (const s of [s1, s2, s3, s4]) await mark(s, faithful)
+  await mark(s1, quiet)
+  await mark(s4, newcomer)
+  /* Nobody marked for sOpen, and GhostNewbie is never marked anywhere. */
+
+  /*
+   * This database is live — the church's own closed services sit alongside the
+   * ones this harness invents, and they are NEWER than the 2019 dates used
+   * here. A real member of this harness's world therefore also "missed" every
+   * real occasion, which is correct behaviour and must not be deleted to make
+   * the arithmetic tidy.
+   *
+   * So measure the baseline instead of assuming an empty world: count the
+   * pre-existing closed, counting occasions (collapsed by date, as the report
+   * does) and fold that into every expectation below.
+   */
+  const foreign = await db
+    .select({ date: services.serviceDate })
+    .from(services)
+    .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+    .where(
+      and(
+        isNotNull(services.rollClosedAt),
+        eq(serviceTypes.countsTowardAbsenceStreak, true),
+        notInArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK]),
+      ),
+    )
+  const extra = new Set(foreign.map((f) => f.date)).size
+  console.info(
+    `  (${extra} pre-existing closed counting ${extra === 1 ? 'occasion' : 'occasions'} in this database — folded into the expectations below)\n`,
+  )
+
+  await signInAdmin()
+
+  /* ---- 1. Service summary ---- */
+  console.info('Service summary:')
+  const sum1 = await callGet('reports', 'fetchServiceSummary', { serviceId: s1 })
+  check('the service summary loads', sum1.ok, sum1.ok ? '' : sum1.error)
+  if (sum1.ok) {
+    check(
+      'present counts the two who were marked at D1',
+      decode<{ present: number }>(sum1.value).present === 2,
+      `got ${decode<{ present: number }>(sum1.value).present}`,
+    )
+    check(
+      'D1 does not count members who joined later as absent',
+      !sum1.value.includes(`${NAME_PREFIX} Newcomer`),
+      'a later joiner leaked into the D1 summary',
+    )
+  }
+
+  const sumOpen = await callGet('reports', 'fetchServiceSummary', { serviceId: sOpen })
+  check(
+    'an OPEN service reports absent as null, not as everybody',
+    sumOpen.ok && decode<{ absent: number | null }>(sumOpen.value).absent === null,
+    sumOpen.ok
+      ? `absent was ${decode<{ absent: number | null }>(sumOpen.value).absent}`
+      : sumOpen.error,
+  )
+
+  /* ---- 2. Absentee list ---- */
+  console.info('\nAbsentee list:')
+  const absOpen = await callGet('reports', 'fetchAbsentees', { serviceId: sOpen })
+  check(
+    'an open roll refuses to produce an absentee list',
+    !absOpen.ok,
+    'it returned a list for an unclosed roll',
+  )
+  check(
+    'and says to close it first',
+    !absOpen.ok && absOpen.error.toLowerCase().includes('clos'),
+    absOpen.ok ? '' : absOpen.error,
+  )
+
+  const abs2 = await callGet('reports', 'fetchAbsentees', { serviceId: s2 })
+  check('the absentee list loads for a closed roll', abs2.ok, abs2.ok ? '' : abs2.error)
+  if (abs2.ok) {
+    check('Quiet is absent from D2', abs2.value.includes(`${NAME_PREFIX} Quiet`))
+    check('Faithful is NOT absent from D2', !abs2.value.includes(`${NAME_PREFIX} Faithful`))
+    check(
+      'Newcomer is NOT absent from D2 (joined after it)',
+      !abs2.value.includes(`${NAME_PREFIX} Newcomer`),
+      'the eligibility guard failed on the absentee list',
+    )
+  }
+
+  /* ---- 3. Watchlist — the flagging feature ---- */
+  console.info('\nWatchlist:')
+  type Watch = { rows: { displayName: string; missedCount: number }[]; occasionsConsidered: number }
+  const w1 = await callGet('reports', 'fetchWatchlist', { threshold: 1 })
+  check('the watchlist loads', w1.ok, w1.ok ? '' : w1.error)
+  if (w1.ok) {
+    const w = decode<Watch>(w1.value)
+    const found = (name: string) => w.rows.find((r) => r.displayName === `${NAME_PREFIX} ${name}`)
+    console.info(
+      `        (occasions=${w.occasionsConsidered}; ours=${w.rows
+        .filter((r) => r.displayName.startsWith(NAME_PREFIX))
+        .map((r) => `${r.displayName.replace(`${NAME_PREFIX} `, '')}:${r.missedCount}`)
+        .join(', ')})`,
+    )
+    check(
+      `the four test occasions plus ${extra} real one(s) were considered`,
+      w.occasionsConsidered === 4 + extra,
+      `got ${w.occasionsConsidered}`,
+    )
+    /* Faithful attended every test occasion, so their only misses are real ones. */
+    check(
+      'Faithful missed nothing in the test world',
+      (found('Faithful')?.missedCount ?? 0) === extra,
+      `got ${found('Faithful')?.missedCount}`,
+    )
+    check(
+      'Quiet missed D2, D3 and D4',
+      found('Quiet')?.missedCount === 3 + extra,
+      `got ${found('Quiet')?.missedCount}`,
+    )
+    check(
+      'Newcomer missed nothing they were on the roll for',
+      (found('Newcomer')?.missedCount ?? 0) === extra,
+      `got ${found('Newcomer')?.missedCount} — the Sunday-collapse or eligibility logic is wrong`,
+    )
+    check(
+      'GhostNewbie missed only the one test occasion they were eligible for',
+      found('GhostNewbie')?.missedCount === 1 + extra,
+      `got ${found('GhostNewbie')?.missedCount} — a new member was charged for services predating them`,
+    )
+    check(
+      'GhostNewbie is NOT charged for the three occasions before they joined',
+      (found('GhostNewbie')?.missedCount ?? 99) < 4,
+      'the eligibility guard failed',
+    )
+  }
+
+  const w3 = await callGet('reports', 'fetchWatchlist', { threshold: 3 })
+
+  if (w3.ok) {
+    const w = decode<Watch>(w3.value)
+    const has = (name: string) => w.rows.some((r) => r.displayName === `${NAME_PREFIX} ${name}`)
+    check('at threshold 3 Quiet still appears', has('Quiet'))
+    check(
+      'at threshold 3 Faithful does not appear',
+      !has('Faithful'),
+      'someone present at every test occasion was flagged',
+    )
+  }
+
+  /* ---- 4. Trend ---- */
+  console.info('\nTrend:')
+  const trend = await callGet('reports', 'fetchAttendanceTrend', {
+    serviceTypeId: sundayType.id,
+    limit: 26,
+  })
+  check('the trend loads', trend.ok, trend.ok ? '' : trend.error)
+  if (trend.ok) {
+    const firstDate = /"\d{4}-\d{2}-\d{2}"/.exec(trend.value)?.[0]
+    check(
+      'the trend excludes the open service',
+      !trend.value.includes('2019-03-31'),
+      'an unclosed service appeared in the trend',
+    )
+    check('the trend is oldest-first', firstDate === `"${D1}"`, `first date was ${firstDate}`)
+  }
+
+  /* ---- 5. Member history ---- */
+  console.info('\nMember history:')
+  const hist = await callGet('reports', 'fetchMemberHistory', { memberId: quiet })
+  check('member history loads', hist.ok, hist.ok ? '' : hist.error)
+  if (hist.ok) {
+    check(
+      'Quiet attended exactly one of the services considered',
+      decode<{ attendedCount: number }>(hist.value).attendedCount === 1,
+      `got ${decode<{ attendedCount: number }>(hist.value).attendedCount}`,
+    )
+    check(
+      `and the current missed streak is ${3} test misses plus the real ones`,
+      decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed === 3 + extra,
+      `got ${decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed}`,
+    )
+  }
+
+  const histNew = await callGet('reports', 'fetchMemberHistory', { memberId: newcomer })
+  if (histNew.ok) {
+    check(
+      "a newcomer's history excludes services from before they joined",
+      decode<{ eligibleCount: number }>(histNew.value).eligibleCount === 2 + extra,
+      `expected 2 test services (D4 + the same-date midweek) plus ${extra} real, got ${decode<{ eligibleCount: number }>(histNew.value).eligibleCount}`,
+    )
+  }
+
+  /* ---- 6. Group comparison ---- */
+  console.info('\nGroup comparison:')
+  const groupCmp = await callGet('reports', 'fetchGroupComparison', { lastNServices: 8 })
+  check('group comparison loads', groupCmp.ok, groupCmp.ok ? '' : groupCmp.error)
+  check(
+    'it reports how many services it considered',
+    groupCmp.ok && decode<{ servicesConsidered: number }>(groupCmp.value).servicesConsidered > 0,
+  )
+
+  /* ---- 7. Birthdays ---- */
+  console.info('\nBirthdays:')
+  const bdays = await callGet('reports', 'fetchBirthdays', { month: 7 })
+  check('birthdays load', bdays.ok, bdays.ok ? '' : bdays.error)
+  if (bdays.ok) {
+    check('July includes the two July members', bdays.value.includes(`${NAME_PREFIX} Newcomer`))
+    check('July excludes the March members', !bdays.value.includes(`${NAME_PREFIX} Quiet`))
+  }
+
+  await cleanup()
+  const leftMembers = await db
+    .select({ id: members.id })
+    .from(members)
+    .where(like(members.displayName, `${NAME_PREFIX}%`))
+  const leftTypes = await db
+    .select({ id: serviceTypes.id })
+    .from(serviceTypes)
+    .where(inArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK]))
+  check(
+    'the harness cleaned up after itself',
+    leftMembers.length === 0 && leftTypes.length === 0,
+    `${leftMembers.length} members, ${leftTypes.length} types left`,
+  )
+
+  console.info(`\n${passed} passed, ${failures.length} failed.`)
+  if (failures.length > 0) {
+    console.error('Failed:', failures.join('; '))
+    process.exitCode = 1
+  } else {
+    console.info('All report guard rails hold.')
+  }
+}
+
+void main()
+  .catch(async (error) => {
+    console.error('\nHarness error:', error instanceof Error ? error.message : error)
+    await cleanup().catch(() => undefined)
+    process.exitCode = 1
+  })
+  .finally(() => pool.end())

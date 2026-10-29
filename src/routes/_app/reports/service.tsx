@@ -1,0 +1,268 @@
+/**
+ * Service summary and absentee list for one gathering.
+ *
+ * The door headcount comparison is the point of this screen. "412 present" on
+ * its own is unfalsifiable; "412 named against 480 counted at the door" says
+ * the rolls are 86% complete and that 68 people walked in unrecorded. That gap
+ * is the only honest measure of whether these numbers can be trusted at all.
+ */
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
+import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
+import { ChevronLeft } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { formatServiceDate } from '@/lib/dates'
+import { formatPhoneForDisplay } from '@/lib/phone'
+import { servicesQueryOptions } from '@/lib/server/attendance'
+import { absenteesQueryOptions, serviceSummaryQueryOptions } from '@/lib/server/reports'
+import { z } from 'zod'
+
+const searchSchema = z.object({ serviceId: z.string().uuid().optional() })
+
+export const Route = createFileRoute('/_app/reports/service')({
+  validateSearch: searchSchema,
+  loaderDeps: ({ search }) => ({ serviceId: search.serviceId }),
+  loader: async ({ context, deps }) => {
+    const list = await context.queryClient.query(servicesQueryOptions)
+    const chosen = deps.serviceId ?? list.services.find((s) => s.closedAt)?.id
+    if (chosen) {
+      await context.queryClient.query(serviceSummaryQueryOptions(chosen))
+    }
+    return { chosen: chosen ?? null }
+  },
+  component: ServiceReportPage,
+})
+
+function percent(value: number | null): string {
+  return value === null ? '—' : `${Math.round(value * 100)}%`
+}
+
+function ServiceReportPage() {
+  const { chosen } = Route.useLoaderData()
+  const navigate = useNavigate({ from: Route.fullPath })
+  const { data: list } = useSuspenseQuery(servicesQueryOptions)
+
+  const closed = list.services.filter((s) => s.closedAt)
+
+  if (!chosen) {
+    return (
+      <div className="mx-auto w-full max-w-3xl">
+        <Button asChild variant="ghost" size="sm" className="-ml-2">
+          <Link to="/reports">
+            <ChevronLeft className="size-4" />
+            Reports
+          </Link>
+        </Button>
+        <h1 className="mt-4 font-display text-3xl font-light">Service summary</h1>
+        <p className="mt-6 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
+          No gathering has been closed yet, so there is nothing to summarise. Take attendance and
+          press &ldquo;Done — close attendance&rdquo; first.
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-4xl">
+      <Button asChild variant="ghost" size="sm" className="-ml-2">
+        <Link to="/reports">
+          <ChevronLeft className="size-4" />
+          Reports
+        </Link>
+      </Button>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-display text-3xl font-light">Service summary</h1>
+        <Select value={chosen} onValueChange={(v) => navigate({ search: { serviceId: v } })}>
+          <SelectTrigger className="h-10 w-full sm:w-72">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {closed.map((s) => (
+              <SelectItem key={s.id} value={s.id}>
+                {s.typeName} · {formatServiceDate(s.date)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <Summary serviceId={chosen} />
+      <Absentees serviceId={chosen} />
+    </div>
+  )
+}
+
+function Summary({ serviceId }: { serviceId: string }) {
+  const { data } = useSuspenseQuery(serviceSummaryQueryOptions(serviceId))
+
+  const completeness =
+    data.service.doorHeadcount && data.service.doorHeadcount > 0
+      ? data.present / data.service.doorHeadcount
+      : null
+
+  return (
+    <section className="mt-6">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Present" value={String(data.present)} emphasis />
+        <Stat label="Absent" value={data.absent === null ? 'Not closed' : String(data.absent)} />
+        <Stat label="On the roll" value={String(data.eligible)} />
+        <Stat label="Attendance rate" value={percent(data.attendanceRate)} />
+      </div>
+
+      {data.service.doorHeadcount !== null ? (
+        <div className="mt-3 rounded-xl border bg-card p-4">
+          <p className="text-sm">
+            <strong>{data.present}</strong> named against{' '}
+            <strong>{data.service.doorHeadcount}</strong> counted at the door —{' '}
+            {percent(completeness)} of the congregation has a name against it.
+          </p>
+          {completeness !== null && completeness < 0.9 ? (
+            <p className="mt-1.5 text-sm text-muted-foreground">
+              {data.service.doorHeadcount - data.present} people were present but unrecorded. Every
+              report that counts them as absent is wrong about them.
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <p className="mt-3 text-xs text-muted-foreground">
+          No door headcount was entered, so there is no way to tell how complete this roll is.
+        </p>
+      )}
+
+      <div className="mt-6 grid gap-4 sm:grid-cols-2">
+        <Breakdown title="Who came, by stage" rows={data.byStage} total={data.present} />
+        <Breakdown title="Who came, by gender" rows={data.byGender} total={data.present} />
+      </div>
+
+      {data.firstTimers > 0 ? (
+        <p className="mt-4 text-sm">
+          <Badge variant="secondary">{data.firstTimers} first-timers</Badge>{' '}
+          <span className="text-muted-foreground">came to this gathering.</span>
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
+function Stat({ label, value, emphasis }: { label: string; value: string; emphasis?: boolean }) {
+  return (
+    <div className={`rounded-xl border p-4 ${emphasis ? 'border-primary/40 bg-card' : 'bg-card'}`}>
+      <p className="font-display text-3xl font-light tabular-nums">{value}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{label}</p>
+    </div>
+  )
+}
+
+function Breakdown({
+  title,
+  rows,
+  total,
+}: {
+  title: string
+  rows: { label: string; present: number }[]
+  total: number
+}) {
+  return (
+    <div className="rounded-xl border bg-card p-4">
+      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{title}</p>
+      {rows.length === 0 ? (
+        <p className="mt-3 text-sm text-muted-foreground">Nobody was marked present.</p>
+      ) : (
+        <ul className="mt-3 space-y-2.5">
+          {rows.map((r) => (
+            <li key={r.label}>
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span>{r.label}</span>
+                <span className="tabular-nums text-muted-foreground">{r.present}</span>
+              </div>
+              {/* A bar, because a proportion is easier to compare than a number. */}
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary"
+                  style={{ width: total > 0 ? `${(r.present / total) * 100}%` : '0%' }}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function Absentees({ serviceId }: { serviceId: string }) {
+  /*
+   * `useQuery`, not `useSuspenseQuery`: the absentee list legitimately refuses
+   * for an unclosed roll, and a hand-edited `?serviceId=` in the URL should
+   * show that refusal in place rather than throw the whole page to the error
+   * boundary.
+   */
+  const { data, error, isPending } = useQuery({
+    ...absenteesQueryOptions(serviceId),
+    retry: false,
+  })
+
+  if (isPending) {
+    return <p className="mt-10 text-sm text-muted-foreground">Working out who was missing…</p>
+  }
+
+  if (error) {
+    return (
+      <section className="mt-10">
+        <h2 className="font-display text-2xl font-light">Absentees</h2>
+        <p className="mt-3 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
+          {error.message}
+        </p>
+      </section>
+    )
+  }
+
+  if (!data) return null
+
+  return (
+    <section className="mt-10">
+      <h2 className="font-display text-2xl font-light">
+        Absentees
+        <span className="ml-2 text-base text-muted-foreground">({data.absentees.length})</span>
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Grouped by cell, so follow-up can be handed to whoever leads it.
+      </p>
+
+      {data.absentees.length === 0 ? (
+        <p className="mt-4 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
+          Everybody on the roll was marked present.
+        </p>
+      ) : (
+        <ul className="mt-4 divide-y rounded-xl border bg-card">
+          {data.absentees.map((row) => (
+            <li key={row.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+              <Link
+                to="/members/$memberId"
+                params={{ memberId: row.id }}
+                className="min-w-0 flex-1 truncate text-sm font-medium underline-offset-4 hover:underline"
+              >
+                {row.displayName}
+              </Link>
+              <span className="text-xs text-muted-foreground">
+                {row.cellName ?? 'No cell'}
+                {row.leaderName ? ` · ${row.leaderName}` : ''}
+                {data.canSeeContacts && row.phoneE164
+                  ? ` · ${formatPhoneForDisplay(row.phoneE164)}`
+                  : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}

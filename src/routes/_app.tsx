@@ -1,5 +1,6 @@
 import { Link, Outlet, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import {
+  BarChart3,
   CircleUserRound,
   ClipboardCheck,
   GitMerge,
@@ -63,6 +64,13 @@ const NAV: NavItem[] = [
     short: 'Members',
     icon: Users,
     capability: 'member:read:roster',
+  },
+  {
+    to: '/reports',
+    label: 'Reports',
+    short: 'Reports',
+    icon: BarChart3,
+    capability: 'report:read:all',
   },
   {
     to: '/groups',
