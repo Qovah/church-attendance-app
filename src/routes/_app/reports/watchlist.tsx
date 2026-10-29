@@ -10,9 +10,10 @@
  *  - **A list that looks authoritative when it isn't.** If no rolls have been
  *    closed, it says so plainly instead of rendering a confident empty table.
  */
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useMutation, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
-import { AlertTriangle, ChevronLeft } from 'lucide-react'
+import { toast } from 'sonner'
+import { AlertTriangle, ChevronLeft, FileDown } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -24,7 +25,8 @@ import {
 } from '@/components/ui/select'
 import { formatServiceDate } from '@/lib/dates'
 import { formatPhoneForDisplay } from '@/lib/phone'
-import { watchlistQueryOptions } from '@/lib/server/reports'
+import { saveBase64File } from '@/lib/download'
+import { downloadWatchlistPdf, watchlistQueryOptions } from '@/lib/server/reports'
 import { z } from 'zod'
 
 const searchSchema = z.object({
@@ -43,6 +45,12 @@ function WatchlistPage() {
   const navigate = useNavigate({ from: Route.fullPath })
   const { data } = useSuspenseQuery(watchlistQueryOptions(searchThreshold ?? null))
 
+  const pdf = useMutation({
+    mutationFn: () => downloadWatchlistPdf({ data: { threshold: searchThreshold ?? null } }),
+    onSuccess: (result) => saveBase64File(result.base64, result.filename, 'application/pdf'),
+    onError: (e: Error) => toast.error(e.message),
+  })
+
   return (
     <div className="mx-auto w-full max-w-4xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
@@ -60,7 +68,16 @@ function WatchlistPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            className="h-10"
+            disabled={pdf.isPending || data.occasionsConsidered === 0}
+            onClick={() => pdf.mutate()}
+          >
+            <FileDown className="size-4" />
+            {pdf.isPending ? 'Building…' : 'PDF'}
+          </Button>
           <span className="text-sm text-muted-foreground">Missed in a row</span>
           <Select
             value={String(data.threshold)}

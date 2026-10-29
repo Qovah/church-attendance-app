@@ -6,9 +6,10 @@
  * the rolls are 86% complete and that 68 people walked in unrecorded. That gap
  * is the only honest measure of whether these numbers can be trusted at all.
  */
-import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
-import { ChevronLeft } from 'lucide-react'
+import { toast } from 'sonner'
+import { ChevronLeft, FileDown } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,7 +22,12 @@ import {
 import { formatServiceDate } from '@/lib/dates'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { servicesQueryOptions } from '@/lib/server/attendance'
-import { absenteesQueryOptions, serviceSummaryQueryOptions } from '@/lib/server/reports'
+import { saveBase64File } from '@/lib/download'
+import {
+  absenteesQueryOptions,
+  downloadAbsenteesPdf,
+  serviceSummaryQueryOptions,
+} from '@/lib/server/reports'
 import { z } from 'zod'
 
 const searchSchema = z.object({ serviceId: z.string().uuid().optional() })
@@ -221,6 +227,12 @@ function Absentees({ serviceId }: { serviceId: string }) {
     retry: false,
   })
 
+  const pdf = useMutation({
+    mutationFn: () => downloadAbsenteesPdf({ data: { serviceId } }),
+    onSuccess: (result) => saveBase64File(result.base64, result.filename, 'application/pdf'),
+    onError: (e: Error) => toast.error(e.message),
+  })
+
   if (isPending) {
     return <p className="mt-10 text-sm text-muted-foreground">Working out who was missing…</p>
   }
@@ -240,13 +252,26 @@ function Absentees({ serviceId }: { serviceId: string }) {
 
   return (
     <section className="mt-10">
-      <h2 className="font-display text-2xl font-light">
-        Absentees
-        <span className="ml-2 text-base text-muted-foreground">({data.absentees.length})</span>
-      </h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Grouped by cell, so follow-up can be handed to whoever leads it.
-      </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-display text-2xl font-light">
+            Absentees
+            <span className="ml-2 text-base text-muted-foreground">({data.absentees.length})</span>
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Grouped by cell, so follow-up can be handed to whoever leads it.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          className="h-10"
+          disabled={pdf.isPending}
+          onClick={() => pdf.mutate()}
+        >
+          <FileDown className="size-4" />
+          {pdf.isPending ? 'Building…' : 'PDF'}
+        </Button>
+      </div>
 
       {data.absentees.length === 0 ? (
         <p className="mt-4 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">

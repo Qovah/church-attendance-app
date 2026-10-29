@@ -42,7 +42,9 @@ import {
   services,
   user as userTable,
 } from '@/db/schema'
+import { formatServiceDate } from '@/lib/dates'
 import { can } from '@/lib/permissions'
+import { formatPhoneForDisplay } from '@/lib/phone'
 import { requireCapability } from '@/lib/server/middleware'
 import { notMerged } from '@/lib/server/roster'
 
@@ -235,71 +237,82 @@ export type AbsenteeRow = {
  * means "not marked yet", and handing someone a 900-name follow-up list would
  * be actively harmful.
  */
-export const fetchAbsentees = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:all')])
-  .validator((data: unknown) => serviceIdInput.parse(data))
-  .handler(
-    async ({
-      data,
-      context,
-    }): Promise<{ serviceLabel: string; absentees: AbsenteeRow[]; canSeeContacts: boolean }> => {
-      const [service] = await db
-        .select({
-          date: services.serviceDate,
-          typeName: serviceTypes.name,
-          closedAt: services.rollClosedAt,
-        })
-        .from(services)
-        .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-        .where(eq(services.id, data.serviceId))
-        .limit(1)
+export type AbsenteePayload = {
+  serviceLabel: string
+  absentees: AbsenteeRow[]
+  canSeeContacts: boolean
+}
 
-      if (!service) throw new Error('That service no longer exists.')
-      if (!service.closedAt) {
-        throw new Error(
-          'This attendance has not been closed yet, so nobody counts as absent. Close it first.',
-        )
-      }
+/*
+ * The query, separated from the server function so the PDF export runs the
+ * EXACT same code path. A printed attendance record that disagrees with the
+ * screen is worse than no printout at all — these get disputed.
+ */
+async function absenteeData(role: string, data: { serviceId: string }): Promise<AbsenteePayload> {
+  const context = { user: { role } }
+  {
+    const [service] = await db
+      .select({
+        date: services.serviceDate,
+        typeName: serviceTypes.name,
+        closedAt: services.rollClosedAt,
+      })
+      .from(services)
+      .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+      .where(eq(services.id, data.serviceId))
+      .limit(1)
 
-      const canSeeContacts = can(context.user.role, 'member:read:all')
+    if (!service) throw new Error('That service no longer exists.')
+    if (!service.closedAt) {
+      throw new Error(
+        'This attendance has not been closed yet, so nobody counts as absent. Close it first.',
+      )
+    }
 
-      const rows = await db
-        .select({
-          id: members.id,
-          displayName: members.displayName,
-          cellName: groups.name,
-          leaderName: sql<string | null>`leader.name`,
-          phoneE164: members.phoneE164,
-          membershipStage: members.membershipStage,
-        })
-        .from(members)
-        .leftJoin(groups, eq(groups.id, members.primaryCellId))
-        .leftJoin(sql`${userTable} as leader`, sql`leader.id = ${groups.leaderUserId}`)
-        .where(
-          and(
-            notMerged,
-            eq(members.status, 'active'),
-            eligibleOn(sql`${service.date}::date`),
-            sql`not exists (
+    const canSeeContacts = can(context.user.role, 'member:read:all')
+
+    const rows = await db
+      .select({
+        id: members.id,
+        displayName: members.displayName,
+        cellName: groups.name,
+        leaderName: sql<string | null>`leader.name`,
+        phoneE164: members.phoneE164,
+        membershipStage: members.membershipStage,
+      })
+      .from(members)
+      .leftJoin(groups, eq(groups.id, members.primaryCellId))
+      .leftJoin(sql`${userTable} as leader`, sql`leader.id = ${groups.leaderUserId}`)
+      .where(
+        and(
+          notMerged,
+          eq(members.status, 'active'),
+          eligibleOn(sql`${service.date}::date`),
+          sql`not exists (
               select 1 from ${attendance}
               where ${attendance.memberId} = ${members.id}
                 and ${attendance.serviceId} = ${data.serviceId}
             )`,
-          ),
-        )
-        .orderBy(asc(groups.name), asc(members.displayName))
+        ),
+      )
+      .orderBy(asc(groups.name), asc(members.displayName))
 
-      return {
-        serviceLabel: `${service.typeName} · ${service.date}`,
-        absentees: rows.map((r) => ({
-          ...r,
-          /* Redacted server-side, as everywhere else. */
-          phoneE164: canSeeContacts ? r.phoneE164 : null,
-        })),
-        canSeeContacts,
-      }
-    },
-  )
+    return {
+      serviceLabel: `${service.typeName} · ${service.date}`,
+      absentees: rows.map((r) => ({
+        ...r,
+        /* Redacted server-side, as everywhere else. */
+        phoneE164: canSeeContacts ? r.phoneE164 : null,
+      })),
+      canSeeContacts,
+    }
+  }
+}
+
+export const fetchAbsentees = createServerFn({ method: 'GET' })
+  .middleware([requireCapability('report:read:all')])
+  .validator((data: unknown) => serviceIdInput.parse(data))
+  .handler(({ data, context }) => absenteeData(context.user.role, data))
 
 /* ------------------------------------------------------------------ */
 /* 3. Consecutive-absence watchlist — the flagging feature             */
@@ -338,147 +351,153 @@ async function readSetting<T>(key: string, fallback: T): Promise<T> {
  * produces SQL nobody can safely modify later. The data is tiny — tens of
  * occasions, ~900 members — so clarity wins over cleverness here.
  */
-export const fetchWatchlist = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:all')])
-  .validator((data: unknown) => watchlistInput.parse(data ?? {}))
-  .handler(
-    async ({
-      data,
-      context,
-    }): Promise<{
-      threshold: number
-      anySundayCounts: boolean
-      occasionsConsidered: number
-      rows: WatchlistRow[]
-      canSeeContacts: boolean
-    }> => {
-      const threshold =
-        data.threshold ?? (await readSetting<number>('absence.consecutiveThreshold', 3))
-      const anySundayCounts = await readSetting<boolean>('absence.anySundayServiceCounts', true)
+export type WatchlistPayload = {
+  threshold: number
+  anySundayCounts: boolean
+  occasionsConsidered: number
+  rows: WatchlistRow[]
+  canSeeContacts: boolean
+}
 
-      /*
-       * Only closed services of a counting type. Midweek and prayer are seeded
-       * as non-counting so that someone who simply never attends prayer
-       * meetings is not mistaken for someone who has stopped coming.
-       */
-      const counting = await db
-        .select({
-          id: services.id,
-          date: services.serviceDate,
-          typeName: serviceTypes.name,
-        })
-        .from(services)
-        .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-        .where(and(closedServices, eq(serviceTypes.countsTowardAbsenceStreak, true)))
-        .orderBy(desc(services.serviceDate))
-        .limit(40)
+/* Separated from the server function for the same reason as absenteeData. */
+async function watchlistData(
+  role: string,
+  data: { threshold: number | null },
+): Promise<WatchlistPayload> {
+  const context = { user: { role } }
+  {
+    const threshold =
+      data.threshold ?? (await readSetting<number>('absence.consecutiveThreshold', 3))
+    const anySundayCounts = await readSetting<boolean>('absence.anySundayServiceCounts', true)
 
-      if (counting.length === 0) {
-        return {
-          threshold,
-          anySundayCounts,
-          occasionsConsidered: 0,
-          rows: [],
-          canSeeContacts: can(context.user.role, 'member:read:all'),
-        }
-      }
+    /*
+     * Only closed services of a counting type. Midweek and prayer are seeded
+     * as non-counting so that someone who simply never attends prayer
+     * meetings is not mistaken for someone who has stopped coming.
+     */
+    const counting = await db
+      .select({
+        id: services.id,
+        date: services.serviceDate,
+        typeName: serviceTypes.name,
+      })
+      .from(services)
+      .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+      .where(and(closedServices, eq(serviceTypes.countsTowardAbsenceStreak, true)))
+      .orderBy(desc(services.serviceDate))
+      .limit(40)
 
-      /* Occasions, newest first. One per date if Sundays are interchangeable. */
-      const occasions: { date: string; serviceIds: string[] }[] = []
-      for (const s of counting) {
-        const last = occasions.at(-1)
-        if (anySundayCounts && last?.date === s.date) {
-          last.serviceIds.push(s.id)
-        } else {
-          occasions.push({ date: s.date, serviceIds: [s.id] })
-        }
-      }
-
-      const allServiceIds = counting.map((s) => s.id)
-
-      const [roster, presentRows] = await Promise.all([
-        db
-          .select({
-            id: members.id,
-            displayName: members.displayName,
-            cellName: groups.name,
-            leaderName: sql<string | null>`leader.name`,
-            phoneE164: members.phoneE164,
-            onRollFrom: sql<string>`coalesce(${members.joinedAt}, ${members.createdAt}::date)`,
-          })
-          .from(members)
-          .leftJoin(groups, eq(groups.id, members.primaryCellId))
-          .leftJoin(sql`${userTable} as leader`, sql`leader.id = ${groups.leaderUserId}`)
-          .where(and(notMerged, eq(members.status, 'active'))),
-
-        db
-          .select({ memberId: attendance.memberId, serviceId: attendance.serviceId })
-          .from(attendance)
-          .where(inArray(attendance.serviceId, allServiceIds)),
-      ])
-
-      const presentByMember = new Map<string, Set<string>>()
-      for (const r of presentRows) {
-        let set = presentByMember.get(r.memberId)
-        if (!set) {
-          set = new Set()
-          presentByMember.set(r.memberId, set)
-        }
-        set.add(r.serviceId)
-      }
-
-      const labelFor = new Map(counting.map((s) => [s.id, s.typeName]))
-
-      const rows: WatchlistRow[] = []
-      for (const person of roster) {
-        const seen = presentByMember.get(person.id)
-
-        let missed = 0
-        let lastSeenDate: string | null = null
-        let lastSeenLabel: string | null = null
-
-        for (const occasion of occasions) {
-          /* Occasions before they were on the roll end the walk, not the streak. */
-          if (occasion.date < person.onRollFrom) break
-
-          const attendedId = occasion.serviceIds.find((id) => seen?.has(id))
-          if (attendedId) {
-            lastSeenDate = occasion.date
-            lastSeenLabel = labelFor.get(attendedId) ?? null
-            break
-          }
-          missed += 1
-        }
-
-        if (missed >= threshold) {
-          rows.push({
-            id: person.id,
-            displayName: person.displayName,
-            cellName: person.cellName,
-            leaderName: person.leaderName,
-            phoneE164: person.phoneE164,
-            missedCount: missed,
-            lastSeenDate,
-            lastSeenLabel,
-          })
-        }
-      }
-
-      const canSeeContacts = can(context.user.role, 'member:read:all')
-
-      const ordered = rows.toSorted(
-        (a, b) => b.missedCount - a.missedCount || a.displayName.localeCompare(b.displayName),
-      )
-
+    if (counting.length === 0) {
       return {
         threshold,
         anySundayCounts,
-        occasionsConsidered: occasions.length,
-        rows: ordered.map((r) => ({ ...r, phoneE164: canSeeContacts ? r.phoneE164 : null })),
-        canSeeContacts,
+        occasionsConsidered: 0,
+        rows: [],
+        canSeeContacts: can(context.user.role, 'member:read:all'),
       }
-    },
-  )
+    }
+
+    /* Occasions, newest first. One per date if Sundays are interchangeable. */
+    const occasions: { date: string; serviceIds: string[] }[] = []
+    for (const s of counting) {
+      const last = occasions.at(-1)
+      if (anySundayCounts && last?.date === s.date) {
+        last.serviceIds.push(s.id)
+      } else {
+        occasions.push({ date: s.date, serviceIds: [s.id] })
+      }
+    }
+
+    const allServiceIds = counting.map((s) => s.id)
+
+    const [roster, presentRows] = await Promise.all([
+      db
+        .select({
+          id: members.id,
+          displayName: members.displayName,
+          cellName: groups.name,
+          leaderName: sql<string | null>`leader.name`,
+          phoneE164: members.phoneE164,
+          onRollFrom: sql<string>`coalesce(${members.joinedAt}, ${members.createdAt}::date)`,
+        })
+        .from(members)
+        .leftJoin(groups, eq(groups.id, members.primaryCellId))
+        .leftJoin(sql`${userTable} as leader`, sql`leader.id = ${groups.leaderUserId}`)
+        .where(and(notMerged, eq(members.status, 'active'))),
+
+      db
+        .select({ memberId: attendance.memberId, serviceId: attendance.serviceId })
+        .from(attendance)
+        .where(inArray(attendance.serviceId, allServiceIds)),
+    ])
+
+    const presentByMember = new Map<string, Set<string>>()
+    for (const r of presentRows) {
+      let set = presentByMember.get(r.memberId)
+      if (!set) {
+        set = new Set()
+        presentByMember.set(r.memberId, set)
+      }
+      set.add(r.serviceId)
+    }
+
+    const labelFor = new Map(counting.map((s) => [s.id, s.typeName]))
+
+    const rows: WatchlistRow[] = []
+    for (const person of roster) {
+      const seen = presentByMember.get(person.id)
+
+      let missed = 0
+      let lastSeenDate: string | null = null
+      let lastSeenLabel: string | null = null
+
+      for (const occasion of occasions) {
+        /* Occasions before they were on the roll end the walk, not the streak. */
+        if (occasion.date < person.onRollFrom) break
+
+        const attendedId = occasion.serviceIds.find((id) => seen?.has(id))
+        if (attendedId) {
+          lastSeenDate = occasion.date
+          lastSeenLabel = labelFor.get(attendedId) ?? null
+          break
+        }
+        missed += 1
+      }
+
+      if (missed >= threshold) {
+        rows.push({
+          id: person.id,
+          displayName: person.displayName,
+          cellName: person.cellName,
+          leaderName: person.leaderName,
+          phoneE164: person.phoneE164,
+          missedCount: missed,
+          lastSeenDate,
+          lastSeenLabel,
+        })
+      }
+    }
+
+    const canSeeContacts = can(context.user.role, 'member:read:all')
+
+    const ordered = rows.toSorted(
+      (a, b) => b.missedCount - a.missedCount || a.displayName.localeCompare(b.displayName),
+    )
+
+    return {
+      threshold,
+      anySundayCounts,
+      occasionsConsidered: occasions.length,
+      rows: ordered.map((r) => ({ ...r, phoneE164: canSeeContacts ? r.phoneE164 : null })),
+      canSeeContacts,
+    }
+  }
+}
+
+export const fetchWatchlist = createServerFn({ method: 'GET' })
+  .middleware([requireCapability('report:read:all')])
+  .validator((data: unknown) => watchlistInput.parse(data ?? {}))
+  .handler(({ data, context }) => watchlistData(context.user.role, data))
 
 /* ------------------------------------------------------------------ */
 /* 4. Attendance trend                                                 */
@@ -822,3 +841,114 @@ export const birthdaysQueryOptions = (month: number | null) => ({
   queryKey: ['report', 'birthdays', month] as const,
   queryFn: () => fetchBirthdays({ data: { month } }),
 })
+
+/* ------------------------------------------------------------------ */
+/* PDF export                                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * PDFs are built on the server and handed back as base64 for the browser to
+ * save.
+ *
+ * Base64 rather than a streamed file download, deliberately: these reports are
+ * a few hundred kilobytes at most, and going through a server *function*
+ * rather than a public route means the existing capability middleware
+ * authorises the export — including the contact-detail redaction, which is
+ * applied by the shared query before the PDF ever sees a phone number. A
+ * public download route would have needed its own parallel authorisation, and
+ * that is exactly the kind of duplication that eventually diverges.
+ */
+export type PdfPayload = { filename: string; base64: string; byteLength: number }
+
+export const downloadWatchlistPdf = createServerFn({ method: 'POST' })
+  .middleware([requireCapability('report:read:all')])
+  .validator((data: unknown) => watchlistInput.parse(data ?? {}))
+  .handler(async ({ data, context }): Promise<PdfPayload> => {
+    const { renderTablePdf, pdfFilename } = await import('@/lib/server/pdf')
+    const payload = await watchlistData(context.user.role, data)
+
+    const title = 'Absence watchlist'
+    const buffer = await renderTablePdf({
+      title,
+      subtitle: `People who have missed ${payload.threshold} or more qualifying gatherings in a row.`,
+      notes: [
+        `Measured over the last ${payload.occasionsConsidered} closed ${
+          payload.occasionsConsidered === 1 ? 'occasion' : 'occasions'
+        } that count toward the streak.`,
+        payload.anySundayCounts
+          ? 'Both Sunday services on the same date count as one occasion. Midweek and prayer meetings are excluded.'
+          : 'Each service counts separately. Midweek and prayer meetings are excluded.',
+        'Nobody is counted absent from a gathering held before they joined.',
+      ],
+      columns: [
+        { header: 'Name', width: '*' },
+        { header: 'Cell', width: 'auto' },
+        { header: 'Leader', width: 'auto' },
+        ...(payload.canSeeContacts ? [{ header: 'Phone', width: 'auto' as const }] : []),
+        { header: 'Last seen', width: 'auto' },
+        { header: 'Missed', width: 'auto', align: 'right' as const },
+      ],
+      /* Formatted the way the app shows them on screen — a printed sheet that
+         reads +233542720170 is harder to dial from than 054 272 0170. */
+      rows: payload.rows.map((r) => [
+        r.displayName,
+        r.cellName,
+        r.leaderName,
+        ...(payload.canSeeContacts
+          ? [r.phoneE164 ? formatPhoneForDisplay(r.phoneE164) : null]
+          : []),
+        r.lastSeenDate ? formatServiceDate(r.lastSeenDate) : 'Never',
+        r.missedCount,
+      ]),
+      generatedBy: context.user.name,
+      emptyMessage: `Nobody has missed ${payload.threshold} or more in a row.`,
+    })
+
+    return {
+      filename: pdfFilename(title),
+      base64: buffer.toString('base64'),
+      byteLength: buffer.byteLength,
+    }
+  })
+
+export const downloadAbsenteesPdf = createServerFn({ method: 'POST' })
+  .middleware([requireCapability('report:read:all')])
+  .validator((data: unknown) => serviceIdInput.parse(data))
+  .handler(async ({ data, context }): Promise<PdfPayload> => {
+    const { renderTablePdf, pdfFilename } = await import('@/lib/server/pdf')
+    const payload = await absenteeData(context.user.role, data)
+
+    const title = `Absentees — ${payload.serviceLabel}`
+    const buffer = await renderTablePdf({
+      title: 'Absentee list',
+      subtitle: payload.serviceLabel,
+      notes: [
+        'Everyone active and on the roll who was not marked present at this gathering.',
+        'Grouped by cell, so follow-up can be handed to whoever leads it.',
+      ],
+      columns: [
+        { header: 'Name', width: '*' },
+        { header: 'Cell', width: 'auto' },
+        { header: 'Leader', width: 'auto' },
+        ...(payload.canSeeContacts ? [{ header: 'Phone', width: 'auto' as const }] : []),
+        { header: 'Stage', width: 'auto' },
+      ],
+      rows: payload.absentees.map((r) => [
+        r.displayName,
+        r.cellName,
+        r.leaderName,
+        ...(payload.canSeeContacts
+          ? [r.phoneE164 ? formatPhoneForDisplay(r.phoneE164) : null]
+          : []),
+        r.membershipStage.replaceAll('_', ' '),
+      ]),
+      generatedBy: context.user.name,
+      emptyMessage: 'Everybody on the roll was marked present.',
+    })
+
+    return {
+      filename: pdfFilename(title),
+      base64: buffer.toString('base64'),
+      byteLength: buffer.byteLength,
+    }
+  })

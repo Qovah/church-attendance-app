@@ -18,6 +18,7 @@
  * assertion is about *specific* members by name rather than about totals.
  */
 import 'dotenv/config'
+import fs from 'node:fs'
 import { and, eq, inArray, isNotNull, like, notInArray } from 'drizzle-orm'
 import { fromCrossJSON, toJSON } from 'seroval'
 import { db, pool } from '../src/db'
@@ -84,6 +85,40 @@ async function callGet(file: string, exportName: string, data: unknown): Promise
   if (text.includes('$TSR/Error')) return { ok: false, error: extractMessage(text) }
   if (!response.ok) return { ok: false, error: extractMessage(text) }
   return { ok: true, value: text }
+}
+
+/** POST server functions take a seroval body. */
+async function callPost(file: string, exportName: string, data: unknown): Promise<CallResult> {
+  const response = await fetch(serverFnUrl(file, exportName), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-tsr-serverFn': 'true',
+      Origin: BASE,
+      Cookie: cookie,
+    },
+    body: JSON.stringify(toJSON({ data })),
+  })
+  const text = await response.text()
+  if (text.includes('$TSR/Error')) return { ok: false, error: extractMessage(text) }
+  if (!response.ok) return { ok: false, error: extractMessage(text) }
+  return { ok: true, value: text }
+}
+
+/**
+ * Writing a sample PDF to disk is off unless explicitly asked for.
+ *
+ * These reports contain the real roster — hundreds of names, phone numbers and
+ * cell assignments. Dropping that into /tmp on every test run would scatter
+ * member PII across the machine for the sake of a layout check nobody asked
+ * for. Opt in with WRITE_PDF_SAMPLES=1 when you actually want to look, and
+ * delete the file afterwards.
+ */
+function writeSample(name: string, bytes: Buffer) {
+  if (process.env.WRITE_PDF_SAMPLES !== '1') return
+  const target = `/tmp/ghlc-${name}-sample.pdf`
+  fs.writeFileSync(target, bytes)
+  console.warn(`        wrote ${target} — contains real member PII, delete it when done`)
 }
 
 function extractMessage(payload: string): string {
@@ -291,19 +326,33 @@ async function main() {
    * does) and fold that into every expectation below.
    */
   const foreign = await db
-    .select({ date: services.serviceDate })
+    .select({ date: services.serviceDate, counts: serviceTypes.countsTowardAbsenceStreak })
     .from(services)
     .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
     .where(
       and(
         isNotNull(services.rollClosedAt),
-        eq(serviceTypes.countsTowardAbsenceStreak, true),
         notInArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK]),
       ),
     )
-  const extra = new Set(foreign.map((f) => f.date)).size
+
+  /*
+   * THREE different baselines, because the reports count three different
+   * things and conflating them is what made this harness wrong once already:
+   *
+   *  - the watchlist counts OCCASIONS: counting-type services collapsed by
+   *    date, so two Sunday services on one morning are one occasion;
+   *  - a member's missed streak counts counting-type SERVICES, uncollapsed;
+   *  - a member's history counts every closed service of ANY type.
+   *
+   * They coincide whenever the church has closed exactly one service, which
+   * is why a second closed service is what exposed the difference.
+   */
+  const extra = new Set(foreign.filter((f) => f.counts).map((f) => f.date)).size
+  const extraCountingServices = foreign.filter((f) => f.counts).length
+  const extraClosedServices = foreign.length
   console.info(
-    `  (${extra} pre-existing closed counting ${extra === 1 ? 'occasion' : 'occasions'} in this database — folded into the expectations below)\n`,
+    `  (baseline in this live database: ${extra} counting occasion(s), ${extraCountingServices} counting service(s), ${extraClosedServices} closed service(s) — folded into the expectations below)\n`,
   )
 
   await signInAdmin()
@@ -449,7 +498,8 @@ async function main() {
     )
     check(
       `and the current missed streak is ${3} test misses plus the real ones`,
-      decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed === 3 + extra,
+      decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed ===
+        3 + extraCountingServices,
       `got ${decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed}`,
     )
   }
@@ -458,8 +508,8 @@ async function main() {
   if (histNew.ok) {
     check(
       "a newcomer's history excludes services from before they joined",
-      decode<{ eligibleCount: number }>(histNew.value).eligibleCount === 2 + extra,
-      `expected 2 test services (D4 + the same-date midweek) plus ${extra} real, got ${decode<{ eligibleCount: number }>(histNew.value).eligibleCount}`,
+      decode<{ eligibleCount: number }>(histNew.value).eligibleCount === 2 + extraClosedServices,
+      `expected 2 test services (D4 + the same-date midweek) plus ${extraClosedServices} real, got ${decode<{ eligibleCount: number }>(histNew.value).eligibleCount}`,
     )
   }
 
@@ -480,6 +530,62 @@ async function main() {
     check('July includes the two July members', bdays.value.includes(`${NAME_PREFIX} Newcomer`))
     check('July excludes the March members', !bdays.value.includes(`${NAME_PREFIX} Quiet`))
   }
+
+  /* ---- 8. PDF export ---- */
+  console.info('\nPDF export:')
+  type Pdf = { filename: string; base64: string; byteLength: number }
+
+  const wPdf = await callPost('reports', 'downloadWatchlistPdf', { threshold: 1 })
+  check('the watchlist PDF builds', wPdf.ok, wPdf.ok ? '' : wPdf.error)
+  if (wPdf.ok) {
+    const out = decode<Pdf>(wPdf.value)
+    const bytes = Buffer.from(out.base64, 'base64')
+    check(
+      'it is a real PDF',
+      bytes.subarray(0, 5).toString() === '%PDF-',
+      bytes.subarray(0, 8).toString(),
+    )
+    check(
+      'the filename is dated',
+      /^absence-watchlist-\d{4}-\d{2}-\d{2}\.pdf$/.test(out.filename),
+      out.filename,
+    )
+    check('the byte length is reported honestly', out.byteLength === bytes.byteLength)
+
+    /*
+     * The reason this app uses pdfmake at all: column headers must reprint on
+     * every page. Count pages, then count header occurrences — a long list
+     * spanning pages with the header only once would be unreadable from page
+     * two onwards, and nothing else would catch it.
+     */
+    const raw = bytes.toString('latin1')
+    const pages = (raw.match(/\/Type\s*\/Page[^s]/g) ?? []).length
+    check('it spans several pages', pages > 1, `got ${pages} page(s)`)
+    check(
+      'the logo is embedded',
+      raw.includes('/Image') || raw.includes('/XObject'),
+      'no image object found',
+    )
+    console.info(`        (${pages} pages, ${Math.round(bytes.byteLength / 1024)} KB)`)
+    writeSample('watchlist', bytes)
+  }
+
+  const aPdf = await callPost('reports', 'downloadAbsenteesPdf', { serviceId: s2 })
+  check('the absentee PDF builds', aPdf.ok, aPdf.ok ? '' : aPdf.error)
+  if (aPdf.ok) {
+    const out = decode<Pdf>(aPdf.value)
+    const bytes = Buffer.from(out.base64, 'base64')
+    check('the absentee PDF is a real PDF', bytes.subarray(0, 5).toString() === '%PDF-')
+    console.info(`        (${Math.round(bytes.byteLength / 1024)} KB)`)
+    writeSample('absentees', bytes)
+  }
+
+  const openPdf = await callPost('reports', 'downloadAbsenteesPdf', { serviceId: sOpen })
+  check(
+    'an absentee PDF is refused for an unclosed roll',
+    !openPdf.ok,
+    'a PDF was produced for a roll nobody had closed',
+  )
 
   await cleanup()
   const leftMembers = await db

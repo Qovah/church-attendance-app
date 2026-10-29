@@ -18,7 +18,7 @@ Design and decisions: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | ✅  | Duplicate review queue: 98 candidate pairs, soft merge, audit trail |
 | ✅  | Dashboard (roster health), user management                          |
 | ✅  | Phase 1 — member directory, cell/ministry CRUD, attendance capture  |
-| ⬜  | Phase 2 — reports and PDF export                                    |
+| ✅  | Phase 2 — six reports, charts and PDF export                        |
 | ⬜  | Phase 3 — bulk SMS via SimplySend                                   |
 
 ## Getting started
@@ -64,6 +64,7 @@ being sent, so local development costs no SMS credits.
 | `pnpm tsx scripts/check-phone.ts`               | Phone parser against real source values   |
 | `pnpm check:groups`                             | Group CRUD guard rails over real HTTP     |
 | `pnpm check:attendance`                         | Attendance guard rails over real HTTP     |
+| `pnpm check:reports`                            | Report correctness + PDF over real HTTP   |
 
 ## Things that will bite you
 
@@ -108,7 +109,18 @@ Collected while building this; most cost real debugging time.
     `scripts/check-attendance.ts`.
 13. **Server functions speak seroval, not JSON.** Posting plain JSON gets you a
     `SerovalDeserializationError` that reads like an application bug. Use
-    `toJSON` from `seroval` when calling one from a script.
+    `toJSON` from `seroval` when calling one from a script — but decode
+    _replies_ with `fromCrossJSON`, not `fromJSON`. Replies use seroval's
+    cross-reference format and `fromJSON` fails on them with a bare
+    "Seroval Error (step: 3)". Never regex a reply: seroval stores keys and
+    values in parallel arrays, so `"present":2` never appears literally.
+14. **pdfmake 0.3 is not 0.2, and the compiler will not save you.**
+    `import { createPdf } from 'pdfmake'` type-checks and throws at runtime —
+    it is CommonJS with a singleton default export. `PdfPrinter` is gone, all
+    callbacks are now promises, and **there is no default font**: register one
+    and set `defaultStyle.font`, or it throws about Roboto. Access policies are
+    process-wide, so they are set once at module load in
+    `src/lib/server/pdf.ts`.
 
 ## Layout
 
