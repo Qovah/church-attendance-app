@@ -55,6 +55,7 @@ function MemberDetailPage() {
     status: member.status as MemberFormValues['status'],
     birthMonth: member.birthMonth,
     cellId: member.cellId,
+    ministryIds: member.ministries.map((m) => m.id),
     phone: member.phoneE164,
     residentialAddress: member.residentialAddress,
     notes: member.notes,
@@ -91,6 +92,7 @@ function MemberDetailPage() {
           <MemberForm
             initial={initial}
             cells={list.cells}
+            ministries={list.ministries}
             canSeeContacts={list.canSeeContacts}
             canSeeAddress={list.canSeeAddress}
             submitLabel="Save changes"
@@ -102,6 +104,12 @@ function MemberDetailPage() {
       ) : (
         <dl className="mt-8 divide-y rounded-xl border bg-card">
           <Row label="Cell" value={member.cellName} />
+          <Row
+            label="Ministry"
+            value={
+              member.ministries.length > 0 ? member.ministries.map((m) => m.name).join(', ') : null
+            }
+          />
           <Row label="Gender" value={member.gender} />
           <Row label="Marital status" value={member.maritalStatus} />
           <Row

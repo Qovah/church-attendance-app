@@ -16,9 +16,16 @@
  */
 import 'dotenv/config'
 import { toJSON } from 'seroval'
-import { and, eq, like } from 'drizzle-orm'
+import { and, eq, isNull, like } from 'drizzle-orm'
 import { db, pool } from '../src/db'
-import { auditLog, groups, members, user as userTable, verification } from '../src/db/schema'
+import {
+  auditLog,
+  groupMembers,
+  groups,
+  members,
+  user as userTable,
+  verification,
+} from '../src/db/schema'
 import { auth, syntheticEmailForPhone } from '../src/lib/auth'
 
 const BASE = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'
@@ -41,10 +48,10 @@ function check(label: string, condition: boolean, detail = '') {
   }
 }
 
-function serverFnUrl(exportName: string): string {
+function serverFnUrl(exportName: string, file = 'groups'): string {
   const id = Buffer.from(
     JSON.stringify({
-      file: '/src/lib/server/groups.ts?tss-serverfn-split',
+      file: `/src/lib/server/${file}.ts?tss-serverfn-split`,
       export: `${exportName}_createServerFn_handler`,
     }),
   )
@@ -59,8 +66,8 @@ type CallResult = { ok: true; value: unknown } | { ok: false; error: string }
  * Server functions speak seroval, not plain JSON — posting raw JSON gets you a
  * `SerovalDeserializationError` that looks like an application bug and is not.
  */
-async function call(exportName: string, data: unknown): Promise<CallResult> {
-  const response = await fetch(serverFnUrl(exportName), {
+async function call(exportName: string, data: unknown, file = 'groups'): Promise<CallResult> {
+  const response = await fetch(serverFnUrl(exportName, file), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -331,6 +338,117 @@ async function main() {
     columns: { primaryCellId: true },
   })
   check('the borrowed member was put back', restored?.primaryCellId === originalCell)
+
+  /* ---- member ministry assignment ---- */
+  console.info('\nMinistry assignment on a member:')
+
+  const ministryA = await call('createGroup', {
+    name: `${PREFIX}Choir`,
+    type: 'ministry',
+    leaderUserId: null,
+    description: null,
+  })
+  const ministryB = await call('createGroup', {
+    name: `${PREFIX}Ushers`,
+    type: 'ministry',
+    leaderUserId: null,
+    description: null,
+  })
+  check('two test ministries were created', ministryA.ok && ministryB.ok)
+
+  const mA = await db.query.groups.findFirst({ where: eq(groups.name, `${PREFIX}Choir`) })
+  const mB = await db.query.groups.findFirst({ where: eq(groups.name, `${PREFIX}Ushers`) })
+  const deptGroup = await call('createGroup', {
+    name: `${PREFIX}Media`,
+    type: 'department',
+    leaderUserId: null,
+    description: null,
+  })
+  check('a non-ministry group was created for the clobber test', deptGroup.ok)
+  const dept = await db.query.groups.findFirst({ where: eq(groups.name, `${PREFIX}Media`) })
+
+  const [subject] = await db
+    .select({ id: members.id, name: members.displayName })
+    .from(members)
+    .where(isNull(members.mergedIntoId))
+    .limit(1)
+
+  if (mA && mB && dept && subject) {
+    /* A department membership that the member form does NOT govern. */
+    await db
+      .insert(groupMembers)
+      .values({ groupId: dept.id, memberId: subject.id, role: 'member' })
+      .onConflictDoNothing()
+
+    const base = {
+      id: subject.id,
+      displayName: subject.name,
+      gender: null,
+      maritalStatus: null,
+      membershipStage: 'member',
+      status: 'active',
+      birthMonth: null,
+      cellId: null,
+      phone: null,
+      residentialAddress: null,
+      notes: null,
+    }
+
+    const assigned = await call('updateMember', { ...base, ministryIds: [mA.id, mB.id] }, 'members')
+    check(
+      'a member can be put in two ministries at once',
+      assigned.ok,
+      assigned.ok ? '' : assigned.error,
+    )
+
+    const after = await db
+      .select({ groupId: groupMembers.groupId })
+      .from(groupMembers)
+      .where(eq(groupMembers.memberId, subject.id))
+    const ids = new Set(after.map((a) => a.groupId))
+    check('both ministries were written', ids.has(mA.id) && ids.has(mB.id))
+
+    /* The guard that matters: editing a member must not wipe other group types. */
+    const dropped = await call('updateMember', { ...base, ministryIds: [mA.id] }, 'members')
+    check('a ministry can be removed', dropped.ok, dropped.ok ? '' : dropped.error)
+    const after2 = await db
+      .select({ groupId: groupMembers.groupId })
+      .from(groupMembers)
+      .where(eq(groupMembers.memberId, subject.id))
+    const ids2 = new Set(after2.map((a) => a.groupId))
+    check('the removed ministry is gone', !ids2.has(mB.id))
+    check('the kept ministry survives', ids2.has(mA.id))
+    check(
+      'a DEPARTMENT membership is NOT clobbered by editing ministries',
+      ids2.has(dept.id),
+      'editing a member wiped a group membership the form does not govern',
+    )
+
+    /* A cell id smuggled into ministryIds must be ignored, not stored. */
+    const unassignedCell = await db.query.groups.findFirst({
+      where: eq(groups.isUnassignedBucket, true),
+    })
+    if (unassignedCell) {
+      await call('updateMember', { ...base, ministryIds: [unassignedCell.id] }, 'members')
+      const after3 = await db
+        .select({ groupId: groupMembers.groupId })
+        .from(groupMembers)
+        .where(eq(groupMembers.memberId, subject.id))
+      check(
+        'a CELL id passed as a ministry is rejected, not stored',
+        !after3.some((a) => a.groupId === unassignedCell.id),
+        'a cell was written into group_members via the ministry field',
+      )
+    }
+
+    /*
+     * No explicit cleanup of the subject's rows: deleting every
+     * `group_members` row for this member would wipe real memberships the
+     * moment the church starts using ministries. Dropping the test GROUPS in
+     * cleanup() cascades to exactly the rows this test created, and nothing
+     * else.
+     */
+  }
 
   const removed = await cleanup()
   console.info(`\nCleaned up ${removed} test group(s) and the harness account.`)

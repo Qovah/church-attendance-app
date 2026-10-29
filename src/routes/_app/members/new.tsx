@@ -54,6 +54,7 @@ function NewMemberPage() {
         <MemberForm
           initial={EMPTY_MEMBER}
           cells={data.cells}
+          ministries={data.ministries}
           canSeeContacts={data.canSeeContacts}
           canSeeAddress={data.canSeeAddress}
           submitLabel="Add member"

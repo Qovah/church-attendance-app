@@ -65,6 +65,7 @@ export type MemberFormValues = {
   status: 'active' | 'inactive' | 'relocated' | 'deceased'
   birthMonth: number | null
   cellId: string | null
+  ministryIds: string[]
   phone: string | null
   residentialAddress: string | null
   notes: string | null
@@ -78,6 +79,7 @@ export const EMPTY_MEMBER: MemberFormValues = {
   status: 'active',
   birthMonth: null,
   cellId: null,
+  ministryIds: [],
   phone: null,
   residentialAddress: null,
   notes: null,
@@ -86,6 +88,7 @@ export const EMPTY_MEMBER: MemberFormValues = {
 export function MemberForm({
   initial,
   cells,
+  ministries,
   canSeeContacts,
   canSeeAddress,
   submitLabel,
@@ -95,6 +98,7 @@ export function MemberForm({
 }: {
   initial: MemberFormValues
   cells: { id: string; name: string }[]
+  ministries: { id: string; name: string }[]
   canSeeContacts: boolean
   canSeeAddress: boolean
   submitLabel: string
@@ -197,6 +201,57 @@ export function MemberForm({
             options={STATUSES.map((s) => ({ value: s.value, label: s.label }))}
           />
         </Field>
+      </div>
+
+      {/*
+       * Ministries are PLURAL and a cell is singular, and that asymmetry is
+       * the data model showing through rather than an inconsistency: exactly
+       * one cell owns a member's attendance, while serving in the choir and
+       * ushering at the same time is normal. Toggle chips rather than a
+       * multi-select listbox — they work with a thumb.
+       */}
+      <div className="space-y-2">
+        <Label className="text-sm font-medium">Ministry</Label>
+        {ministries.length === 0 ? (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            No ministries have been set up yet. Create them under Cells &amp; ministries, and they
+            will appear here.
+          </p>
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-2">
+              {ministries.map((m) => {
+                const on = values.ministryIds.includes(m.id)
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      set(
+                        'ministryIds',
+                        on
+                          ? values.ministryIds.filter((id) => id !== m.id)
+                          : [...values.ministryIds, m.id],
+                      )
+                    }
+                    className={`rounded-full border px-3.5 py-2 text-sm transition-colors ${
+                      on
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'bg-card text-muted-foreground hover:bg-accent/10'
+                    }`}
+                  >
+                    {m.name}
+                  </button>
+                )
+              })}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Pick as many as apply, or none. Ministries do not affect attendance — that is the
+              cell&rsquo;s job.
+            </p>
+          </>
+        )}
       </div>
 
       {canSeeContacts || canSeeAddress ? (

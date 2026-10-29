@@ -21,7 +21,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { auditLog, groups, members } from '@/db/schema'
+import { auditLog, groupMembers, groups, members } from '@/db/schema'
 import { can, canAny } from '@/lib/permissions'
 import { parseGhanaPhone } from '@/lib/phone'
 import { authedMiddleware, requireCapability } from './middleware'
@@ -46,6 +46,8 @@ export type MemberListRow = {
 export type MembersPayload = {
   members: MemberListRow[]
   cells: { id: string; name: string; isUnassignedBucket: boolean }[]
+  /** Ministries someone can be put in. Overlapping, unlike cells. */
+  ministries: { id: string; name: string }[]
   /** Whether the viewer was given contact details, so the UI knows not to offer them. */
   canSeeContacts: boolean
   /** Narrower than `canSeeContacts`: home and digital addresses. */
@@ -85,15 +87,22 @@ export const fetchMembers = createServerFn({ method: 'GET' })
       .where(notMerged)
       .orderBy(asc(members.displayName))
 
-    const cells = await db
-      .select({
-        id: groups.id,
-        name: groups.name,
-        isUnassignedBucket: groups.isUnassignedBucket,
-      })
-      .from(groups)
-      .where(and(eq(groups.type, 'cell'), eq(groups.isActive, true)))
-      .orderBy(asc(groups.name))
+    const [cells, ministries] = await Promise.all([
+      db
+        .select({
+          id: groups.id,
+          name: groups.name,
+          isUnassignedBucket: groups.isUnassignedBucket,
+        })
+        .from(groups)
+        .where(and(eq(groups.type, 'cell'), eq(groups.isActive, true)))
+        .orderBy(asc(groups.name)),
+      db
+        .select({ id: groups.id, name: groups.name })
+        .from(groups)
+        .where(and(eq(groups.type, 'ministry'), eq(groups.isActive, true)))
+        .orderBy(asc(groups.name)),
+    ])
 
     return {
       members: rows.map((r) => ({
@@ -104,6 +113,7 @@ export const fetchMembers = createServerFn({ method: 'GET' })
         residentialAddress: canSeeAddress ? r.residentialAddress : null,
       })),
       cells,
+      ministries,
       canSeeContacts,
       canSeeAddress,
     }
@@ -150,6 +160,8 @@ export const assignMembersToCell = createServerFn({ method: 'POST' })
   })
 
 export type MemberDetail = MemberListRow & {
+  /** Overlapping ministry membership, unlike the single owning cell. */
+  ministries: { id: string; name: string }[]
   givenName: string | null
   familyName: string | null
   whatsappE164: string | null
@@ -212,9 +224,17 @@ export const fetchMember = createServerFn({ method: 'GET' })
       throw new Error('That record was merged into another. Open the surviving record instead.')
     }
 
+    const ministryRows = await db
+      .select({ id: groups.id, name: groups.name })
+      .from(groupMembers)
+      .innerJoin(groups, eq(groups.id, groupMembers.groupId))
+      .where(and(eq(groupMembers.memberId, data.id), eq(groups.type, 'ministry')))
+      .orderBy(asc(groups.name))
+
     const { mergedIntoId: _ignored, ...rest } = row
     return {
       ...rest,
+      ministries: ministryRows,
       gender: rest.gender as 'male' | 'female' | null,
       phoneE164: canSeeContacts ? rest.phoneE164 : null,
       whatsappE164: canSeeContacts ? rest.whatsappE164 : null,
@@ -222,6 +242,62 @@ export const fetchMember = createServerFn({ method: 'GET' })
       digitalAddress: canSeeAddress ? rest.digitalAddress : null,
     }
   })
+
+/**
+ * Replace a member's MINISTRY memberships with exactly `ministryIds`.
+ *
+ * Scoped to `type = 'ministry'` on purpose. `group_members` also carries
+ * departments, age bands and anything else overlapping, and a naive
+ * "delete all rows for this member, insert the new ones" would silently wipe
+ * those every time somebody edited a name. Only the rows this form actually
+ * governs are touched.
+ *
+ * Also verifies the ids really are active ministries rather than trusting the
+ * client: this is a publicly POST-able endpoint, and without the check anyone
+ * could file a member under a cell and corrupt attendance ownership.
+ */
+async function setMinistries(memberId: string, ministryIds: string[]): Promise<string[]> {
+  const valid =
+    ministryIds.length === 0
+      ? []
+      : await db
+          .select({ id: groups.id })
+          .from(groups)
+          .where(
+            and(
+              inArray(groups.id, ministryIds),
+              eq(groups.type, 'ministry'),
+              eq(groups.isActive, true),
+            ),
+          )
+  const validIds = valid.map((v) => v.id)
+
+  const current = await db
+    .select({ groupId: groupMembers.groupId })
+    .from(groupMembers)
+    .innerJoin(groups, eq(groups.id, groupMembers.groupId))
+    .where(and(eq(groupMembers.memberId, memberId), eq(groups.type, 'ministry')))
+
+  const currentIds = new Set(current.map((c) => c.groupId))
+  const wanted = new Set(validIds)
+
+  const toRemove = [...currentIds].filter((id) => !wanted.has(id))
+  const toAdd = validIds.filter((id) => !currentIds.has(id))
+
+  if (toRemove.length > 0) {
+    await db
+      .delete(groupMembers)
+      .where(and(eq(groupMembers.memberId, memberId), inArray(groupMembers.groupId, toRemove)))
+  }
+  if (toAdd.length > 0) {
+    await db
+      .insert(groupMembers)
+      .values(toAdd.map((groupId) => ({ groupId, memberId, role: 'member' as const })))
+      .onConflictDoNothing()
+  }
+
+  return validIds
+}
 
 const updateMemberInput = z.object({
   id: z.string().uuid(),
@@ -232,6 +308,11 @@ const updateMemberInput = z.object({
   status: z.enum(['active', 'inactive', 'relocated', 'deceased']),
   birthMonth: z.number().int().min(1).max(12).nullable(),
   cellId: z.string().uuid().nullable(),
+  /*
+   * Plural, because ministries overlap — someone sings in the choir AND
+   * ushers. A cell is singular because exactly one cell owns attendance.
+   */
+  ministryIds: z.array(z.string().uuid()).max(20).default([]),
   phone: z.string().trim().nullable(),
   residentialAddress: z.string().trim().max(300).nullable(),
   notes: z.string().trim().max(2000).nullable(),
@@ -284,6 +365,8 @@ export const updateMember = createServerFn({ method: 'POST' })
       })
       .where(eq(members.id, data.id))
 
+    const appliedMinistries = await setMinistries(data.id, data.ministryIds)
+
     await db.insert(auditLog).values({
       actorUserId: context.user.id,
       action: 'member.updated',
@@ -308,6 +391,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         status: data.status,
         birthMonth: data.birthMonth,
         primaryCellId: data.cellId,
+        ministryIds: appliedMinistries,
         phoneE164,
         residentialAddress: data.residentialAddress,
       },
@@ -373,12 +457,19 @@ export const createMember = createServerFn({ method: 'POST' })
 
     if (!created) throw new Error('Could not save that member.')
 
+    const appliedMinistries = await setMinistries(created.id, data.ministryIds)
+
     await db.insert(auditLog).values({
       actorUserId: context.user.id,
       action: 'member.created',
       entityType: 'member',
       entityId: created.id,
-      after: { displayName: data.displayName, phoneE164, primaryCellId: cellId },
+      after: {
+        displayName: data.displayName,
+        phoneE164,
+        primaryCellId: cellId,
+        ministryIds: appliedMinistries,
+      },
     })
 
     return {
