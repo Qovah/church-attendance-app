@@ -4,8 +4,8 @@
  * Two things shape this module.
  *
  * First, contact details are privileged. `member:read:all` sees phone numbers
- * and home addresses; `member:read:group` sees names and cells only. Roughly a
- * third of this roster are minors, so the redaction happens **server-side** —
+ * and home addresses; `member:read:roster` sees names and cells only. Roughly
+ * a third of this roster are minors, so the redaction happens **server-side** —
  * the narrower role never receives the data at all, rather than receiving it
  * and having the UI decline to draw it.
  *
@@ -20,7 +20,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { auditLog, groups, members } from '@/db/schema'
-import { can } from '@/lib/permissions'
+import { can, canAny } from '@/lib/permissions'
 import { parseGhanaPhone } from '@/lib/phone'
 import { authedMiddleware, requireCapability } from './middleware'
 import { notMerged } from './roster'
@@ -52,7 +52,10 @@ export const fetchMembers = createServerFn({ method: 'GET' })
   .middleware([authedMiddleware])
   .handler(async ({ context }): Promise<MembersPayload> => {
     const canSeeContacts = can(context.user.role, 'member:read:all')
-    if (!canSeeContacts && !can(context.user.role, 'member:read:group')) {
+    if (
+      !canSeeContacts &&
+      !canAny(context.user.role, ['member:read:roster', 'member:read:group'])
+    ) {
       throw new Error('You do not have permission to view the member list.')
     }
 
@@ -158,7 +161,10 @@ export const fetchMember = createServerFn({ method: 'GET' })
   .validator((data: unknown) => memberIdInput.parse(data))
   .handler(async ({ data, context }): Promise<MemberDetail> => {
     const canSeeContacts = can(context.user.role, 'member:read:all')
-    if (!canSeeContacts && !can(context.user.role, 'member:read:group')) {
+    if (
+      !canSeeContacts &&
+      !canAny(context.user.role, ['member:read:roster', 'member:read:group'])
+    ) {
       throw new Error('You do not have permission to view member records.')
     }
 

@@ -1,5 +1,13 @@
 import { Link, Outlet, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
-import { CircleUserRound, GitMerge, LayoutDashboard, LogOut, Network, Users } from 'lucide-react'
+import {
+  CircleUserRound,
+  ClipboardCheck,
+  GitMerge,
+  LayoutDashboard,
+  LogOut,
+  Network,
+  Users,
+} from 'lucide-react'
 import { Mark } from '@/components/brand'
 import { Button } from '@/components/ui/button'
 import {
@@ -43,11 +51,18 @@ const NAV: NavItem[] = [
     capability: 'report:read:group',
   },
   {
+    to: '/attendance',
+    label: 'Attendance',
+    short: 'Mark',
+    icon: ClipboardCheck,
+    capability: 'attendance:record',
+  },
+  {
     to: '/members',
     label: 'Members',
     short: 'Members',
     icon: Users,
-    capability: 'member:read:group',
+    capability: 'member:read:roster',
   },
   {
     to: '/groups',

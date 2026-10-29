@@ -15,6 +15,13 @@
       "when": 1793281454024,
       "tag": "0001_cloudy_freak",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793289175717,
+      "tag": "0002_perpetual_maelstrom",
+      "breakpoints": true
     }
   ]
 }

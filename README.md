@@ -17,7 +17,7 @@ Design and decisions: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | ✅  | Member import: 1,003 records with normalisation + provenance        |
 | ✅  | Duplicate review queue: 98 candidate pairs, soft merge, audit trail |
 | ✅  | Dashboard (roster health), user management                          |
-| ⬜  | Phase 1 — attendance capture, member directory                      |
+| ✅  | Phase 1 — member directory, cell/ministry CRUD, attendance capture  |
 | ⬜  | Phase 2 — reports and PDF export                                    |
 | ⬜  | Phase 3 — bulk SMS via SimplySend                                   |
 
@@ -62,6 +62,8 @@ being sent, so local development costs no SMS credits.
 | `pnpm import:members`                           | Spreadsheet import + duplicate detection  |
 | `pnpm tsx scripts/check-merge.ts`               | Asserts merge invariants, then rolls back |
 | `pnpm tsx scripts/check-phone.ts`               | Phone parser against real source values   |
+| `pnpm check:groups`                             | Group CRUD guard rails over real HTTP     |
+| `pnpm check:attendance`                         | Attendance guard rails over real HTTP     |
 
 ## Things that will bite you
 
@@ -96,6 +98,17 @@ Collected while building this; most cost real debugging time.
 10. **You cannot sign in with a number that has no account** — by design. Run
     `scripts/create-admin.ts` first. With `SMS_DRY_RUN=true` the code is in the
     dev server terminal, and the login screen says so.
+11. **Absence is derived from `services.roll_closed_at`, not from `group_rolls`.**
+    Cell membership is optional here and most of the roster has none, so a
+    per-cell close can never account for everybody. Anchor any new report on
+    the service close, or everyone without a cell silently drops out of it.
+12. **A `createServerFn({ method: 'GET' })` will not accept a POST** — it
+    answers `expected GET method. Got POST`. The payload rides in a
+    `?payload=<seroval>` query param, not the body. See `callGet` in
+    `scripts/check-attendance.ts`.
+13. **Server functions speak seroval, not JSON.** Posting plain JSON gets you a
+    `SerovalDeserializationError` that reads like an application bug. Use
+    `toJSON` from `seroval` when calling one from a script.
 
 ## Layout
 

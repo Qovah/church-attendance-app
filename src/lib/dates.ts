@@ -1,0 +1,29 @@
+/**
+ * Date helpers for services.
+ *
+ * A service belongs to a *day*, not an instant, so its date is stored and
+ * handled as a plain `YYYY-MM-DD` string. Parsing one with `new Date(iso)`
+ * would read it as UTC midnight and render as the previous day for anyone west
+ * of Greenwich, so the parts are split out and fed to the local constructor
+ * instead.
+ */
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** Today in the viewer's own timezone, as `YYYY-MM-DD`. */
+export function todayLocal(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/** `2026-10-25` → `Sun, 25 Oct 2026`. Returns the input unchanged if unparseable. */
+export function formatServiceDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  if (!y || !m || !d) return iso
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+}

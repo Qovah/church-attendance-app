@@ -109,11 +109,15 @@ Confirmed choice. The deciding factor is that **your users may not have email ad
 
 Attendance rows exist **only for people who showed up**. An absentee is computed, not stored:
 
-> A member is absent from a service if they were active on that date, their group's roll was marked complete for that service, and no attendance row exists for them.
+> A member is absent from a service if they were active on that date, **the service's** roll was closed, and no attendance row exists for them.
 
 This keeps writes proportional to people present (~500/service, not 1,000), makes "absent" always consistent with the roster, and means correcting a roster retroactively fixes history for free.
 
-The critical consequence: **we must know whether the roll was actually taken.** Without it, "no attendance row" is ambiguous between _didn't come_ and _nobody marked anyone_. Because leaders mark their own groups, completion is tracked **per group per service**, not per service.
+The critical consequence: **we must know whether the roll was actually taken.** Without it, "no attendance row" is ambiguous between _didn't come_ and _nobody marked anyone_. That flag is `services.roll_closed_at`.
+
+**Why the service and not the cell.** An earlier draft tracked completion per group per service, on the assumption that every member sits in a cell and their leader marks them. That assumption is false here: cell membership is optional and most of this roster has none. Anchoring absence to a cell roll would have left everyone without a cell permanently uncounted — not flagged, not chased, simply invisible to every report — which is the exact failure the old spreadsheet had. The service is the only unit every member is in scope for, so the service is what closes.
+
+`group_rolls` survives as optional per-cell bookkeeping: it answers "was Grace cell actually walked through?", which is what tells a pastor whether a cell's zero is real or merely unmarked. It is a progress marker, not the source of truth.
 
 ### 4.2 Schema
 
@@ -169,11 +173,14 @@ services
   id, service_type_id fk, service_date date, starts_at timestamptz
   title, notes
   door_headcount int null      -- counted total, independent of named marking
+  roll_closed_at timestamptz null   -- THE flag that makes absence derivable (§4.1)
+  roll_closed_by uuid fk null
+  roster_size_at_close int null     -- so historical rates stay honest as the roll grows
   created_at
   unique (service_type_id, service_date)
 
-group_rolls                    -- did this group actually get marked?
-  service_id, group_id
+group_rolls                    -- optional: was this cell actually walked through?
+  service_id, group_id              -- per-cell completeness, NOT the source of truth
   completed_at timestamptz null, completed_by uuid fk null
   primary key (service_id, group_id)
 
@@ -181,7 +188,7 @@ attendance                     -- presence only; absence is derived
   id, service_id fk, member_id fk
   status enum(present, excused) not null default 'present'
       -- v1 only ever writes 'present'; 'excused' reserved so adding it later needs no migration
-  via_group_id uuid fk null    -- provenance: whose roll recorded it
+  via_group_id uuid fk null    -- provenance: whose roll recorded it; null is normal
   method enum(group_leader, usher, self, import, retro) not null
   recorded_by uuid fk, recorded_at timestamptz
   unique (service_id, member_id)   -- ** prevents double-counting **
@@ -255,41 +262,50 @@ Attending _either_ Sunday service breaks the streak, so someone who switches bet
 
 ## 5. Permissions
 
-Role enum on `user`, plus a capability map in code. Enforced in TanStack Start **function middleware** — never in route guards alone.
+Role on `user` (plain `text`, not a pg enum, so roles can be renamed without a type migration), plus a capability map in code. Enforced in TanStack Start **function middleware** — never in route guards alone.
 
-| Capability                                   | Admin | Pastor / Leadership | Group Leader | Registrar |
-| -------------------------------------------- | ----- | ------------------- | ------------ | --------- |
-| `member:read:all` (incl. phone, address)     | ✓     | ✓                   | —            | ✓         |
-| `member:read:group` (name + attendance only) | ✓     | ✓                   | ✓            | ✓         |
-| `member:write`                               | ✓     | —                   | —            | ✓         |
-| `attendance:write:group`                     | ✓     | —                   | ✓            | —         |
-| `attendance:write:all`                       | ✓     | —                   | —            | —         |
-| `attendance:amend` (edit a closed roll)      | ✓     | ✓                   | —            | —         |
-| `report:read:all`                            | ✓     | ✓                   | —            | —         |
-| `report:read:group`                          | ✓     | ✓                   | ✓            | —         |
-| `sms:draft`                                  | ✓     | ✓                   | —            | —         |
-| `sms:send` (spends money)                    | ✓     | ✓                   | —            | —         |
-| `segment:manage`                             | ✓     | ✓                   | —            | —         |
-| `user:manage`                                | ✓     | —                   | —            | —         |
-| `import:run`                                 | ✓     | —                   | —            | —         |
-| `audit:read`                                 | ✓     | —                   | —            | —         |
+| Capability                                     | Admin | Pastor / Leadership | Cell Leader | Secretary |
+| ---------------------------------------------- | ----- | ------------------- | ----------- | --------- |
+| `member:read:all` (incl. phone, address)       | ✓     | ✓                   | —           | ✓         |
+| `member:read:roster` (every name, no contacts) | ✓     | ✓                   | ✓           | ✓         |
+| `member:read:group` (own cell + attendance)    | ✓     | ✓                   | ✓           | ✓         |
+| `member:write`                                 | ✓     | —                   | —           | ✓         |
+| `attendance:record` (mark anyone, close roll)  | ✓     | ✓                   | ✓           | ✓         |
+| `attendance:amend` (reopen/edit a closed roll) | ✓     | ✓                   | —           | —         |
+| `report:read:all`                              | ✓     | ✓                   | —           | —         |
+| `report:read:group`                            | ✓     | ✓                   | ✓           | —         |
+| `sms:draft`                                    | ✓     | ✓                   | —           | —         |
+| `sms:send` (spends money)                      | ✓     | ✓                   | —           | —         |
+| `segment:manage`                               | ✓     | ✓                   | —           | —         |
+| `service:manage`                               | ✓     | ✓                   | —           | ✓         |
+| `group:manage`                                 | ✓     | —                   | —           | —         |
+| `user:manage`                                  | ✓     | —                   | —           | —         |
+| `import:run`                                   | ✓     | —                   | —           | —         |
+| `audit:read`                                   | ✓     | —                   | —           | —         |
 
-Deliberate choices: a **group leader never sees phone numbers or home addresses** — they see names and attendance for their own group, which is all marking requires. This is the separation Sheets could not express. `sms:send` is split from `sms:draft` because sending spends real credits.
+Deliberate choices:
+
+- **Everyone can take attendance.** `attendance:record` is held by every role and is not cell-scoped. On a Sunday morning the bottleneck must never be "the person holding the phone lacks a permission", and a missing tick is worse than a stray one: a stray tick is visible and reversible, a missing one silently reports a member absent. Every write is stamped with `attendance.recorded_by`, so this is accountable rather than anonymous.
+- **The real guard is `attendance:amend`, not marking.** Anyone may mark and close; only leadership may reopen a closed roll or edit it afterwards, because that rewrites history rather than recording it.
+- **A cell leader never sees phone numbers or home addresses.** They hold `member:read:roster` — every member's _name_, so anybody who walks in can be found and marked — but not `member:read:all`. Splitting "see a name" from "see how to contact them" is what lets attendance be universal while contact details stay scarce; roughly a third of the roster are minors. Redaction is server-side, so the narrower role never receives the data at all.
+- **The secretary holds `service:manage`** so the role is self-sufficient: create today's gathering, mark the roll, close it, without needing an admin to unlock the morning.
+- `sms:send` is split from `sms:draft` because sending spends real credits.
 
 ---
 
 ## 6. Attendance UX
 
-The screen that must work for a five-year-old. One route: _pick service → pick your group → tap faces_.
+The screen that must work for a five-year-old. One route: _pick service → find the person → tap_.
 
-- Leader opens the app on Sunday; it **already knows** today's service and their group. No setup.
-- A vertical list of their 10–30 members, large rows, big tap targets, photo or coloured initials.
+- Whoever is marking opens the app on Sunday; it **already knows** today's service. No setup.
+- Type-to-find over the whole roster, because the person in front of you may be in no cell at all. An optional cell filter narrows it to 10–30 rows for a leader working their own group.
+- Large rows, big tap targets, coloured initials.
 - **One tap = present.** Tap again = undo. No save button; each tap is an optimistic mutation.
 - Live count pinned to the top: `18 of 24 present`.
 - **No excused-absence flow in v1** — present or absent only. One less concept to explain, and it keeps the screen down to a single gesture. The schema reserves `excused` so adding it later is a settings change, not a migration.
 - A `sonner` toast with **Undo** on every mark, so mistakes are cheap and nobody fears tapping.
 - `vaul` drawer for member detail, so you never navigate away and lose your place.
-- **"Done — close roll"** button writes `group_rolls.completed_at`. Until that is pressed, absentees are _not_ computed for that group. This is the single most important interaction in the app and it is explicit, never inferred.
+- **"Done — close attendance"** writes `services.roll_closed_at` and snapshots the active roster size. Until that is pressed, absentees are _not_ computed for that service. This is the single most important interaction in the app and it is explicit, never inferred. Reopening it afterwards needs `attendance:amend`, because by then it has already turned a thousand blanks into a thousand absences.
 - Connectivity is "mobile data, usually fine", so: **online-first with optimistic updates and a retry queue**. Marks persist locally and flush on reconnect, with a visible "3 marks pending" chip. Not full offline-first — that complexity isn't justified by your conditions, and the retry queue covers brief dropouts.
 - Adding a first-timer mid-service: one field (name), everything else later. Never block the roll on a form.
 

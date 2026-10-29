@@ -65,6 +65,25 @@ export const services = pgTable(
      */
     doorHeadcount: integer('door_headcount'),
 
+    /**
+     * Null until someone presses "Done — close attendance". This is what makes
+     * absence derivable (ARCHITECTURE.md §4.1): without it, "no attendance row"
+     * is ambiguous between *didn't come* and *nobody marked anyone*.
+     *
+     * This lives on the service rather than only on `group_rolls` because
+     * membership of a cell is optional — most of this roster belongs to none —
+     * so a per-cell close can never account for everybody. The service is the
+     * only unit every member is in scope for.
+     */
+    rollClosedAt: timestamp('roll_closed_at', { withTimezone: true }),
+    rollClosedBy: text('roll_closed_by').references(() => user.id, { onDelete: 'set null' }),
+
+    /**
+     * How many members were active when the roll closed, so a historical
+     * attendance rate stays honest as the roster grows.
+     */
+    rosterSizeAtClose: integer('roster_size_at_close'),
+
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -72,15 +91,19 @@ export const services = pgTable(
   (t) => [
     uniqueIndex('services_type_date_unique').on(t.serviceTypeId, t.serviceDate),
     index('services_date_idx').on(t.serviceDate),
+    index('services_roll_closed_idx').on(t.rollClosedAt),
   ],
 )
 
 /**
- * Did this cell's roll actually get marked for this service?
+ * Did this *cell* get worked through for this service?
  *
- * This table is what makes absence derivable. Without it, "no attendance row"
- * is ambiguous between *didn't come* and *nobody marked anyone*. Absence is
- * only ever computed for cells whose roll is closed.
+ * Optional bookkeeping, not the source of truth. Absence is derived from
+ * `services.roll_closed_at` (above), because members need not belong to a cell.
+ * What this table adds is per-cell completeness — "Grace cell was walked
+ * through, Zion cell was not" — which is what tells a pastor whether a cell's
+ * zero is real or just unmarked. A cell leader closing their own section is a
+ * progress marker; the service close is the one that makes absence count.
  */
 export const groupRolls = pgTable(
   'group_rolls',
