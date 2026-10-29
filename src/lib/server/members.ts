@@ -1,0 +1,384 @@
+/**
+ * The member directory.
+ *
+ * Two things shape this module.
+ *
+ * First, contact details are privileged. `member:read:all` sees phone numbers
+ * and home addresses; `member:read:group` sees names and cells only. Roughly a
+ * third of this roster are minors, so the redaction happens **server-side** —
+ * the narrower role never receives the data at all, rather than receiving it
+ * and having the UI decline to draw it.
+ *
+ * Second, the roster is about a thousand people, which is small enough to send
+ * whole and sort and filter in the browser. That keeps the directory instant
+ * on a phone with one patchy bar of signal, which is the actual deployment
+ * environment. If this ever reaches five figures, paginate server-side; until
+ * then a single query beats a round trip per keystroke.
+ */
+import { createServerFn } from '@tanstack/react-start'
+import { and, asc, eq, inArray } from 'drizzle-orm'
+import { z } from 'zod'
+import { db } from '@/db'
+import { auditLog, groups, members } from '@/db/schema'
+import { can } from '@/lib/permissions'
+import { parseGhanaPhone } from '@/lib/phone'
+import { authedMiddleware, requireCapability } from './middleware'
+import { notMerged } from './roster'
+
+export type MemberListRow = {
+  id: string
+  displayName: string
+  gender: 'male' | 'female' | null
+  maritalStatus: string | null
+  membershipStage: string
+  status: string
+  ageGroupReported: string | null
+  birthMonth: number | null
+  cellId: string | null
+  cellName: string | null
+  /** Null when the viewer lacks `member:read:all`. Not merely hidden — absent. */
+  phoneE164: string | null
+  residentialAddress: string | null
+}
+
+export type MembersPayload = {
+  members: MemberListRow[]
+  cells: { id: string; name: string; isUnassignedBucket: boolean }[]
+  /** Whether the viewer was given contact details, so the UI knows not to offer them. */
+  canSeeContacts: boolean
+}
+
+export const fetchMembers = createServerFn({ method: 'GET' })
+  .middleware([authedMiddleware])
+  .handler(async ({ context }): Promise<MembersPayload> => {
+    const canSeeContacts = can(context.user.role, 'member:read:all')
+    if (!canSeeContacts && !can(context.user.role, 'member:read:group')) {
+      throw new Error('You do not have permission to view the member list.')
+    }
+
+    const rows = await db
+      .select({
+        id: members.id,
+        displayName: members.displayName,
+        gender: members.gender,
+        maritalStatus: members.maritalStatus,
+        membershipStage: members.membershipStage,
+        status: members.status,
+        ageGroupReported: members.ageGroupReported,
+        birthMonth: members.birthMonth,
+        cellId: members.primaryCellId,
+        cellName: groups.name,
+        phoneE164: members.phoneE164,
+        residentialAddress: members.residentialAddress,
+      })
+      .from(members)
+      .leftJoin(groups, eq(groups.id, members.primaryCellId))
+      .where(notMerged)
+      .orderBy(asc(members.displayName))
+
+    const cells = await db
+      .select({
+        id: groups.id,
+        name: groups.name,
+        isUnassignedBucket: groups.isUnassignedBucket,
+      })
+      .from(groups)
+      .where(and(eq(groups.type, 'cell'), eq(groups.isActive, true)))
+      .orderBy(asc(groups.name))
+
+    return {
+      members: rows.map((r) => ({
+        ...r,
+        gender: r.gender as 'male' | 'female' | null,
+        // Redacted here, not in the component. See the module comment.
+        phoneE164: canSeeContacts ? r.phoneE164 : null,
+        residentialAddress: canSeeContacts ? r.residentialAddress : null,
+      })),
+      cells,
+      canSeeContacts,
+    }
+  })
+
+const assignCellInput = z.object({
+  memberIds: z.array(z.string().uuid()).min(1).max(1000),
+  cellId: z.string().uuid(),
+})
+
+/**
+ * Put members into a cell — in bulk, because the starting position is 910
+ * people in one undifferentiated bucket and doing that one at a time is not a
+ * realistic afternoon.
+ */
+export const assignMembersToCell = createServerFn({ method: 'POST' })
+  .middleware([requireCapability('member:write')])
+  .validator((data: unknown) => assignCellInput.parse(data))
+  .handler(async ({ data, context }) => {
+    const cell = await db.query.groups.findFirst({ where: eq(groups.id, data.cellId) })
+    if (!cell) throw new Error('That cell no longer exists.')
+    if (cell.type !== 'cell') {
+      throw new Error(
+        `${cell.name} is not a cell. Only a cell can be responsible for marking attendance.`,
+      )
+    }
+    if (!cell.isActive) throw new Error(`${cell.name} is archived. Restore it first.`)
+
+    const updated = await db
+      .update(members)
+      .set({ primaryCellId: data.cellId, updatedAt: new Date() })
+      .where(and(inArray(members.id, data.memberIds), notMerged))
+      .returning({ id: members.id })
+
+    await db.insert(auditLog).values({
+      actorUserId: context.user.id,
+      action: 'member.cell_assigned',
+      entityType: 'group',
+      entityId: data.cellId,
+      after: { cellName: cell.name, memberCount: updated.length },
+    })
+
+    return { ok: true as const, moved: updated.length, cellName: cell.name }
+  })
+
+export type MemberDetail = MemberListRow & {
+  givenName: string | null
+  familyName: string | null
+  whatsappE164: string | null
+  digitalAddress: string | null
+  invitedByText: string | null
+  notes: string | null
+  source: string
+  joinedAt: string | null
+  photoUrl: string | null
+}
+
+const memberIdInput = z.object({ id: z.string().uuid() })
+
+export const fetchMember = createServerFn({ method: 'GET' })
+  .middleware([authedMiddleware])
+  .validator((data: unknown) => memberIdInput.parse(data))
+  .handler(async ({ data, context }): Promise<MemberDetail> => {
+    const canSeeContacts = can(context.user.role, 'member:read:all')
+    if (!canSeeContacts && !can(context.user.role, 'member:read:group')) {
+      throw new Error('You do not have permission to view member records.')
+    }
+
+    const [row] = await db
+      .select({
+        id: members.id,
+        displayName: members.displayName,
+        givenName: members.givenName,
+        familyName: members.familyName,
+        gender: members.gender,
+        maritalStatus: members.maritalStatus,
+        membershipStage: members.membershipStage,
+        status: members.status,
+        ageGroupReported: members.ageGroupReported,
+        birthMonth: members.birthMonth,
+        cellId: members.primaryCellId,
+        cellName: groups.name,
+        phoneE164: members.phoneE164,
+        whatsappE164: members.whatsappE164,
+        residentialAddress: members.residentialAddress,
+        digitalAddress: members.digitalAddress,
+        invitedByText: members.invitedByText,
+        notes: members.notes,
+        source: members.source,
+        joinedAt: members.joinedAt,
+        photoUrl: members.photoUrl,
+        mergedIntoId: members.mergedIntoId,
+      })
+      .from(members)
+      .leftJoin(groups, eq(groups.id, members.primaryCellId))
+      .where(eq(members.id, data.id))
+      .limit(1)
+
+    if (!row) throw new Error('That member no longer exists.')
+    if (row.mergedIntoId) {
+      throw new Error('That record was merged into another. Open the surviving record instead.')
+    }
+
+    const { mergedIntoId: _ignored, ...rest } = row
+    return {
+      ...rest,
+      gender: rest.gender as 'male' | 'female' | null,
+      phoneE164: canSeeContacts ? rest.phoneE164 : null,
+      whatsappE164: canSeeContacts ? rest.whatsappE164 : null,
+      residentialAddress: canSeeContacts ? rest.residentialAddress : null,
+      digitalAddress: canSeeContacts ? rest.digitalAddress : null,
+    }
+  })
+
+const updateMemberInput = z.object({
+  id: z.string().uuid(),
+  displayName: z.string().trim().min(2, 'A name is required.').max(120),
+  gender: z.enum(['male', 'female']).nullable(),
+  maritalStatus: z.enum(['single', 'married', 'divorced', 'separated', 'widowed']).nullable(),
+  membershipStage: z.enum(['first_timer', 'visitor', 'regular', 'member']),
+  status: z.enum(['active', 'inactive', 'relocated', 'deceased']),
+  birthMonth: z.number().int().min(1).max(12).nullable(),
+  cellId: z.string().uuid().nullable(),
+  phone: z.string().trim().nullable(),
+  residentialAddress: z.string().trim().max(300).nullable(),
+  notes: z.string().trim().max(2000).nullable(),
+})
+
+export const updateMember = createServerFn({ method: 'POST' })
+  .middleware([requireCapability('member:write')])
+  .validator((data: unknown) => updateMemberInput.parse(data))
+  .handler(async ({ data, context }) => {
+    const existing = await db.query.members.findFirst({ where: eq(members.id, data.id) })
+    if (!existing) throw new Error('That member no longer exists.')
+    if (existing.mergedIntoId) {
+      throw new Error('That record was merged into another and cannot be edited.')
+    }
+
+    /*
+     * An empty phone field means "this person has no number" — 44 of the
+     * imported rows genuinely had none — so it clears rather than failing.
+     * Anything non-empty has to parse, because a number that cannot receive
+     * an SMS is worse than a blank: it looks like we can reach them.
+     */
+    let phoneE164: string | null = null
+    if (data.phone) {
+      const parsed = parseGhanaPhone(data.phone)
+      if (!parsed.ok) {
+        throw new Error(`"${data.phone}" is not a valid Ghana phone number (${parsed.reason}).`)
+      }
+      phoneE164 = parsed.e164
+    }
+
+    if (data.cellId) {
+      const cell = await db.query.groups.findFirst({ where: eq(groups.id, data.cellId) })
+      if (!cell || cell.type !== 'cell') throw new Error('Pick a valid cell.')
+    }
+
+    await db
+      .update(members)
+      .set({
+        displayName: data.displayName,
+        gender: data.gender,
+        maritalStatus: data.maritalStatus,
+        membershipStage: data.membershipStage,
+        status: data.status,
+        birthMonth: data.birthMonth,
+        primaryCellId: data.cellId,
+        phoneE164,
+        residentialAddress: data.residentialAddress,
+        notes: data.notes,
+        updatedAt: new Date(),
+      })
+      .where(eq(members.id, data.id))
+
+    await db.insert(auditLog).values({
+      actorUserId: context.user.id,
+      action: 'member.updated',
+      entityType: 'member',
+      entityId: data.id,
+      before: {
+        displayName: existing.displayName,
+        gender: existing.gender,
+        maritalStatus: existing.maritalStatus,
+        membershipStage: existing.membershipStage,
+        status: existing.status,
+        birthMonth: existing.birthMonth,
+        primaryCellId: existing.primaryCellId,
+        phoneE164: existing.phoneE164,
+        residentialAddress: existing.residentialAddress,
+      },
+      after: {
+        displayName: data.displayName,
+        gender: data.gender,
+        maritalStatus: data.maritalStatus,
+        membershipStage: data.membershipStage,
+        status: data.status,
+        birthMonth: data.birthMonth,
+        primaryCellId: data.cellId,
+        phoneE164,
+        residentialAddress: data.residentialAddress,
+      },
+    })
+
+    return { ok: true as const }
+  })
+
+const createMemberInput = updateMemberInput.omit({ id: true })
+
+export const createMember = createServerFn({ method: 'POST' })
+  .middleware([requireCapability('member:write')])
+  .validator((data: unknown) => createMemberInput.parse(data))
+  .handler(async ({ data, context }) => {
+    let phoneE164: string | null = null
+    if (data.phone) {
+      const parsed = parseGhanaPhone(data.phone)
+      if (!parsed.ok) {
+        throw new Error(`"${data.phone}" is not a valid Ghana phone number (${parsed.reason}).`)
+      }
+      phoneE164 = parsed.e164
+    }
+
+    /*
+     * Warn, don't block. Families share handsets and real duplicates exist in
+     * this roster; the duplicate queue is where that gets adjudicated by a
+     * human, so registration is never the place to refuse someone.
+     */
+    const possibleDuplicate = phoneE164
+      ? await db.query.members.findFirst({
+          where: and(eq(members.phoneE164, phoneE164), notMerged),
+          columns: { id: true, displayName: true },
+        })
+      : null
+
+    // Fall back to the Unassigned bucket so a new member is never invisible.
+    let cellId = data.cellId
+    if (!cellId) {
+      const bucket = await db.query.groups.findFirst({
+        where: eq(groups.isUnassignedBucket, true),
+        columns: { id: true },
+      })
+      cellId = bucket?.id ?? null
+    }
+
+    const [created] = await db
+      .insert(members)
+      .values({
+        displayName: data.displayName,
+        gender: data.gender,
+        maritalStatus: data.maritalStatus,
+        membershipStage: data.membershipStage,
+        status: data.status,
+        birthMonth: data.birthMonth,
+        primaryCellId: cellId,
+        phoneE164,
+        phoneRaw: data.phone ?? null,
+        residentialAddress: data.residentialAddress,
+        notes: data.notes,
+        source: 'app',
+      })
+      .returning({ id: members.id })
+
+    if (!created) throw new Error('Could not save that member.')
+
+    await db.insert(auditLog).values({
+      actorUserId: context.user.id,
+      action: 'member.created',
+      entityType: 'member',
+      entityId: created.id,
+      after: { displayName: data.displayName, phoneE164, primaryCellId: cellId },
+    })
+
+    return {
+      id: created.id,
+      displayName: data.displayName,
+      possibleDuplicateOf: possibleDuplicate?.displayName ?? null,
+    }
+  })
+
+export const membersQueryOptions = {
+  queryKey: ['members'] as const,
+  queryFn: () => fetchMembers(),
+}
+
+export const memberQueryOptions = (id: string) => ({
+  queryKey: ['member', id] as const,
+  queryFn: () => fetchMember({ data: { id } }),
+})
