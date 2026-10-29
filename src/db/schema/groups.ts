@@ -4,7 +4,7 @@ import { user } from './auth'
 import { groupTypeEnum } from './enums'
 
 /**
- * Cells, ministries and departments all live here, distinguished by `type`.
+ * Cells and ministries both live here, distinguished by `type`.
  *
  * The distinction matters (ARCHITECTURE.md §4.3):
  *   - type 'cell'     -> owns attendance. Its leader marks the roll.

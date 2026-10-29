@@ -1,10 +1,10 @@
 /**
- * Cells, ministries and departments — CRUD.
+ * Cells and ministries — CRUD.
  *
  * The asymmetry here is the whole point (ARCHITECTURE.md §4.3): a **cell** owns
  * attendance, because `members.primaryCellId` names the one group whose leader
- * marks that member present. Everything else (ministry, department, age band)
- * is overlapping segmentation and never marks a roll.
+ * marks that member present. A **ministry** is overlapping segmentation —
+ * choir, ushers, media — and never marks a roll.
  *
  * That makes deleting a cell dangerous in a way deleting a ministry is not.
  * `members.primaryCellId` is `ON DELETE SET NULL`, so dropping a cell that
@@ -21,23 +21,17 @@ import { auditLog, groupMembers, groups, members, user as userTable } from '@/db
 import { requireCapability } from './middleware'
 import { notMerged } from './roster'
 
-export const GROUP_TYPES = ['cell', 'ministry', 'department', 'age_band', 'other'] as const
+export const GROUP_TYPES = ['cell', 'ministry'] as const
 export type GroupType = (typeof GROUP_TYPES)[number]
 
 export const GROUP_TYPE_LABELS: Record<GroupType, string> = {
   cell: 'Cell',
   ministry: 'Ministry',
-  department: 'Department',
-  age_band: 'Age band',
-  other: 'Other',
 }
 
 export const GROUP_TYPE_PLURALS: Record<GroupType, string> = {
   cell: 'Cells',
   ministry: 'Ministries',
-  department: 'Departments',
-  age_band: 'Age bands',
-  other: 'Other groups',
 }
 
 export type GroupRow = {

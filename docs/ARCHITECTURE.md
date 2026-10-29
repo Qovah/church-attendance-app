@@ -154,7 +154,7 @@ households                     -- solves the 69 shared-phone rows
   -- prevents SMS hitting one handset four times
 
 groups
-  id, name, type enum(cell, ministry, department, age_band, other)
+  id, name, type enum(cell, ministry)   -- two types, because there are two behaviours
   parent_id uuid fk null, leader_user_id uuid fk null
   is_active bool
 

@@ -358,14 +358,22 @@ async function main() {
 
   const mA = await db.query.groups.findFirst({ where: eq(groups.name, `${PREFIX}Choir`) })
   const mB = await db.query.groups.findFirst({ where: eq(groups.name, `${PREFIX}Ushers`) })
-  const deptGroup = await call('createGroup', {
-    name: `${PREFIX}Media`,
-    type: 'department',
+  /*
+   * A CELL used as the clobber subject. `group_members` carries cell rows too
+   * (a leader or assistant is recorded there), so this is the realistic case:
+   * editing someone's ministries must not detach them from a cell they help
+   * lead.
+   */
+  const cellGroup = await call('createGroup', {
+    name: `${PREFIX}ClobberCell`,
+    type: 'cell',
     leaderUserId: null,
     description: null,
   })
-  check('a non-ministry group was created for the clobber test', deptGroup.ok)
-  const dept = await db.query.groups.findFirst({ where: eq(groups.name, `${PREFIX}Media`) })
+  check('a non-ministry group was created for the clobber test', cellGroup.ok)
+  const dept = await db.query.groups.findFirst({
+    where: eq(groups.name, `${PREFIX}ClobberCell`),
+  })
 
   const [subject] = await db
     .select({ id: members.id, name: members.displayName })
@@ -374,7 +382,7 @@ async function main() {
     .limit(1)
 
   if (mA && mB && dept && subject) {
-    /* A department membership that the member form does NOT govern. */
+    /* A cell membership row that the ministry field does NOT govern. */
     await db
       .insert(groupMembers)
       .values({ groupId: dept.id, memberId: subject.id, role: 'member' })
@@ -419,7 +427,7 @@ async function main() {
     check('the removed ministry is gone', !ids2.has(mB.id))
     check('the kept ministry survives', ids2.has(mA.id))
     check(
-      'a DEPARTMENT membership is NOT clobbered by editing ministries',
+      'a CELL membership row is NOT clobbered by editing ministries',
       ids2.has(dept.id),
       'editing a member wiped a group membership the form does not govern',
     )

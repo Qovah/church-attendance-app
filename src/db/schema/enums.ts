@@ -32,16 +32,21 @@ export const memberSourceEnum = pgEnum('member_source', [
 ])
 
 /**
- * Cells own attendance (exactly one per member, via members.primaryCellId).
- * Everything else is overlapping segmentation only — see ARCHITECTURE.md §4.3.
+ * Two types, because there are only two behaviours.
+ *
+ * A `cell` OWNS attendance: exactly one per member, via
+ * `members.primaryCellId`, and it is whose roll marks them present. A
+ * `ministry` is overlapping segmentation and owns nothing — choir, ushers,
+ * media, protocol.
+ *
+ * An earlier version also had `department`, `age_band` and `other`. They were
+ * deleted because nothing anywhere treated them differently from `ministry`:
+ * five labels for two behaviours, which only invites someone to file half the
+ * choir under one word and half under another. `age_band` was doubly wrong —
+ * "youth" is a query over the age column (§4.5), not a list a human has to
+ * remember to update as people have birthdays.
  */
-export const groupTypeEnum = pgEnum('group_type', [
-  'cell',
-  'ministry',
-  'department',
-  'age_band',
-  'other',
-])
+export const groupTypeEnum = pgEnum('group_type', ['cell', 'ministry'])
 
 export const groupMemberRoleEnum = pgEnum('group_member_role', ['member', 'leader', 'assistant'])
 

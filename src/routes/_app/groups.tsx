@@ -94,8 +94,8 @@ function GroupsPage() {
           <h1 className="font-display text-3xl font-light">Cells &amp; ministries</h1>
           <p className="mt-1.5 text-sm text-muted-foreground">
             A <span className="font-medium text-foreground">cell</span> is who marks a member
-            present — each member belongs to exactly one. Ministries and departments are for
-            grouping people, and never take attendance.
+            present — each member belongs to exactly one. Ministries are for grouping people who
+            serve together, can overlap, and never take attendance.
           </p>
         </div>
         <Button onClick={() => setCreating('cell')}>

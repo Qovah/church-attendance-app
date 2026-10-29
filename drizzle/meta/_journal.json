@@ -22,6 +22,13 @@
       "when": 1793289175717,
       "tag": "0002_perpetual_maelstrom",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793304584907,
+      "tag": "0003_broken_molly_hayes",
+      "breakpoints": true
     }
   ]
 }
