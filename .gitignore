@@ -1,0 +1,37 @@
+node_modules/
+.output/
+.nitro/
+.tanstack/
+.vinxi/
+dist/
+build/
+
+# Env — never commit secrets (SimplySend key, DB URL, auth secret)
+.env
+.env.*
+!.env.example
+
+# Generated route tree
+src/routeTree.gen.ts
+
+# Logs & OS noise
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+
+# Editor
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local scratch
+.scratch/
+*.local
+
+# Real member data — names, phone numbers and home addresses of ~1,000 people,
+# roughly a third of them minors. Ghana's Data Protection Act applies and git
+# history is permanent. The same pairs live in the merge_candidates table and
+# are reviewed at /duplicates; this CSV is a local working copy only.
+docs/merge-candidates.csv
+*.xlsx

@@ -1,0 +1,6 @@
+src/routeTree.gen.ts
+src/components/ui/
+drizzle/
+.output/
+docs/merge-candidates.csv
+pnpm-lock.yaml

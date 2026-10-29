@@ -1,0 +1,184 @@
+import { Link, Outlet, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
+import { CircleUserRound, GitMerge, LayoutDashboard, LogOut, Users } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { authClient } from '@/lib/auth-client'
+import type { Capability } from '@/lib/permissions'
+import { ROLE_LABELS, isRole } from '@/lib/permissions'
+import { fetchSession } from '@/lib/server/session'
+
+export const Route = createFileRoute('/_app')({
+  beforeLoad: async () => {
+    const session = await fetchSession()
+    if (!session.user) throw redirect({ to: '/login' })
+    // UX only — every server function re-checks authorisation independently.
+    return { session }
+  },
+  loader: ({ context }) => ({ session: context.session }),
+  component: AppLayout,
+})
+
+type NavItem = {
+  to: string
+  label: string
+  short: string
+  icon: typeof LayoutDashboard
+  capability: Capability
+}
+
+const NAV: NavItem[] = [
+  {
+    to: '/dashboard',
+    label: 'Dashboard',
+    short: 'Home',
+    icon: LayoutDashboard,
+    capability: 'report:read:group',
+  },
+  {
+    to: '/duplicates',
+    label: 'Duplicates',
+    short: 'Duplicates',
+    icon: GitMerge,
+    capability: 'member:write',
+  },
+  { to: '/users', label: 'Users', short: 'Users', icon: Users, capability: 'user:manage' },
+]
+
+function AppLayout() {
+  const { session } = Route.useLoaderData()
+  const router = useRouter()
+
+  const allowed = NAV.filter((item) =>
+    (session.capabilities as Capability[]).includes(item.capability),
+  )
+
+  const signOut = async () => {
+    await authClient.signOut()
+    await router.invalidate()
+    router.navigate({ to: '/login' })
+  }
+
+  const roleLabel = isRole(session.user?.role) ? ROLE_LABELS[session.user.role] : 'Staff'
+
+  return (
+    <div className="min-h-dvh lg:grid lg:grid-cols-[17rem_1fr]">
+      {/* Desktop sidebar */}
+      <aside className="sticky top-0 hidden h-dvh flex-col bg-sidebar px-6 py-7 lg:flex">
+        <div>
+          <p className="text-[10px] tracking-[0.28em] text-sidebar-foreground/50 uppercase">
+            Glory Hope
+          </p>
+          <p className="mt-1.5 font-display text-2xl font-light text-sidebar-foreground">
+            Attendance
+          </p>
+        </div>
+
+        <nav className="mt-10 flex-1 space-y-1">
+          {allowed.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-sidebar-foreground/75 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground data-[status=active]:font-medium"
+            >
+              <item.icon className="size-[18px] shrink-0 opacity-70 group-data-[status=active]:text-sidebar-primary group-data-[status=active]:opacity-100" />
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+
+        <div className="border-t border-sidebar-border pt-4">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-sidebar-accent">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-sidebar-primary font-display text-sm font-medium text-sidebar-primary-foreground">
+                  {initialsOf(session.user?.name ?? '?')}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-sidebar-foreground">
+                    {session.user?.name}
+                  </span>
+                  <span className="block truncate text-xs text-sidebar-foreground/55">
+                    {roleLabel}
+                  </span>
+                </span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              <DropdownMenuLabel className="font-normal">
+                <span className="block text-sm font-medium">{session.user?.name}</span>
+                <span className="block text-xs text-muted-foreground">{roleLabel}</span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={signOut}>
+                <LogOut className="size-4" />
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </aside>
+
+      <div className="flex min-h-dvh flex-col">
+        {/* Mobile top bar */}
+        <header className="flex items-center justify-between border-b border-border bg-card px-5 py-3.5 lg:hidden">
+          <p className="font-display text-xl font-light">Attendance</p>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label="Account">
+                <CircleUserRound className="size-5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuLabel className="font-normal">
+                <span className="block text-sm font-medium">{session.user?.name}</span>
+                <span className="block text-xs text-muted-foreground">{roleLabel}</span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={signOut}>
+                <LogOut className="size-4" />
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </header>
+
+        {/* pb-24 leaves room for the fixed mobile nav below */}
+        <main className="flex-1 px-5 pt-6 pb-24 sm:px-8 lg:px-12 lg:py-10 lg:pb-12">
+          <Outlet />
+        </main>
+
+        {/*
+         * Bottom navigation on phones, not a hamburger: attendance is taken
+         * standing up and one-handed, so the controls belong in thumb reach.
+         */}
+        <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+          {allowed.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="flex flex-1 flex-col items-center gap-1 py-3 text-[11px] text-muted-foreground transition-colors data-[status=active]:text-primary data-[status=active]:font-medium"
+            >
+              <item.icon className="size-5" />
+              {item.short}
+            </Link>
+          ))}
+        </nav>
+      </div>
+    </div>
+  )
+}
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  const first = parts[0]?.[0] ?? ''
+  const last = parts.length > 1 ? (parts.at(-1)?.[0] ?? '') : ''
+  return (first + last).toUpperCase()
+}

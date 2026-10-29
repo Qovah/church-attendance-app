@@ -1,0 +1,517 @@
+# GHLC Attendance Platform — Architecture
+
+Status: **draft for review** · Last updated 2026-10-29
+
+---
+
+## 1. What we are building
+
+A church attendance platform for GHLC, replacing a Google Form + spreadsheet workflow.
+
+Core jobs, in priority order:
+
+1. **Take attendance** on Sunday, fast, on a phone, by group leaders.
+2. **Flag absentees** for any given service, including "missed N services in a row".
+3. **Reports** on attendees and absentees, exportable to PDF.
+4. **Bulk SMS** to segments (absentees, married, single, youth, a ministry) — phase 3.
+5. **Role-based permissions** separating people who enter data from people who read reports.
+
+Non-negotiable UX constraint: _simple enough for a five-year-old_. In practice this means one-tap marking, no save button, no nested menus, and no jargon.
+
+---
+
+## 2. What the existing data told us
+
+Profiled from `Copy of GHLC Membership Submission sheet(Responses).xlsx`, 1,003 member rows registered 2024-11-26 → 2026-09-27.
+
+| Finding                                                                                                                                                             | Consequence for the build                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The 12 month tabs (January…December) are **birthday lists** filtered by "Month of birth", maintained by hand — not attendance                                       | Replaced by a generated report on day one. Quick, visible win.                                                                                                                                 |
+| **No email column exists at all**                                                                                                                                   | SMS/WhatsApp is the only channel. Auth must not assume email.                                                                                                                                  |
+| Only **month of birth**, never a date                                                                                                                               | Age is permanently uncomputable from existing data. Capture real DOB going forward; treat age group as a historical snapshot.                                                                  |
+| Age buckets **overlap** (`16 to 21` alongside `13 to 19`/`20 to 29`, 15 rows) — an older form version                                                               | Store the reported bucket verbatim as `age_group_reported`; never compute from it.                                                                                                             |
+| **302 of 1,003 are `13 to 19`**                                                                                                                                     | Very youth-heavy congregation. Youth segment matters; so does guardian/household linkage.                                                                                                      |
+| 960 unique names in 1,003 rows; **44 duplicated name clusters**                                                                                                     | A dedupe review queue is required, with human adjudication.                                                                                                                                    |
+| **82 phone numbers shared by multiple rows** — 13 same-name (true dupes), 69 different-name                                                                         | Two causes: real families sharing a handset, _and_ the same person entered twice with name order reversed (`Yeboah Solomon` / `Solomon Yeboah`). Needs a `households` table and a merge queue. |
+| Phones: 848 clean, 44 blank, 35 with spaces, 20 with **two numbers in one cell**, 10 as `+233`, 7 missing the leading zero, 1 destroyed by Excel into `2.72651E+18` | Normalise to E.164 at import; keep the raw string for audit. The corrupted one is unrecoverable and needs re-collection.                                                                       |
+| Single `Full Name` column, with titles baked in (`Ps Daniel Kwesi Konde Zah`, `Mr. Michael Williams`)                                                               | SimplySend personalisation needs `{firstname}`/`{lastname}`. Split into `given_name`/`family_name`/`display_name` **at import**, not later.                                                    |
+| Occupational columns are mostly empty — digital address 7%, skills 3%, field of study 1%                                                                            | Demote to a `profile_extra` JSONB column. Not worth first-class schema.                                                                                                                        |
+| Entry arrives in **batches** (187 rows on 2025-05-31, 90 on 2026-03-22)                                                                                             | Someone types stacks of paper forms. A fast bulk data-entry screen is a real requirement, not an afterthought.                                                                                 |
+| Marital status 82% filled; 178 unknown                                                                                                                              | "Married" / "single" segments must handle a third state: unknown. Don't silently exclude.                                                                                                      |
+
+---
+
+## 3. Decisions
+
+### 3.1 Database: Postgres on Neon — _not_ Google Sheets, _not_ Convex
+
+**Google Sheets as the system of record was rejected.** Volume is fine (~100k attendance rows/year), but: the Sheets API allows ~60 writes/min/user with **no transactions and no row locking**, so two leaders marking attendance simultaneously silently lose each other's writes; sharing is file-level, so it cannot express "may mark attendance but may not read everyone's phone number and home address"; there is no audit trail; and every report becomes a full-table scan over HTTP.
+
+**Convex was considered and rejected.** Its transactional mutations and live reactivity are a genuinely good fit for concurrent attendance marking. But it has no SQL `GROUP BY`, so every report and every ad-hoc segment ("everyone married who missed the last three Sundays") becomes a precomputed-rollup design problem. Reports and segmentation _are_ this product, so we optimise for them.
+
+**Neon Free tier**, native Vercel Marketplace install. 1 GB storage (raised 2026-10-01), 100 CU-hours/month, scale-to-zero after 5 min. Our workload is tens of MB. Chosen over Supabase Free specifically because **Supabase pauses projects after 7 days of inactivity requiring a manual dashboard click to resume** — hostile to an app that is busy one morning a week. Neon's scale-to-zero wakes in a few hundred ms. If we outgrow Free, Neon Launch has no monthly minimum and lands around $1–3/month here; the cheapest non-pausing Supabase is $25/month.
+
+Because Postgres handles our aggregates natively, **we do not need rollup tables**. Reports are plain SQL over indexed columns. A materialised view for long-range trends is available later if needed, not now.
+
+### 3.2 Google Sheet's ongoing role: import source + read-only mirror
+
+- One-time import of the 1,003 rows, with normalisation and a dedupe review queue.
+- The **Google Form keeps working** for new registrations — people already know it. An Apps Script `onFormSubmit` trigger POSTs each response to our webhook, so new members flow in without changing anyone's habits.
+- A nightly job exports a **read-only** sheet so leadership can still "look at the spreadsheet". Read-only is the point: it is a view, never an input.
+
+### 3.3 Auth: Better Auth 1.7.x, phone-first
+
+Confirmed choice. The deciding factor is that **your users may not have email addresses**, and Better Auth is the only option that is free, self-hosted, and ships phone/OTP sign-in plus role primitives out of the box. (TanStack's own docs promote Clerk and WorkOS as paid partners and list Better Auth under "other excellent options" — but neither partner's free tier suits phone-primary identity.)
+
+- `phoneNumber` plugin for OTP sign-in. OTP delivery goes through **SimplySend**, the same provider as bulk SMS — one integration, two uses.
+- Caveat: the plugin still synthesises an email internally, so `getTempEmail` is mandatory. We use a non-routable domain: `<phone>@ghlc.invalid`.
+- `admin` plugin for user management.
+- Enable `advanced.database.joins: true` from day one (2–3× latency win; requires schema generation).
+- **We are not using the `organization` plugin.** There is one church, and a role enum plus a capability map in code is simpler and more testable. If multi-branch ever arrives, that is when `organization` earns its complexity.
+
+### 3.4 Confirmed stack and pinned versions
+
+| Concern                   | Choice                                    | Pin                                         |
+| ------------------------- | ----------------------------------------- | ------------------------------------------- |
+| Framework                 | TanStack Start                            | `@tanstack/react-start@1.169.4`             |
+| Router                    | TanStack Router                           | `@tanstack/react-router@1.170.46`           |
+| SSR + Query bridge        | `@tanstack/react-router-ssr-query`        | `1.167.3`                                   |
+| Data fetching             | TanStack Query                            | `@tanstack/react-query@5.105.0`             |
+| Tables                    | TanStack Table **v9**                     | `@tanstack/react-table@9.3.1`               |
+| UI                        | shadcn/ui + Tailwind v4                   | `npx shadcn@latest init -t start`           |
+| Motion / toasts / drawers | Emil Kowalski's `sonner`, `vaul`          | latest                                      |
+| ORM                       | Drizzle (stable line, **v1 is still RC**) | `drizzle-orm@0.45.4`, `drizzle-kit@0.31.11` |
+| Auth                      | Better Auth                               | `better-auth@1.7.14`                        |
+| Lint                      | oxlint + type-aware                       | `oxlint@1.90.0`, `oxlint-tsgolint@7`        |
+| Format                    | oxfmt (beta)                              | `oxfmt@0.75.0`, `printWidth` set explicitly |
+| PDF                       | pdfmake 0.3                               | `pdfmake@0.3.13`, `@types/pdfmake@0.3.3`    |
+| SMS                       | SimplySend                                | REST, behind an adapter                     |
+| Build                     | Vite 8 (required by Start)                | `vite@^8`                                   |
+
+### 3.5 Known traps, written down so we don't rediscover them
+
+1. **CVE-2026-102989** (CVSS 9.3, unauthenticated reflected XSS in server-function responses) affects `@tanstack/react-start` 1.143.12 → <1.168.60. Vercel blocks vulnerable deploys. Pin `@tanstack/*` **exactly** — never `latest`.
+2. **Use `.validator()`, not `.inputValidator()`.** The latter was removed in 1.169 and throws a 500 on every SSR request. Better Auth's TanStack docs page is currently wrong about this.
+3. **CSRF**: `createCsrfMiddleware()` is auto-installed _unless_ `src/start.ts` exists. We need `src/start.ts` for auth middleware, so **we must register CSRF ourselves**.
+4. **`routerWithQueryClient` is deprecated and broken.** Use `setupRouterSsrQueryIntegration`.
+5. **Loaders use `context.queryClient.query({...})`** — `ensureQueryData`/`prefetchQuery` are deprecated. Plain `useQuery` does not run on the server; `useSuspenseQuery` does.
+6. **Every `createServerFn` is a publicly POST-able RPC endpoint.** `beforeLoad` guards are UX only. Authorisation is enforced in function middleware, server-side, always.
+7. **Table v9**: `useTable`, required `features`, named row-model slots, no destructuring of row/cell/column. Don't copy v8 blog posts.
+8. **Neon pooling on Vercel Fluid Compute**: create the pool at module scope, register with `attachDatabasePool` from `@vercel/functions`, keep max 3–5. Do **not** set max to 1 (contradicts older serverless advice).
+9. **pdfmake 0.3 is a breaking rewrite** of 0.2: no `PdfPrinter` class, all output methods return Promises, fonts registered by absolute file path server-side (ship the TTFs via `includeFiles`). Mark pdfmake external to the bundler.
+10. **Vercel response bodies cap at 4.5 MB.** Large PDFs go to Blob storage and are served by redirect.
+
+---
+
+## 4. Domain model
+
+### 4.1 The central insight: store presence, derive absence
+
+Attendance rows exist **only for people who showed up**. An absentee is computed, not stored:
+
+> A member is absent from a service if they were active on that date, their group's roll was marked complete for that service, and no attendance row exists for them.
+
+This keeps writes proportional to people present (~500/service, not 1,000), makes "absent" always consistent with the roster, and means correcting a roster retroactively fixes history for free.
+
+The critical consequence: **we must know whether the roll was actually taken.** Without it, "no attendance row" is ambiguous between _didn't come_ and _nobody marked anyone_. Because leaders mark their own groups, completion is tracked **per group per service**, not per service.
+
+### 4.2 Schema
+
+```
+members
+  id                  uuid pk
+  display_name        text not null
+  given_name          text          -- parsed at import, human-reviewed
+  family_name         text
+  photo_url           text null     -- nullable from day one; UI falls back to coloured initials
+  gender              enum(male, female)
+  birth_month         smallint      -- 1..12, all we have for existing members
+  birth_date          date          -- captured going forward only
+  marital_status      enum(single, married, divorced, separated, widowed) null
+  age_group_reported  text null     -- verbatim snapshot, e.g. '13 to 19'
+  age_group_reported_at date null
+  phone_e164          text          -- normalised, nullable (44 blanks exist)
+  phone_raw           text          -- original string, kept for audit
+  whatsapp_e164       text
+  residential_address text
+  digital_address     text          -- GhanaPost, 7% filled
+  household_id        uuid fk null
+  primary_cell_id     uuid fk null  -- the cell whose leader marks them (§4.3)
+  membership_stage    enum(first_timer, visitor, regular, member) not null
+  status              enum(active, inactive, relocated, deceased) not null
+  invited_by_text     text          -- free text as collected
+  profile_extra       jsonb         -- employment, education, industry, skills
+  joined_at           date
+  source              enum(google_form, spreadsheet_import, app) not null
+  created_at, updated_at timestamptz
+
+households                     -- solves the 69 shared-phone rows
+  id, name, primary_phone_e164, address, created_at
+  -- prevents SMS hitting one handset four times
+
+groups
+  id, name, type enum(cell, ministry, department, age_band, other)
+  parent_id uuid fk null, leader_user_id uuid fk null
+  is_active bool
+
+group_members
+  group_id, member_id, role enum(member, leader, assistant), joined_at
+  primary key (group_id, member_id)
+
+service_types                  -- seeded: First Service, Second Service, Midweek, Prayer Meeting
+  id, name, day_of_week, default_start_time, is_active
+  counts_toward_absence_streak bool not null default true   -- see §4.4
+
+app_settings                   -- absence threshold etc., editable by admins
+  key text pk, value jsonb, updated_by, updated_at
+
+services
+  id, service_type_id fk, service_date date, starts_at timestamptz
+  title, notes
+  door_headcount int null      -- counted total, independent of named marking
+  created_at
+  unique (service_type_id, service_date)
+
+group_rolls                    -- did this group actually get marked?
+  service_id, group_id
+  completed_at timestamptz null, completed_by uuid fk null
+  primary key (service_id, group_id)
+
+attendance                     -- presence only; absence is derived
+  id, service_id fk, member_id fk
+  status enum(present, excused) not null default 'present'
+      -- v1 only ever writes 'present'; 'excused' reserved so adding it later needs no migration
+  via_group_id uuid fk null    -- provenance: whose roll recorded it
+  method enum(group_leader, usher, self, import, retro) not null
+  recorded_by uuid fk, recorded_at timestamptz
+  unique (service_id, member_id)   -- ** prevents double-counting **
+
+saved_segments                 -- 'married', 'youth', 'absent 3 weeks'
+  id, name, definition jsonb, created_by, created_at
+
+sms_campaigns                  -- one logical send
+  id, name, message_template, sender_id, segment_id null
+  status enum(draft, queued, sending, completed, partial, failed)
+  requested_by, created_at, sent_at, completed_at
+  units_used int, recipients_count int
+
+sms_batches                    -- one provider API call (max 1,000 recipients)
+  id, campaign_id fk, batch_index int
+  provider_campaign_id text    -- SimplySend campaign_id
+  recipients_count, units_used, pages_per_message
+  status, summary_total, summary_delivered, summary_failed, summary_pending
+  last_polled_at timestamptz
+
+sms_recipients                 -- our own roster; provider gives no per-message ids
+  campaign_id, batch_id, member_id, phone_e164, rendered_message
+  primary key (campaign_id, member_id)
+
+webhook_events                 -- accept-and-enqueue, always return 200
+  id, provider, event, provider_campaign_id, payload jsonb
+  received_at, processed_at
+
+merge_candidates               -- the dedupe review queue
+  id, member_a_id, member_b_id, score numeric, reasons jsonb
+  status enum(pending, merged, distinct), decided_by, decided_at
+
+audit_log
+  id, actor_user_id, action, entity_type, entity_id
+  before jsonb, after jsonb, at timestamptz, ip
+```
+
+Better Auth owns `user`, `session`, `account`, `verification`. We extend `user` with `role`, `is_active`, and a nullable `member_id` linking a staff login to their own member record.
+
+### 4.3 Group membership rule — **confirmed**
+
+GHLC runs **both cells and ministries**, so the two serve different purposes and must not be conflated:
+
+- **Cells own attendance.** `members.primary_cell_id` points at exactly one group of `type = cell`, and that cell's leader is the person responsible for marking them. This is pastoral ownership.
+- **Ministries are for segmentation.** `group_members` allows unlimited overlapping membership of choir, ushers, media, protocol. A ministry leader never marks a roll — otherwise the same person gets marked twice by two leaders.
+- A seeded **"Unassigned"** cell catches every member without one, owned explicitly by an admin. This makes the gap _visible_ on the roster-health report instead of silently rendering someone absent every week forever.
+- `unique (service_id, member_id)` is the backstop: even if two people mark someone, they count once.
+
+**Youth are mixed into the regular cells** — there is no separate youth structure, so no special-casing in the model. Youth-specific reporting still works off `birth_date` / `age_group_reported`, and segments can target the 13–19 band without a dedicated group.
+
+### 4.4 Absence streak rule
+
+The follow-up flag fires at **3 consecutive misses**, stored in `app_settings` so admins can change it without a deploy.
+
+One subtlety worth being deliberate about: with **four** service types tracked, a naive streak across all of them would flag anyone who simply doesn't attend prayer meetings — flooding the follow-up list with people who are in church every Sunday. So `service_types.counts_toward_absence_streak` controls which gatherings count. Recommended starting configuration:
+
+| Service type                  | Counts toward streak                                      |
+| ----------------------------- | --------------------------------------------------------- |
+| First Sunday service          | ✓ (either Sunday service counts as attending that Sunday) |
+| Second Sunday service         | ✓                                                         |
+| Midweek service / Bible study | ✗ — tracked and reported, but not a pastoral alarm        |
+| Prayer meeting                | ✗ — same                                                  |
+
+Attending _either_ Sunday service breaks the streak, so someone who switches between services is never falsely flagged. Midweek and prayer attendance still get their own reports and trends; they just don't trigger follow-up. Flip the flags in settings if you'd rather they did.
+
+### 4.5 Segments are queries, not lists
+
+"Married", "single", "youth", "absent three weeks" are **saved filter definitions evaluated at send time**, so they never go stale. Hand-maintained lists are only for real ministries, which is what `groups` is for. This is what kills the twelve hand-maintained month tabs: "birthdays in March" becomes `birth_month = 3`.
+
+---
+
+## 5. Permissions
+
+Role enum on `user`, plus a capability map in code. Enforced in TanStack Start **function middleware** — never in route guards alone.
+
+| Capability                                   | Admin | Pastor / Leadership | Group Leader | Registrar |
+| -------------------------------------------- | ----- | ------------------- | ------------ | --------- |
+| `member:read:all` (incl. phone, address)     | ✓     | ✓                   | —            | ✓         |
+| `member:read:group` (name + attendance only) | ✓     | ✓                   | ✓            | ✓         |
+| `member:write`                               | ✓     | —                   | —            | ✓         |
+| `attendance:write:group`                     | ✓     | —                   | ✓            | —         |
+| `attendance:write:all`                       | ✓     | —                   | —            | —         |
+| `attendance:amend` (edit a closed roll)      | ✓     | ✓                   | —            | —         |
+| `report:read:all`                            | ✓     | ✓                   | —            | —         |
+| `report:read:group`                          | ✓     | ✓                   | ✓            | —         |
+| `sms:draft`                                  | ✓     | ✓                   | —            | —         |
+| `sms:send` (spends money)                    | ✓     | ✓                   | —            | —         |
+| `segment:manage`                             | ✓     | ✓                   | —            | —         |
+| `user:manage`                                | ✓     | —                   | —            | —         |
+| `import:run`                                 | ✓     | —                   | —            | —         |
+| `audit:read`                                 | ✓     | —                   | —            | —         |
+
+Deliberate choices: a **group leader never sees phone numbers or home addresses** — they see names and attendance for their own group, which is all marking requires. This is the separation Sheets could not express. `sms:send` is split from `sms:draft` because sending spends real credits.
+
+---
+
+## 6. Attendance UX
+
+The screen that must work for a five-year-old. One route: _pick service → pick your group → tap faces_.
+
+- Leader opens the app on Sunday; it **already knows** today's service and their group. No setup.
+- A vertical list of their 10–30 members, large rows, big tap targets, photo or coloured initials.
+- **One tap = present.** Tap again = undo. No save button; each tap is an optimistic mutation.
+- Live count pinned to the top: `18 of 24 present`.
+- **No excused-absence flow in v1** — present or absent only. One less concept to explain, and it keeps the screen down to a single gesture. The schema reserves `excused` so adding it later is a settings change, not a migration.
+- A `sonner` toast with **Undo** on every mark, so mistakes are cheap and nobody fears tapping.
+- `vaul` drawer for member detail, so you never navigate away and lose your place.
+- **"Done — close roll"** button writes `group_rolls.completed_at`. Until that is pressed, absentees are _not_ computed for that group. This is the single most important interaction in the app and it is explicit, never inferred.
+- Connectivity is "mobile data, usually fine", so: **online-first with optimistic updates and a retry queue**. Marks persist locally and flush on reconnect, with a visible "3 marks pending" chip. Not full offline-first — that complexity isn't justified by your conditions, and the retry queue covers brief dropouts.
+- Adding a first-timer mid-service: one field (name), everything else later. Never block the roll on a form.
+
+---
+
+## 7. Reports
+
+All reports are SQL over indexed columns, viewable as TanStack Table v9 and exportable to PDF.
+
+1. **Service summary** — present, absent, first-timers, door headcount vs named count, % of active roster, split by gender / age band / group.
+2. **Absentee list** for a service — with the group and leader responsible for follow-up.
+3. **Consecutive-absence watchlist** — "missed N services in a row", N configurable. A window function over services where the member's roll was closed. _This is the flagging feature_, and it drives the SMS follow-up.
+4. **Attendance trend** — by service type over time, with a chart.
+5. **Member history** — one person's attendance, with a rate.
+6. **Group comparison** — attendance rate per group, surfacing which groups need pastoral help.
+7. **Birthdays by month** — replaces the twelve hand-maintained tabs.
+8. **Roster health** — missing phone numbers, unassigned members, pending merge candidates. Keeps data quality visible rather than rotting.
+
+**PDF**: pdfmake 0.3 server-side. `table.headerRows: 1` repeats column headers on every page — which is why `@react-pdf/renderer` was rejected. Church logo and "Page X of Y" in the header/footer callbacks. Generated in a server function; anything over ~4 MB is written to Blob storage and served by redirect.
+
+---
+
+## 8. SMS (phase 3)
+
+Provider **SimplySend** (Ghana-only, which matches the congregation), behind an internal `SmsProvider` interface so a future swap to mNotify or Arkesel is one adapter.
+
+**API shape**: `POST /api-send` with `{recipient, message, sender}`; `GET /api-balance`; `GET /api-report?campaign_id=`. Two required headers — a secret `X-API-Key` (`ss_live_…`) and a published `apikey` JWT. The secret **never reaches the browser**; all sends go through server functions, which the permission model wants anyway.
+
+Design decisions forced by the provider:
+
+- **Delivery tracking is campaign-level only — there are no per-message IDs.** `/api-report` returns `{total, delivered, pending, failed}` and nothing else. If 200 absentees are texted and 12 fail, _the API cannot say which 12_. Mitigation: send in **small batches scoped to one group** and store our own `sms_recipients` roster per batch, so a failure narrows to ~20 known people instead of 200 unknown ones. Raise per-recipient status with SimplySend as a feature request.
+- **Webhooks are never retried** and must always receive `HTTP 200`, even on internal error. So the endpoint writes to `webhook_events` and returns immediately — no inline work. Because a dropped webhook is lost forever, a **reconciliation cron polls `/api-report`** for any batch still pending after an hour. Webhook is the fast path; polling is the safety net.
+- **Billing is in units, not money**: 160 chars per part, each part one unit. The compose screen shows a live unit estimate (`214 units for 198 recipients`) and **pre-flights `/api-balance`**, so you never discover a `402` halfway through a campaign.
+- **1,000 recipients max per request**, so 1,003 members already require chunking.
+- **Personalisation** uses `{firstname}`/`{lastname}` — which is why name splitting is an import-phase requirement (§2).
+- Respect `households` so a family sharing one handset receives one message, not four.
+- Every campaign is logged with requester, segment, recipient roster, and units spent. Spending money is audited.
+
+**Lead-time risk**: the Sender ID must be **manually pre-approved by SimplySend over WhatsApp**, and the API key and webhook URL are provisioned by hand. Turnaround is unknown and outside our control. **Start that conversation now**, or phase 3 code will sit finished and idle.
+
+---
+
+## 9. Import and dedupe pipeline
+
+The highest-risk work, so it goes first.
+
+1. **Extract** the 1,003 rows; keep every original value in `import_rows` for provenance.
+2. **Normalise**: phones → E.164 (handling the two-numbers-in-one-cell, spaced, `+233`, and missing-leading-zero cases); the Excel-corrupted `2.72651E+18` is flagged unrecoverable for re-collection. Names → strip titles (`Ps`, `Bishop`, `Mr.`), split into given/family, keep `display_name` verbatim. Months → `1..12`. Age buckets → stored verbatim, never computed.
+3. **Score merge candidates**: same normalised phone, name similarity, **reversed name tokens**, plus matching gender and birth month. Write to `merge_candidates`.
+4. **Human adjudication.** A simple side-by-side review screen: Merge / Keep separate. **Nothing is auto-merged** — the 69 shared-phone rows are a genuine mix of families and duplicates, and guessing wrong either erases a real person or fuses two. Expect ~45–60 pairs to review; it's an hour's work for someone who knows the congregation.
+5. **Households**: group remaining shared phones into `households` after adjudication.
+6. **Groups**: seed `Unassigned`, then assign members as leadership defines the groups.
+7. **Ongoing**: Apps Script `onFormSubmit` → webhook → same normalisation path, with new records landing as `membership_stage = first_timer` for review.
+
+---
+
+## 10. Build order
+
+**Phase 0 — Foundation & data** (riskiest first)
+Scaffold Start + Tailwind v4 + shadcn; oxlint/oxfmt; Neon + Drizzle schema; Better Auth with phone OTP; `src/start.ts` with auth **and CSRF** middleware; the capability map; **user management screens** (admins, office staff and the secretary all administer this, so it can't be hand-seeded); import + normalisation + merge review screen. Ends with: real members in a real database, and office staff able to create a group leader's login unaided.
+
+**Phase 1 — The core loop**
+Member directory (Table v9); member detail + edit; service/service-type setup; **the attendance screen**; close-roll; retry queue; fast bulk data-entry for paper forms. Ends with: a Sunday taken on phones.
+
+**Phase 2 — Reports & PDF**
+All eight reports; pdfmake export; the consecutive-absence watchlist. Ends with: leadership reading PDFs instead of asking for them.
+
+**Phase 3 — SMS** (your "sometime next week")
+SimplySend adapter; segment builder; compose with unit estimate + balance pre-flight; batched sends; webhook + reconciliation cron; campaign history. Gated on Sender ID approval, which is why §8 says start it now.
+
+**Phase 4 — Sheet bridge & polish**
+Apps Script form sync; nightly read-only mirror export; roster-health dashboard; audit log viewer.
+
+---
+
+## 11. Decisions settled
+
+All seven original open questions are resolved (2026-10-29):
+
+| Question            | Decision                                                                   | Effect                                                                                          |
+| ------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Group structure     | **Both cells and ministries**                                              | Cells own attendance via `primary_cell_id`; ministries are overlapping segmentation only (§4.3) |
+| Who marks under-18s | **Mixed into regular cells**                                               | No youth structure to model; youth reporting via age fields and segments                        |
+| Excused absences    | **Present/absent only in v1**                                              | Single-gesture attendance screen; `excused` reserved in the enum for later                      |
+| Photos              | **Design for them, collect later**                                         | `members.photo_url` nullable, initials fallback, no upfront collection effort                   |
+| Service types       | **Four**: First Sunday, Second Sunday, Midweek/Bible study, Prayer meeting | Seeded in phase 0; each gets its own roll and reports                                           |
+| Absence threshold   | **3 consecutive misses**                                                   | In `app_settings`; Sunday services only count toward the streak (§4.4)                          |
+| Administration      | **Multiple technical admins + office staff/secretary**                     | Self-service user management moves **into phase 0** — it cannot be deferred or seeded by hand   |
+
+### Still to confirm (non-blocking)
+
+1. **Exact service names and start times** — needed only as seed data; I'll use "First Service" / "Second Service" / "Midweek Service" / "Prayer Meeting" as placeholders and you can rename them in the UI.
+2. **Cell and ministry names, and who leads each** — needed before phase 1 go-live, not before phase 0 starts. The import can land everyone in "Unassigned" and assignment can happen in the app.
+3. **Data protection** — roughly a third of the roster are minors, and we're storing phone numbers and home addresses. Ghana's Data Protection Act applies. Worth deciding who the data controller is and whether the registration form needs a consent line. Not a blocker for building, but it should not be discovered late.
+
+---
+
+## 12. Risks
+
+| Risk                                                                  | Severity | Mitigation                                                                                |
+| --------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------- |
+| SimplySend Sender ID approval delays phase 3                          | High     | Start the WhatsApp conversation now, before writing SMS code                              |
+| No per-recipient SMS delivery status                                  | Medium   | Group-scoped batches + our own roster; feature request to provider                        |
+| Dedupe merges two real people, or splits one                          | Medium   | Nothing auto-merges; human review; `audit_log` makes merges reversible                    |
+| Leaders forget to close the roll → false absentees                    | Medium   | Absence only computed for closed rolls; unclosed rolls surfaced on a dashboard + reminder |
+| TanStack Start churn (two renames and a CVE in one year)              | Medium   | Exact version pins; §3.5 trap list; upgrade deliberately, never with `latest`             |
+| Stale third-party docs (Better Auth's own page, shadcn table recipes) | Low      | §3.5; verify against the pinned version, not blog posts                                   |
+| Youth-heavy roster means many members without their own phone         | Medium   | `households` + guardian contact for SMS reach                                             |
+| Neon Free CU-hours exhausted                                          | Low      | 100 CU-hours vs a once-weekly workload; scale-to-zero; Launch is ~$1–3/mo if needed       |
+
+---
+
+## Appendix: rejected options
+
+| Option                            | Why rejected                                                                                                                                                                 |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Google Sheets as live database    | No transactions/locking → lost writes with concurrent leaders; file-level permissions can't separate data-entry from PII access; no audit trail; reports are HTTP full scans |
+| Convex                            | Excellent for concurrent writes and live counts, but no SQL `GROUP BY` — reports and ad-hoc segments are the product here                                                    |
+| Supabase Free                     | Pauses projects after 7 days idle, needing a manual resume — wrong for a once-a-week app. IPv4 is Pro-only                                                                   |
+| `@react-pdf/renderer`             | No table primitives; repeating page headers unsolved. Disqualifying for paginated registers                                                                                  |
+| `pdf-lib`                         | Unmaintained since 2022; no layout engine                                                                                                                                    |
+| Headless Chromium for PDF         | ~100 MB cold-start penalty and a ~1.6 GB RAM floor for tables pdfmake does natively                                                                                          |
+| Clerk / WorkOS                    | Paid partners; free tiers don't suit phone-primary identity for members without email                                                                                        |
+| Better Auth `organization` plugin | Multi-tenant machinery for a single church; a role enum is simpler and testable                                                                                              |
+| Full offline-first sync engine    | Not justified by "mobile data, usually fine"; an optimistic retry queue covers real dropouts                                                                                 |
+| Twilio for SMS                    | Poor Ghana deliverability and sender-ID support versus a local provider                                                                                                      |
+
+---
+
+## 13. Build log — where reality differed from this plan
+
+Recorded during phase 0 so the reasoning isn't lost.
+
+### 13.1 Better Auth `advanced.database.joins` is OFF
+
+§3.3 recommended enabling it from day one. In practice it throws
+`Cannot read properties of undefined (reading 'referencedTable')` on **every
+session read** against our hand-written Drizzle schema — the adapter's join
+builder cannot resolve inline `.references()` foreign keys and appears to want
+generated `relations()` declarations.
+
+Sessions work correctly without it. Revisit by declaring Drizzle relations for
+`user`/`session`/`account`, and only then measure whether the latency win
+matters for a few dozen staff users. Documented inline in `src/lib/auth.ts`.
+
+### 13.2 CSRF middleware must be scoped to server functions
+
+§3.5 item 3 said to register `createCsrfMiddleware()` manually. Registering it
+_unfiltered_ 403s the entire app: browsers send `Sec-Fetch-Site: none` for an
+address-bar navigation, which fails the default `same-origin` check. The
+homepage returned 403 on first boot.
+
+The correct form, matching the framework's own warning text, is
+`filter: (ctx) => ctx.handlerType === 'serverFn'`. This also makes §8's webhook
+exemption unnecessary — webhooks are server _routes_, not server functions, so
+they were never in scope. They still need their own authentication.
+
+### 13.3 Phone prefix validation needed real data
+
+The first pass flagged 169 of 1,003 numbers as suspicious because `053`
+(128 records) and `025` (34) were wrongly excluded from the known-good MTN
+ranges. Corrected against the measured distribution; now 5 are flagged — four
+retired Glo `023` numbers and one `030` **landline, which cannot receive SMS at
+all**. Landline detection was added as a result: a member on a landline is
+unreachable by campaign and needs another contact route.
+
+### 13.4 Soft merge, added during implementation
+
+§9 said "nothing is auto-merged" but didn't specify the mechanism. Implemented
+as a tombstone: `members.mergedIntoId` points at the survivor, the losing row is
+retained, and the full prior state of both records goes to `audit_log`.
+
+Two consequences worth knowing:
+
+- **Every roster query must filter `mergedIntoId IS NULL`.** Use the
+  `liveMember` helper rather than writing it by hand.
+- Three-way duplicates (the source data has `Michael Edor` ×3) resolve over two
+  decisions, because merging A into B leaves the (B, C) pair reviewable while
+  retiring any pair that referenced the tombstone.
+
+Verified by `scripts/check-merge.ts`, which asserts 15 invariants against the
+real imported data inside a transaction and then rolls back.
+
+### 13.5 Dashboard month came from the client
+
+Caught by `oxlint`'s `react(purity)` rule: `new Date()` during render meant the
+_client's_ month labelled a birthday count the _server_ computed for its own
+month. Now returned from the server as `birthdayMonth` alongside the figure, so
+the label and the number cannot disagree.
+
+### 13.6 `send-otp` would issue a login code for any number
+
+Reported as a bare `400 BAD_REQUEST` on `POST /api/auth/phone-number/verify`
+during the first real sign-in attempt. Reproducing it by hand against the
+endpoints found three separate faults stacked behind that one status code.
+
+Better Auth's `send-otp` does **not** check that an account exists before
+generating and sending a code. So:
+
+1. A number with no account got `200 {"message":"code sent"}`, and the UI
+   dutifully reported "We texted 020 123 4567".
+2. `verify` then failed with `500 FAILED_TO_UPDATE_USER` — an internal error
+   standing in for "there is no such user", thrown because there is nobody to
+   mark verified and `signUpOnVerification` is deliberately off (§3.3).
+3. Anyone who could reach the endpoint could make us spend SMS credits on
+   arbitrary numbers.
+
+And the 400 the user actually saw was none of those: it was `OTP_EXPIRED` /
+`OTP_NOT_FOUND`. With `SMS_DRY_RUN=true` the code is printed to the server
+console and no SMS is sent, so there was nothing to type within the 5-minute
+window — a state the UI presented as a successful send.
+
+Three fixes:
+
+- **`phoneNumberValidator` gates OTP requests** on an existing, non-banned
+  account. It is the only hook that runs before the code is generated, which is
+  why it also clears stale codes (see below). It does reveal which numbers have
+  accounts; accepted deliberately for a few dozen staff users, against a dead
+  end that reads as a bug to the leader who mistyped a digit.
+- **Stale codes are deleted per request.** Better Auth inserts a new
+  `verification` row per send without clearing the previous one, so every tap of
+  "Resend code" left a still-valid login code behind until it expired.
+- **Dry-run mode is now stated on screen**, and Better Auth's error codes are
+  mapped to sentences that say what to do next (`AUTH_MESSAGES` in
+  `src/routes/login.tsx`) instead of "OTP not found".

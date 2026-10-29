@@ -1,0 +1,147 @@
+import type { AnyPgColumn } from 'drizzle-orm/pg-core'
+import {
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core'
+import { user } from './auth'
+import {
+  genderEnum,
+  maritalStatusEnum,
+  memberSourceEnum,
+  memberStatusEnum,
+  membershipStageEnum,
+} from './enums'
+import { groups } from './groups'
+
+/**
+ * A family or anyone else sharing a handset.
+ *
+ * This exists because the source spreadsheet had 82 phone numbers shared
+ * across multiple rows, 69 of them belonging to different names. Without
+ * households, a bulk SMS hits one phone four times.
+ */
+export const households = pgTable(
+  'households',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    primaryPhoneE164: text('primary_phone_e164'),
+    address: text('address'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('households_phone_idx').on(t.primaryPhoneE164)],
+)
+
+export const members = pgTable(
+  'members',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+
+    /** Exactly as written on the form. Never overwritten by name parsing. */
+    displayName: text('display_name').notNull(),
+
+    /**
+     * Split from displayName at import for SimplySend's {firstname}/{lastname}
+     * template variables. Best-effort and human-reviewable: the source data has
+     * titles baked into names ("Ps Daniel Kwesi Konde Zah") and reversed name
+     * order ("Yeboah Solomon" vs "Solomon Yeboah").
+     */
+    givenName: text('given_name'),
+    familyName: text('family_name'),
+
+    /** Nullable from day one; the UI falls back to coloured initials. */
+    photoUrl: text('photo_url'),
+
+    gender: genderEnum('gender'),
+
+    /** 1-12. All the legacy data has — the Google Form never asked for a date. */
+    birthMonth: integer('birth_month'),
+    /** Captured for new registrations only. Age is uncomputable for imported members. */
+    birthDate: date('birth_date'),
+
+    maritalStatus: maritalStatusEnum('marital_status'),
+
+    /**
+     * The age bracket as reported at signup, stored verbatim (e.g. '13 to 19').
+     * Never compute age from this: the brackets overlap across form versions
+     * ('16 to 21' alongside '13 to 19') and a bracket rots as someone ages.
+     */
+    ageGroupReported: text('age_group_reported'),
+    ageGroupReportedAt: date('age_group_reported_at'),
+
+    /** Canonical E.164. Nullable — 44 source rows had no phone at all. */
+    phoneE164: text('phone_e164'),
+    /** The original string, kept so a bad normalisation is always recoverable. */
+    phoneRaw: text('phone_raw'),
+    whatsappE164: text('whatsapp_e164'),
+
+    residentialAddress: text('residential_address'),
+    /** GhanaPost digital address. Only ~7% of source rows had one. */
+    digitalAddress: text('digital_address'),
+
+    householdId: uuid('household_id').references(() => households.id, { onDelete: 'set null' }),
+
+    /** The one cell whose leader marks this member present. See ARCHITECTURE.md §4.3. */
+    primaryCellId: uuid('primary_cell_id').references(() => groups.id, { onDelete: 'set null' }),
+
+    membershipStage: membershipStageEnum('membership_stage').notNull().default('first_timer'),
+    status: memberStatusEnum('status').notNull().default('active'),
+
+    /** Free text, as collected. Only ~6% filled, so not a foreign key. */
+    invitedByText: text('invited_by_text'),
+
+    /**
+     * Low-fill form answers: employment status, education level, field of
+     * study, job title, industry, services offered, skills. Between 1% and 34%
+     * filled, so not worth first-class columns. Queryable via GIN if needed.
+     */
+    profileExtra: jsonb('profile_extra').$type<Record<string, string>>().notNull().default({}),
+
+    /** Set when this member is also a staff user who can log in. */
+    userId: text('user_id')
+      .references(() => user.id, { onDelete: 'set null' })
+      .unique(),
+
+    joinedAt: date('joined_at'),
+    source: memberSourceEnum('source').notNull().default('app'),
+    notes: text('notes'),
+
+    /**
+     * Tombstone for a merged duplicate: points at the record that survived.
+     *
+     * Merging never deletes. A soft merge keeps the original row (and its
+     * import provenance) so the decision is reversible from `audit_log`, and
+     * so a three-way duplicate doesn't lose its remaining pair. Every roster
+     * query must filter `mergedIntoId IS NULL`.
+     */
+    mergedIntoId: uuid('merged_into_id').references((): AnyPgColumn => members.id, {
+      onDelete: 'set null',
+    }),
+
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Not unique: 69 source rows legitimately share a handset within a family.
+    index('members_phone_idx').on(t.phoneE164),
+    index('members_status_idx').on(t.status),
+    index('members_primary_cell_idx').on(t.primaryCellId),
+    index('members_birth_month_idx').on(t.birthMonth),
+    index('members_stage_idx').on(t.membershipStage),
+    index('members_household_idx').on(t.householdId),
+    index('members_merged_into_idx').on(t.mergedIntoId),
+    uniqueIndex('members_user_unique').on(t.userId),
+  ],
+)
+
+export type Member = typeof members.$inferSelect
+export type NewMember = typeof members.$inferInsert
+export type Household = typeof households.$inferSelect
