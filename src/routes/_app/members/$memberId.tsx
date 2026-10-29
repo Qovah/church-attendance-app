@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { ChevronLeft, Pencil } from 'lucide-react'
 import { useState } from 'react'
@@ -7,7 +7,9 @@ import { MONTHS, type MemberFormValues, MemberForm } from '@/components/member-f
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatPhoneForDisplay } from '@/lib/phone'
+import { formatServiceDate } from '@/lib/dates'
 import { memberQueryOptions, membersQueryOptions, updateMember } from '@/lib/server/members'
+import { memberHistoryQueryOptions } from '@/lib/server/reports'
 
 export const Route = createFileRoute('/_app/members/$memberId')({
   loader: async ({ context, params }) => {
@@ -126,11 +128,7 @@ function MemberDetailPage() {
         </dl>
       )}
 
-      {!editing ? (
-        <p className="mt-4 text-xs text-muted-foreground">
-          Attendance history will appear here once services are being recorded.
-        </p>
-      ) : null}
+      {!editing ? <AttendanceHistory memberId={memberId} /> : null}
     </div>
   )
 }
@@ -143,5 +141,84 @@ function Row({ label, value }: { label: string; value: string | null }) {
         {value ?? 'Not recorded'}
       </dd>
     </div>
+  )
+}
+
+/**
+ * One person's attendance.
+ *
+ * Only ever shows services closed on or after the day they joined, so the
+ * rate is not diluted by gatherings they could not have attended. A member
+ * with no history yet gets told why rather than shown an empty box.
+ *
+ * `useQuery`, not suspense: a member record should still open if the history
+ * query fails, because the record is what someone came for.
+ */
+function AttendanceHistory({ memberId }: { memberId: string }) {
+  const { data, error, isPending } = useQuery({
+    ...memberHistoryQueryOptions(memberId),
+    retry: false,
+  })
+
+  if (isPending) {
+    return <p className="mt-8 text-sm text-muted-foreground">Loading attendance…</p>
+  }
+  if (error || !data) return null
+
+  if (data.entries.length === 0) {
+    return (
+      <p className="mt-8 rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
+        No closed gatherings since this person joined, so there is nothing to show yet.
+      </p>
+    )
+  }
+
+  const rate = data.rate === null ? null : Math.round(data.rate * 100)
+
+  return (
+    <section className="mt-10">
+      <h2 className="font-display text-2xl font-light">Attendance</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Came to {data.attendedCount} of the last {data.eligibleCount} closed{' '}
+        {data.eligibleCount === 1 ? 'gathering' : 'gatherings'}
+        {rate === null ? '' : ` · ${rate}%`}
+        {data.currentStreakMissed > 0
+          ? ` · missed the last ${data.currentStreakMissed} that count toward follow-up`
+          : ''}
+        .
+      </p>
+
+      {/*
+       * Newest first, and present/absent is carried by a filled vs hollow dot
+       * AND the words — never by colour alone.
+       */}
+      <ul className="mt-4 divide-y rounded-xl border bg-card">
+        {data.entries.slice(0, 16).map((e) => (
+          <li key={e.serviceId} className="flex items-center gap-3 px-4 py-2.5">
+            <span
+              aria-hidden
+              className={`size-2.5 shrink-0 rounded-full ${
+                e.present ? 'bg-primary' : 'border border-muted-foreground/40 bg-transparent'
+              }`}
+            />
+            <span className="min-w-0 flex-1 truncate text-sm">
+              {e.typeName}
+              <span className="ml-2 text-xs text-muted-foreground">
+                {formatServiceDate(e.date)}
+              </span>
+            </span>
+            <span className={`text-xs ${e.present ? 'font-medium' : 'text-muted-foreground'}`}>
+              {e.present ? 'Present' : 'Absent'}
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      {data.entries.length > 16 ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Showing the most recent 16 of {data.entries.length}.
+        </p>
+      ) : null}
+    </section>
   )
 }
