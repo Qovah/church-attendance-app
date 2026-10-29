@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
-import { ChevronLeft, FileDown } from 'lucide-react'
+import { ChevronLeft, ChevronRight, FileDown } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -28,9 +28,13 @@ import {
   downloadAbsenteesPdf,
   serviceSummaryQueryOptions,
 } from '@/lib/server/reports'
+import { useState } from 'react'
 import { z } from 'zod'
 
 const searchSchema = z.object({ serviceId: z.string().uuid().optional() })
+
+/** Matches the member directory's page size, so the two feel the same. */
+const PAGE_SIZE = 25
 
 export const Route = createFileRoute('/_app/reports/service')({
   validateSearch: searchSchema,
@@ -112,7 +116,8 @@ function ServiceReportPage() {
       </div>
 
       <Summary serviceId={chosen} />
-      <Absentees serviceId={chosen} />
+      {/* key: changing the service remounts, which resets the page number. */}
+      <Absentees key={chosen} serviceId={chosen} />
     </div>
   )
 }
@@ -233,6 +238,27 @@ function Absentees({ serviceId }: { serviceId: string }) {
     onError: (e: Error) => toast.error(e.message),
   })
 
+  /*
+   * Paginated in the browser, not the server: the list is already here in
+   * full (it has to be, for the count and the PDF), so paging it is slicing
+   * an array rather than a round trip. A badly marked service can put most of
+   * the roll in here, and ~900 rows of DOM is both slow and unreadable.
+   *
+   * Paging state resets when the service changes because the caller gives
+   * this component a `key` of the service id, so picking a different Sunday
+   * while on page 12 remounts rather than leaving you on an empty page. That
+   * is the reset, done by React, instead of a setState inside an effect.
+   */
+  const [page, setPage] = useState(0)
+
+  const total = data?.absentees.length ?? 0
+  const pageCount = Math.max(Math.ceil(total / PAGE_SIZE), 1)
+  /* Clamp rather than trust state: the list can shrink under us if the roll
+     is amended in another tab and the query refetches. */
+  const safePage = Math.min(page, pageCount - 1)
+  const first = safePage * PAGE_SIZE
+  const pageRows = data?.absentees.slice(first, first + PAGE_SIZE) ?? []
+
   if (isPending) {
     return <p className="mt-10 text-sm text-muted-foreground">Working out who was missing…</p>
   }
@@ -278,26 +304,68 @@ function Absentees({ serviceId }: { serviceId: string }) {
           Everybody on the roll was marked present.
         </p>
       ) : (
-        <ul className="mt-4 divide-y rounded-xl border bg-card">
-          {data.absentees.map((row) => (
-            <li key={row.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-              <Link
-                to="/members/$memberId"
-                params={{ memberId: row.id }}
-                className="min-w-0 flex-1 truncate text-sm font-medium underline-offset-4 hover:underline"
-              >
-                {row.displayName}
-              </Link>
-              <span className="text-xs text-muted-foreground">
-                {row.cellName ?? 'No cell'}
-                {row.leaderName ? ` · ${row.leaderName}` : ''}
-                {data.canSeeContacts && row.phoneE164
-                  ? ` · ${formatPhoneForDisplay(row.phoneE164)}`
-                  : ''}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="mt-4 divide-y rounded-xl border bg-card">
+            {pageRows.map((row) => (
+              <li key={row.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+                <Link
+                  to="/members/$memberId"
+                  params={{ memberId: row.id }}
+                  className="min-w-0 flex-1 truncate text-sm font-medium underline-offset-4 hover:underline"
+                >
+                  {row.displayName}
+                </Link>
+                <span className="text-xs text-muted-foreground">
+                  {row.cellName ?? 'No cell'}
+                  {row.leaderName ? ` · ${row.leaderName}` : ''}
+                  {data.canSeeContacts && row.phoneE164
+                    ? ` · ${formatPhoneForDisplay(row.phoneE164)}`
+                    : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          {pageCount > 1 ? (
+            <nav
+              aria-label="Absentee list pages"
+              className="mt-3 flex flex-wrap items-center justify-between gap-3"
+            >
+              <p className="text-xs text-muted-foreground">
+                Showing {first + 1}–{Math.min(first + PAGE_SIZE, data.absentees.length)} of{' '}
+                {data.absentees.length}
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={safePage === 0}
+                  onClick={() => setPage(Math.max(safePage - 1, 0))}
+                >
+                  <ChevronLeft className="size-4" />
+                  Previous
+                </Button>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  Page {safePage + 1} of {pageCount}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={safePage >= pageCount - 1}
+                  onClick={() => setPage(Math.min(safePage + 1, pageCount - 1))}
+                >
+                  Next
+                  <ChevronRight className="size-4" />
+                </Button>
+              </div>
+            </nav>
+          ) : null}
+
+          {/* The PDF is never paginated away — it always contains everybody. */}
+          <p className="mt-2 text-xs text-muted-foreground">
+            The PDF contains all {data.absentees.length}, not just this page.
+          </p>
+        </>
       )}
     </section>
   )
