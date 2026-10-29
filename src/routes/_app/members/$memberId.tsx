@@ -92,6 +92,7 @@ function MemberDetailPage() {
             initial={initial}
             cells={list.cells}
             canSeeContacts={list.canSeeContacts}
+            canSeeAddress={list.canSeeAddress}
             submitLabel="Save changes"
             pending={mutation.isPending}
             onSubmit={(values) => mutation.mutate(values)}
@@ -114,14 +115,12 @@ function MemberDetailPage() {
            */}
           <Row label="Age group (as reported)" value={member.ageGroupReported} />
           {list.canSeeContacts ? (
-            <>
-              <Row
-                label="Phone"
-                value={member.phoneE164 ? formatPhoneForDisplay(member.phoneE164) : null}
-              />
-              <Row label="Address" value={member.residentialAddress} />
-            </>
+            <Row
+              label="Phone"
+              value={member.phoneE164 ? formatPhoneForDisplay(member.phoneE164) : null}
+            />
           ) : null}
+          {list.canSeeAddress ? <Row label="Address" value={member.residentialAddress} /> : null}
           <Row label="Invited by" value={member.invitedByText} />
           <Row label="Notes" value={member.notes} />
           <Row label="Record source" value={member.source.replace(/_/g, ' ')} />

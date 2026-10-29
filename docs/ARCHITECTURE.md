@@ -266,8 +266,9 @@ Role on `user` (plain `text`, not a pg enum, so roles can be renamed without a t
 
 | Capability                                     | Admin | Pastor / Leadership | Cell Leader | Secretary |
 | ---------------------------------------------- | ----- | ------------------- | ----------- | --------- |
-| `member:read:all` (incl. phone, address)       | ✓     | ✓                   | —           | ✓         |
-| `member:read:roster` (every name, no contacts) | ✓     | ✓                   | ✓           | ✓         |
+| `member:read:all` (incl. home address)         | ✓     | ✓                   | —           | ✓         |
+| `member:read:roster` (every name)              | ✓     | ✓                   | ✓           | ✓         |
+| `member:read:phone` (phone + WhatsApp)         | ✓     | ✓                   | ✓           | ✓         |
 | `member:read:group` (own cell + attendance)    | ✓     | ✓                   | ✓           | ✓         |
 | `member:write`                                 | ✓     | —                   | —           | ✓         |
 | `attendance:record` (mark anyone, close roll)  | ✓     | ✓                   | ✓           | ✓         |
@@ -287,7 +288,7 @@ Deliberate choices:
 
 - **Everyone can take attendance.** `attendance:record` is held by every role and is not cell-scoped. On a Sunday morning the bottleneck must never be "the person holding the phone lacks a permission", and a missing tick is worse than a stray one: a stray tick is visible and reversible, a missing one silently reports a member absent. Every write is stamped with `attendance.recorded_by`, so this is accountable rather than anonymous.
 - **The real guard is `attendance:amend`, not marking.** Anyone may mark and close; only leadership may reopen a closed roll or edit it afterwards, because that rewrites history rather than recording it.
-- **A cell leader never sees phone numbers or home addresses.** They hold `member:read:roster` — every member's _name_, so anybody who walks in can be found and marked — but not `member:read:all`. Splitting "see a name" from "see how to contact them" is what lets attendance be universal while contact details stay scarce; roughly a third of the roster are minors. Redaction is server-side, so the narrower role never receives the data at all.
+- **Everyone can read a phone number; not everyone can read a home address.** A leader who can see that someone has missed three Sundays but cannot ring them has been handed a problem and no way to act on it, so `member:read:phone` is universal. Home and digital addresses stay behind `member:read:all`: a number is what you need to follow someone up, an address is what you need to turn up at their door, and roughly a third of the roster are minors. Redaction is server-side in both cases, so a narrower role never receives the data at all — it is not merely hidden by the UI.
 - **The secretary holds `service:manage`** so the role is self-sufficient: create today's gathering, mark the roll, close it, without needing an admin to unlock the morning.
 - `sms:send` is split from `sms:draft` because sending spends real credits.
 

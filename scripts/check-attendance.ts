@@ -16,7 +16,7 @@
  * out. It never closes a roll for a real service.
  */
 import 'dotenv/config'
-import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
 import { toJSON } from 'seroval'
 import { db, pool } from '../src/db'
 import {
@@ -247,6 +247,12 @@ async function main() {
     session.ok && session.value.includes(detached.name),
     `"${detached.name}" was missing from the roll`,
   )
+  /*
+   * The marking roll carries no phone numbers — not because a cell leader may
+   * not see them (every role may, via `member:read:phone`), but because the
+   * roll is ~900 rows sent to a phone on one bar of signal and contact details
+   * are not needed to tick a name. Keep the payload to its job.
+   */
   check(
     'the roll payload carries NO phone numbers',
     session.ok && !/\+233\d{9}/.test(session.value.replaceAll(LEADER_PHONE, '')),
@@ -357,6 +363,33 @@ async function main() {
     'and the refusal explains how to proceed',
     !markAfterClose.ok && markAfterClose.error.toLowerCase().includes('reopen'),
     markAfterClose.ok ? '' : markAfterClose.error,
+  )
+
+  /*
+   * The contact split, asserted over HTTP for the narrowest role: a cell
+   * leader may read phone numbers but NOT home addresses. Checked against the
+   * rendered directory because that is what actually reaches the browser.
+   */
+  const leaderDirectory = await (
+    await fetch(`${BASE}/members`, { headers: { Cookie: cookie } })
+  ).text()
+  const sampleAddress =
+    (
+      await db
+        .select({ a: members.residentialAddress })
+        .from(members)
+        .where(isNotNull(members.residentialAddress))
+        .limit(1)
+    )[0]?.a ?? null
+  check(
+    'a cell leader DOES receive phone numbers',
+    (leaderDirectory.match(/\+233\d{9}/g) ?? []).length > 10,
+    'no phone numbers reached a cell leader',
+  )
+  check(
+    'a cell leader does NOT receive home addresses',
+    sampleAddress === null || !leaderDirectory.includes(sampleAddress),
+    `the address ${JSON.stringify(sampleAddress)} leaked to a cell leader`,
   )
 
   /* ---------------- as an administrator ---------------- */

@@ -12,12 +12,22 @@ export const CAPABILITIES = [
   /** Read full member records, including phone numbers and home addresses. */
   'member:read:all',
   /**
-   * Read every member's *name* — and nothing contactable — so they can be
-   * found and marked present. This is what makes "anyone on staff can take
-   * attendance" possible without also meaning "anyone on staff can read 910
-   * phone numbers and home addresses, a third of them minors'".
+   * Read every member's *name* so they can be found and marked present.
+   * This is what makes "anyone on staff can take attendance" possible without
+   * that also meaning "anyone on staff can read everyone's home address".
    */
   'member:read:roster',
+  /**
+   * Read phone and WhatsApp numbers.
+   *
+   * Held by every role, by explicit decision: a cell leader who can see that
+   * someone has missed three Sundays but cannot ring them has been handed a
+   * problem and no way to act on it. Note this is NOT bundled with home
+   * addresses, which stay behind `member:read:all` — a number is what you
+   * need to follow somebody up, an address is what you need to turn up at
+   * their door, and roughly a third of this roster are minors.
+   */
+  'member:read:phone',
   /** Read names and attendance for members of your own cell. No contact details. */
   'member:read:group',
   'member:write',
@@ -81,11 +91,12 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
  *    may mark and close; only leadership may go back and rewrite a roll that
  *    has already been closed, because that edits history rather than recording
  *    it.
- *  - group_leader has NO member:read:all. Marking a roll needs names, not
- *    everyone's phone number and home address — hence the separate
- *    `member:read:roster`. This is the separation the old Google Sheet could
- *    not express, and it matters more than usual here because roughly a third
- *    of the roster are minors.
+ *  - EVERY role can read phone numbers (`member:read:phone`), because a leader
+ *    who can see an absence but cannot ring the person has been given a
+ *    problem and no way to act on it. Home addresses are a separate question
+ *    and stay behind `member:read:all`: a number lets you follow someone up,
+ *    an address lets you turn up at their door, and roughly a third of this
+ *    roster are minors.
  *  - pastor has no member:write. Leadership reads; the secretary edits.
  *  - secretary has service:manage so the role is self-sufficient on a Sunday:
  *    create today's gathering, mark the roll, close it. Without it the person
@@ -98,6 +109,7 @@ const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   pastor: [
     'member:read:all',
     'member:read:roster',
+    'member:read:phone',
     'member:read:group',
     'attendance:record',
     'attendance:amend',
@@ -111,6 +123,7 @@ const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
 
   group_leader: [
     'member:read:roster',
+    'member:read:phone',
     'member:read:group',
     'attendance:record',
     'report:read:group',
@@ -119,6 +132,7 @@ const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   secretary: [
     'member:read:all',
     'member:read:roster',
+    'member:read:phone',
     'member:read:group',
     'member:write',
     'attendance:record',
@@ -160,10 +174,16 @@ export function canRecordAttendance(role: string | null | undefined): boolean {
 }
 
 /**
- * True if the viewer may see phone numbers and home addresses. Everything that
- * redacts a payload should ask this, not the role, so adding a role never
- * accidentally leaks contact details.
+ * True if the viewer may see phone and WhatsApp numbers.
+ *
+ * Everything that redacts a payload should ask these helpers rather than
+ * testing the role, so adding a role never accidentally leaks either one.
  */
-export function canSeeContacts(role: string | null | undefined): boolean {
+export function canSeePhone(role: string | null | undefined): boolean {
+  return can(role, 'member:read:phone')
+}
+
+/** True if the viewer may see home and digital addresses. Narrower than phone. */
+export function canSeeAddress(role: string | null | undefined): boolean {
   return can(role, 'member:read:all')
 }

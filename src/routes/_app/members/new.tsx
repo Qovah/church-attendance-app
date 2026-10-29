@@ -55,6 +55,7 @@ function NewMemberPage() {
           initial={EMPTY_MEMBER}
           cells={data.cells}
           canSeeContacts={data.canSeeContacts}
+          canSeeAddress={data.canSeeAddress}
           submitLabel="Add member"
           pending={mutation.isPending}
           onSubmit={(values) => mutation.mutate({ data: values })}

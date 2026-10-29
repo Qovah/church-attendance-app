@@ -269,7 +269,7 @@ async function absenteeData(role: string, data: { serviceId: string }): Promise<
       )
     }
 
-    const canSeeContacts = can(context.user.role, 'member:read:all')
+    const canSeeContacts = can(context.user.role, 'member:read:phone')
 
     const rows = await db
       .select({
@@ -393,7 +393,7 @@ async function watchlistData(
         anySundayCounts,
         occasionsConsidered: 0,
         rows: [],
-        canSeeContacts: can(context.user.role, 'member:read:all'),
+        canSeeContacts: can(context.user.role, 'member:read:phone'),
       }
     }
 
@@ -478,7 +478,7 @@ async function watchlistData(
       }
     }
 
-    const canSeeContacts = can(context.user.role, 'member:read:all')
+    const canSeeContacts = can(context.user.role, 'member:read:phone')
 
     const ordered = rows.toSorted(
       (a, b) => b.missedCount - a.missedCount || a.displayName.localeCompare(b.displayName),
@@ -791,7 +791,7 @@ export const fetchBirthdays = createServerFn({ method: 'GET' })
         return byMonth.find((b) => b.month === i + 1)?.value ?? 0
       })
 
-      const canSeeContacts = can(context.user.role, 'member:read:all')
+      const canSeeContacts = can(context.user.role, 'member:read:phone')
 
       return {
         month,

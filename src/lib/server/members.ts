@@ -3,9 +3,11 @@
  *
  * Two things shape this module.
  *
- * First, contact details are privileged. `member:read:all` sees phone numbers
- * and home addresses; `member:read:roster` sees names and cells only. Roughly
- * a third of this roster are minors, so the redaction happens **server-side** —
+ * First, contact details are privileged — but not all equally. Every role may
+ * read a phone number (`member:read:phone`), because a leader who can see an
+ * absence but cannot ring the person has been given a problem and no way to
+ * act on it. Home addresses are narrower and stay behind `member:read:all`.
+ * Roughly a third of this roster are minors, so redaction happens **server-side** —
  * the narrower role never receives the data at all, rather than receiving it
  * and having the UI decline to draw it.
  *
@@ -46,15 +48,19 @@ export type MembersPayload = {
   cells: { id: string; name: string; isUnassignedBucket: boolean }[]
   /** Whether the viewer was given contact details, so the UI knows not to offer them. */
   canSeeContacts: boolean
+  /** Narrower than `canSeeContacts`: home and digital addresses. */
+  canSeeAddress: boolean
 }
 
 export const fetchMembers = createServerFn({ method: 'GET' })
   .middleware([authedMiddleware])
   .handler(async ({ context }): Promise<MembersPayload> => {
-    const canSeeContacts = can(context.user.role, 'member:read:all')
+    const canSeeContacts = can(context.user.role, 'member:read:phone')
+    const canSeeAddress = can(context.user.role, 'member:read:all')
+    /* Whether you may open the list at all is a separate question from which
+       FIELDS you get back; the two flags above answer the second. */
     if (
-      !canSeeContacts &&
-      !canAny(context.user.role, ['member:read:roster', 'member:read:group'])
+      !canAny(context.user.role, ['member:read:all', 'member:read:roster', 'member:read:group'])
     ) {
       throw new Error('You do not have permission to view the member list.')
     }
@@ -95,10 +101,11 @@ export const fetchMembers = createServerFn({ method: 'GET' })
         gender: r.gender as 'male' | 'female' | null,
         // Redacted here, not in the component. See the module comment.
         phoneE164: canSeeContacts ? r.phoneE164 : null,
-        residentialAddress: canSeeContacts ? r.residentialAddress : null,
+        residentialAddress: canSeeAddress ? r.residentialAddress : null,
       })),
       cells,
       canSeeContacts,
+      canSeeAddress,
     }
   })
 
@@ -160,10 +167,12 @@ export const fetchMember = createServerFn({ method: 'GET' })
   .middleware([authedMiddleware])
   .validator((data: unknown) => memberIdInput.parse(data))
   .handler(async ({ data, context }): Promise<MemberDetail> => {
-    const canSeeContacts = can(context.user.role, 'member:read:all')
+    const canSeeContacts = can(context.user.role, 'member:read:phone')
+    const canSeeAddress = can(context.user.role, 'member:read:all')
+    /* Whether you may open the list at all is a separate question from which
+       FIELDS you get back; the two flags above answer the second. */
     if (
-      !canSeeContacts &&
-      !canAny(context.user.role, ['member:read:roster', 'member:read:group'])
+      !canAny(context.user.role, ['member:read:all', 'member:read:roster', 'member:read:group'])
     ) {
       throw new Error('You do not have permission to view member records.')
     }
@@ -209,8 +218,8 @@ export const fetchMember = createServerFn({ method: 'GET' })
       gender: rest.gender as 'male' | 'female' | null,
       phoneE164: canSeeContacts ? rest.phoneE164 : null,
       whatsappE164: canSeeContacts ? rest.whatsappE164 : null,
-      residentialAddress: canSeeContacts ? rest.residentialAddress : null,
-      digitalAddress: canSeeContacts ? rest.digitalAddress : null,
+      residentialAddress: canSeeAddress ? rest.residentialAddress : null,
+      digitalAddress: canSeeAddress ? rest.digitalAddress : null,
     }
   })
 

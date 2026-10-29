@@ -87,6 +87,7 @@ export function MemberForm({
   initial,
   cells,
   canSeeContacts,
+  canSeeAddress,
   submitLabel,
   pending,
   onSubmit,
@@ -95,6 +96,7 @@ export function MemberForm({
   initial: MemberFormValues
   cells: { id: string; name: string }[]
   canSeeContacts: boolean
+  canSeeAddress: boolean
   submitLabel: string
   pending: boolean
   onSubmit: (values: MemberFormValues) => void
@@ -197,33 +199,37 @@ export function MemberForm({
         </Field>
       </div>
 
-      {canSeeContacts ? (
+      {canSeeContacts || canSeeAddress ? (
         <div className="grid gap-5 sm:grid-cols-2">
-          <Field
-            label="Phone"
-            htmlFor="phone"
-            hint="Leave blank if they have none — better blank than wrong."
-          >
-            <Input
-              id="phone"
-              type="tel"
-              inputMode="tel"
-              value={values.phone ?? ''}
-              onChange={(e) => set('phone', e.target.value || null)}
-              className="h-11"
-              placeholder="024 123 4567"
-            />
-          </Field>
+          {canSeeContacts ? (
+            <Field
+              label="Phone"
+              htmlFor="phone"
+              hint="Leave blank if they have none — better blank than wrong."
+            >
+              <Input
+                id="phone"
+                type="tel"
+                inputMode="tel"
+                value={values.phone ?? ''}
+                onChange={(e) => set('phone', e.target.value || null)}
+                className="h-11"
+                placeholder="024 123 4567"
+              />
+            </Field>
+          ) : null}
 
-          <Field label="Address" htmlFor="address">
-            <Input
-              id="address"
-              value={values.residentialAddress ?? ''}
-              onChange={(e) => set('residentialAddress', e.target.value || null)}
-              className="h-11"
-              placeholder="Area or suburb"
-            />
-          </Field>
+          {canSeeAddress ? (
+            <Field label="Address" htmlFor="address">
+              <Input
+                id="address"
+                value={values.residentialAddress ?? ''}
+                onChange={(e) => set('residentialAddress', e.target.value || null)}
+                className="h-11"
+                placeholder="Area or suburb"
+              />
+            </Field>
+          ) : null}
         </div>
       ) : null}
 
