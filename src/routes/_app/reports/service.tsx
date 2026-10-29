@@ -40,8 +40,19 @@ export const Route = createFileRoute('/_app/reports/service')({
   component: ServiceReportPage,
 })
 
+/**
+ * Never round a real turnout down to "0%".
+ *
+ * 3 people out of 910 is 0.33%, and `Math.round` turns that into a flat 0% —
+ * which reads as "nobody came" when three people did. A nonzero numerator
+ * always gets a nonzero reading.
+ */
 function percent(value: number | null): string {
-  return value === null ? '—' : `${Math.round(value * 100)}%`
+  if (value === null) return '—'
+  if (value === 0) return '0%'
+  const pct = value * 100
+  if (pct < 1) return '<1%'
+  return `${Math.round(pct)}%`
 }
 
 function ServiceReportPage() {
