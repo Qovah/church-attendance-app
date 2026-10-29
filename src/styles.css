@@ -48,6 +48,9 @@
   --font-display: 'Fraunces Variable', 'Fraunces', ui-serif, Georgia, serif;
   --font-heading: var(--font-display);
   --font-sans: 'Geist Variable', sans-serif;
+  /* Exact logo colours, for the mark and brand moments only. */
+  --color-brand-red: var(--brand-red);
+  --color-brand-sky: var(--brand-sky);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -91,99 +94,145 @@
    ---break---
    */
 /*
- * Palette: deep indigo authority, warm parchment ground, brass accent.
+ * Taken from the church logo, not invented: sampled straight off
+ * GHLC-black-icon.png.
  *
- * Light is the default on purpose — this is read in a daylit church hall, often
- * by older eyes, so contrast and warmth beat fashionable dark chrome.
+ *   #ff2b06  the red of the bowl      oklch(0.637 0.247 33)
+ *   #68d4f9  the sky blue above it    oklch(0.800 0.107 221)
+ *   #000000  the cross and wordmark   neutral, no hue tint
+ *
+ * Two adjustments were necessary to make a logo palette work as an interface.
+ *
+ * 1. The brand red is far too bright to sit behind white text — at L 0.64 it
+ *    lands around 3.6:1, which fails WCAG AA for body text. So the brand red
+ *    is kept exact as `--brand-red` for the logo, chart series and highlights,
+ *    and `--primary` is the same hue taken down to L 0.505 where white text
+ *    clears AA. They read as the same colour; only one of them is safe to put
+ *    type on.
+ *
+ * 2. Red is also the universal colour of danger, and this app has genuinely
+ *    destructive buttons. `--destructive` is therefore pushed brighter and
+ *    hotter than `--primary`, so the two differ in luminance rather than only
+ *    hue — a distinction that survives both sunlight on a cheap phone screen
+ *    and red-green colour blindness.
+ *
+ * The sky blue is likewise too pale to carry text, so it serves as a tint and
+ * `--accent` is a deeper relative of it for anything informational. Black is
+ * the sidebar and the type. White is the ground: light is the default on
+ * purpose, because this is read in a daylit hall, often by older eyes.
  */
 :root {
-  --background: oklch(0.986 0.006 85);
-  --foreground: oklch(0.23 0.028 265);
+  /* Exact logo colours. Identity only — never put small text on these. */
+  --brand-red: oklch(0.637 0.247 33);
+  --brand-sky: oklch(0.8 0.107 221);
 
-  --card: oklch(1 0.002 85);
+  --background: oklch(0.995 0 0);
+  --foreground: oklch(0.17 0 0);
+
+  --card: oklch(1 0 0);
   --card-foreground: var(--foreground);
-  --popover: oklch(1 0.002 85);
+  --popover: oklch(1 0 0);
   --popover-foreground: var(--foreground);
 
-  --primary: oklch(0.37 0.092 266);
-  --primary-foreground: oklch(0.98 0.008 85);
+  /* The brand red, darkened until white text on it clears WCAG AA. */
+  --primary: oklch(0.505 0.212 33);
+  --primary-foreground: oklch(0.99 0.004 33);
 
-  --secondary: oklch(0.945 0.012 85);
-  --secondary-foreground: oklch(0.3 0.045 266);
+  --secondary: oklch(0.963 0.003 230);
+  --secondary-foreground: oklch(0.27 0.008 240);
 
-  --muted: oklch(0.948 0.009 85);
-  --muted-foreground: oklch(0.5 0.022 266);
+  --muted: oklch(0.967 0.003 230);
+  --muted-foreground: oklch(0.475 0.012 240);
 
-  /* Brass — used sparingly, for the single most important thing on a screen. */
-  --accent: oklch(0.74 0.122 75);
-  --accent-foreground: oklch(0.24 0.04 70);
+  /* A readable relative of the logo's sky. Informational, never an action. */
+  --accent: oklch(0.54 0.118 230);
+  --accent-foreground: oklch(0.99 0.004 230);
 
-  --destructive: oklch(0.55 0.2 27);
+  /* Deliberately hotter and lighter than --primary. See note 2 above. */
+  --destructive: oklch(0.605 0.233 29);
 
-  --border: oklch(0.9 0.012 85);
-  --input: oklch(0.9 0.012 85);
-  --ring: oklch(0.37 0.092 266);
+  --border: oklch(0.915 0.003 230);
+  --input: oklch(0.9 0.004 230);
+  --ring: oklch(0.505 0.212 33);
 
-  /* Sequential-friendly, distinguishable in greyscale for printed reports. */
-  --chart-1: oklch(0.37 0.092 266);
-  --chart-2: oklch(0.74 0.122 75);
-  --chart-3: oklch(0.55 0.085 215);
-  --chart-4: oklch(0.63 0.11 150);
-  --chart-5: oklch(0.52 0.13 15);
+  /*
+   * Brand red, brand sky, black, then tints. Lightness decreases down the
+   * series so it still reads as distinct steps in the greyscale photocopies
+   * these reports will inevitably become.
+   */
+  --chart-1: oklch(0.575 0.228 33);
+  --chart-2: oklch(0.62 0.13 225);
+  --chart-3: oklch(0.25 0 0);
+  --chart-4: oklch(0.72 0.17 40);
+  --chart-5: oklch(0.8 0.107 221);
 
-  --radius: 0.75rem;
+  --radius: 0.625rem;
 
-  --sidebar: oklch(0.3 0.055 266);
-  --sidebar-foreground: oklch(0.93 0.012 85);
-  --sidebar-primary: oklch(0.74 0.122 75);
-  --sidebar-primary-foreground: oklch(0.22 0.04 70);
-  --sidebar-accent: oklch(0.36 0.06 266);
-  --sidebar-accent-foreground: oklch(0.97 0.01 85);
-  --sidebar-border: oklch(0.38 0.055 266);
-  --sidebar-ring: oklch(0.74 0.122 75);
+  /* Black sidebar, straight from the logo. The chrome recedes; the red leads. */
+  --sidebar: oklch(0.165 0 0);
+  --sidebar-foreground: oklch(0.93 0 0);
+  --sidebar-primary: oklch(0.637 0.247 33);
+  --sidebar-primary-foreground: oklch(0.99 0.004 33);
+  --sidebar-accent: oklch(0.25 0 0);
+  --sidebar-accent-foreground: oklch(0.98 0 0);
+  --sidebar-border: oklch(0.28 0 0);
+  --sidebar-ring: oklch(0.637 0.247 33);
 }
 /*
    ---break---
    */
+/*
+ * Dark is available but not the default. The reds have to lift considerably to
+ * stay visible on black — a 0.47-lightness oxblood reads as brown-black here —
+ * so primary and destructive move up together, keeping the gap between them.
+ */
+/*
+ * Dark is available but not the default. On black the brand red can be used
+ * almost neat — the contrast problem inverts, since it is light text on dark
+ * surfaces that matters here. Primary and destructive still keep their gap.
+ */
 .dark {
-  --background: oklch(0.185 0.025 266);
-  --foreground: oklch(0.95 0.01 85);
+  --brand-red: oklch(0.637 0.247 33);
+  --brand-sky: oklch(0.8 0.107 221);
 
-  --card: oklch(0.235 0.03 266);
+  --background: oklch(0.155 0 0);
+  --foreground: oklch(0.96 0 0);
+
+  --card: oklch(0.21 0 0);
   --card-foreground: var(--foreground);
-  --popover: oklch(0.235 0.03 266);
+  --popover: oklch(0.21 0 0);
   --popover-foreground: var(--foreground);
 
-  --primary: oklch(0.74 0.122 75);
-  --primary-foreground: oklch(0.22 0.04 70);
+  --primary: oklch(0.637 0.247 33);
+  --primary-foreground: oklch(0.99 0.004 33);
 
-  --secondary: oklch(0.28 0.035 266);
-  --secondary-foreground: oklch(0.95 0.01 85);
+  --secondary: oklch(0.26 0 0);
+  --secondary-foreground: oklch(0.96 0 0);
 
-  --muted: oklch(0.28 0.035 266);
-  --muted-foreground: oklch(0.72 0.018 85);
+  --muted: oklch(0.26 0 0);
+  --muted-foreground: oklch(0.725 0.006 230);
 
-  --accent: oklch(0.74 0.122 75);
-  --accent-foreground: oklch(0.22 0.04 70);
+  --accent: oklch(0.72 0.115 224);
+  --accent-foreground: oklch(0.16 0.01 230);
 
-  --destructive: oklch(0.68 0.18 25);
+  --destructive: oklch(0.72 0.215 32);
 
-  --border: oklch(0.98 0.01 85 / 12%);
-  --input: oklch(0.98 0.01 85 / 16%);
-  --ring: oklch(0.74 0.122 75);
+  --border: oklch(1 0 0 / 13%);
+  --input: oklch(1 0 0 / 17%);
+  --ring: oklch(0.637 0.247 33);
 
-  --chart-1: oklch(0.7 0.09 266);
-  --chart-2: oklch(0.78 0.13 75);
-  --chart-3: oklch(0.68 0.09 215);
-  --chart-4: oklch(0.72 0.11 150);
-  --chart-5: oklch(0.66 0.14 15);
+  --chart-1: oklch(0.655 0.235 33);
+  --chart-2: oklch(0.8 0.107 221);
+  --chart-3: oklch(0.88 0 0);
+  --chart-4: oklch(0.76 0.17 42);
+  --chart-5: oklch(0.63 0.12 226);
 
-  --sidebar: oklch(0.22 0.03 266);
-  --sidebar-foreground: oklch(0.93 0.012 85);
-  --sidebar-primary: oklch(0.74 0.122 75);
-  --sidebar-primary-foreground: oklch(0.22 0.04 70);
-  --sidebar-accent: oklch(0.3 0.04 266);
-  --sidebar-accent-foreground: oklch(0.97 0.01 85);
-  --sidebar-border: oklch(0.98 0.01 85 / 12%);
-  --sidebar-ring: oklch(0.74 0.122 75);
+  --sidebar: oklch(0.125 0 0);
+  --sidebar-foreground: oklch(0.93 0 0);
+  --sidebar-primary: oklch(0.637 0.247 33);
+  --sidebar-primary-foreground: oklch(0.99 0.004 33);
+  --sidebar-accent: oklch(0.235 0 0);
+  --sidebar-accent-foreground: oklch(0.98 0 0);
+  --sidebar-border: oklch(1 0 0 / 13%);
+  --sidebar-ring: oklch(0.637 0.247 33);
 }

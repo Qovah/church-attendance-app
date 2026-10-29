@@ -107,9 +107,7 @@ function DuplicatesPage() {
       <div className="mt-6 flex flex-wrap items-center gap-2">
         <span
           className={`rounded-full px-3 py-1 text-xs font-medium ${
-            current.score >= 0.8
-              ? 'bg-accent/20 text-accent-foreground'
-              : 'bg-muted text-muted-foreground'
+            current.score >= 0.8 ? 'bg-accent/10 text-accent' : 'bg-muted text-muted-foreground'
           }`}
         >
           {confidence}
@@ -258,7 +256,7 @@ function PersonCard({
             >
               {row.value ?? '—'}
               {row.value && row.differs ? (
-                <span className="ml-2 align-middle text-[10px] tracking-wide text-accent-foreground/70 uppercase">
+                <span className="ml-2 align-middle text-[10px] tracking-wide text-accent/80 uppercase">
                   differs
                 </span>
               ) : null}

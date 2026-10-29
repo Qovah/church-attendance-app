@@ -2,7 +2,7 @@
 
 # GHLC Attendance
 
-Attendance, absentee tracking and follow-up for Glory Hope Life Center.
+Attendance, absentee tracking and follow-up for Glory Hope Life Centre.
 
 Design and decisions: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 

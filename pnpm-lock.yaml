@@ -111,6 +111,9 @@ importers:
       oxlint-tsgolint:
         specifier: 7.0.2005
         version: 7.0.2005
+      seroval:
+        specifier: ^1.7.4
+        version: 1.7.4
       tailwindcss:
         specifier: 4.3.3
         version: 4.3.3
@@ -4082,8 +4085,8 @@ packages:
     peerDependencies:
       seroval: ^1.0
 
-  seroval@1.7.3:
-    resolution: {integrity: sha512-fYkZS/GrMJhj1CW+IDoPlILRmYl5/S9L/OYju/sA2K/HQ3G5JBWDZHxaUWVZV/0hfAC2n1+9ysBRDtqMbMXvzA==}
+  seroval@1.7.4:
+    resolution: {integrity: sha512-ssHqh9AYMnKytqsfxpC3Z8Mrn7kodvybd7kgtvnXr6qy6Nr2xA48/Y8xc367PYJpH87itPTpGTi2fY9JO1tQTw==}
     engines: {node: '>=20'}
 
   set-cookie-parser@3.2.1:
@@ -6302,8 +6305,8 @@ snapshots:
     dependencies:
       '@tanstack/history': 1.162.5
       cookie-es: 3.1.1
-      seroval: 1.7.3
-      seroval-plugins: 1.7.3(seroval@1.7.3)
+      seroval: 1.7.4
+      seroval-plugins: 1.7.3(seroval@1.7.4)
 
   '@tanstack/router-generator@1.167.46':
     dependencies:
@@ -6365,7 +6368,7 @@ snapshots:
       '@tanstack/router-core': 1.171.39
       '@tanstack/start-fn-stubs': 1.162.0
       '@tanstack/start-storage-context': 1.167.41
-      seroval: 1.7.3
+      seroval: 1.7.4
 
   '@tanstack/start-fn-stubs@1.162.0': {}
 
@@ -6384,7 +6387,7 @@ snapshots:
       lightningcss: 1.33.0
       pathe: 2.0.3
       picomatch: 4.0.7
-      seroval: 1.7.3
+      seroval: 1.7.4
       source-map: 0.7.6
       srvx: 1.0.8
       tinyglobby: 0.2.17
@@ -6415,7 +6418,7 @@ snapshots:
       '@tanstack/start-storage-context': 1.167.41
       cookie-es: 3.1.1
       fetchdts: 0.2.0
-      seroval: 1.7.3
+      seroval: 1.7.4
 
   '@tanstack/start-storage-context@1.167.41':
     dependencies:
@@ -8205,11 +8208,11 @@ snapshots:
 
   semver@7.8.5: {}
 
-  seroval-plugins@1.7.3(seroval@1.7.3):
+  seroval-plugins@1.7.3(seroval@1.7.4):
     dependencies:
-      seroval: 1.7.3
+      seroval: 1.7.4
 
-  seroval@1.7.3: {}
+  seroval@1.7.4: {}
 
   set-cookie-parser@3.2.1: {}
 

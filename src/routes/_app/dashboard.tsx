@@ -166,9 +166,7 @@ function TodoSection({ issues }: { issues: RosterHealth['issues'] }) {
           >
             <span
               className={`flex size-11 shrink-0 items-center justify-center rounded-lg ${
-                item.urgent
-                  ? 'bg-accent/15 text-accent-foreground'
-                  : 'bg-muted text-muted-foreground'
+                item.urgent ? 'bg-accent/10 text-accent' : 'bg-muted text-muted-foreground'
               }`}
             >
               <item.icon className="size-5" />

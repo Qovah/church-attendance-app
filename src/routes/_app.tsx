@@ -1,5 +1,6 @@
 import { Link, Outlet, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
-import { CircleUserRound, GitMerge, LayoutDashboard, LogOut, Users } from 'lucide-react'
+import { CircleUserRound, GitMerge, LayoutDashboard, LogOut, Network, Users } from 'lucide-react'
+import { Mark } from '@/components/brand'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -42,6 +43,13 @@ const NAV: NavItem[] = [
     capability: 'report:read:group',
   },
   {
+    to: '/groups',
+    label: 'Cells & ministries',
+    short: 'Groups',
+    icon: Network,
+    capability: 'group:manage',
+  },
+  {
     to: '/duplicates',
     label: 'Duplicates',
     short: 'Duplicates',
@@ -71,13 +79,16 @@ function AppLayout() {
     <div className="min-h-dvh lg:grid lg:grid-cols-[17rem_1fr]">
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-dvh flex-col bg-sidebar px-6 py-7 lg:flex">
-        <div>
-          <p className="text-[10px] tracking-[0.28em] text-sidebar-foreground/50 uppercase">
-            Glory Hope
-          </p>
-          <p className="mt-1.5 font-display text-2xl font-light text-sidebar-foreground">
-            Attendance
-          </p>
+        <div className="flex items-center gap-3">
+          <Mark className="size-9 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-[10px] tracking-[0.28em] text-sidebar-foreground/50 uppercase">
+              Glory Hope
+            </p>
+            <p className="font-display text-xl leading-tight font-light text-sidebar-foreground">
+              Attendance
+            </p>
+          </div>
         </div>
 
         <nav className="mt-10 flex-1 space-y-1">

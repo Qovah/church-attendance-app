@@ -5,6 +5,7 @@ import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { Logo } from '@/components/brand'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -101,16 +102,14 @@ function LoginPage() {
           }}
         />
         <div className="relative">
-          <p className="font-sans text-xs tracking-[0.3em] text-sidebar-foreground/55 uppercase">
-            Glory Hope Life Center
-          </p>
+          <Logo on="dark" className="h-24 w-auto -translate-x-3" />
         </div>
 
         <div className="relative max-w-md">
           <h1 className="font-display text-6xl leading-[0.95] font-light text-sidebar-foreground">
             Every name,
             <br />
-            <span className="text-accent italic">accounted for.</span>
+            <span className="text-sidebar-primary italic">accounted for.</span>
           </h1>
           <p className="mt-6 text-[15px] leading-relaxed text-sidebar-foreground/70">
             Attendance, absentees and follow-up for the whole congregation — taken in a few taps on
@@ -127,10 +126,8 @@ function LoginPage() {
       <main className="flex items-center justify-center px-6 py-14 sm:px-10">
         <div className="w-full max-w-sm">
           <div className="lg:hidden">
-            <p className="font-sans text-[11px] tracking-[0.28em] text-muted-foreground uppercase">
-              Glory Hope Life Center
-            </p>
-            <h1 className="mt-3 font-display text-4xl font-light">Attendance</h1>
+            <Logo className="h-28 w-auto -translate-x-2" />
+            <h1 className="mt-2 font-display text-4xl font-light">Attendance</h1>
           </div>
 
           <div className="mt-10 lg:mt-0">
@@ -198,7 +195,7 @@ function LoginPage() {
                  * ever arrives. Shown only when the server reports dry run.
                  */}
                 {dryRun ? (
-                  <p className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2.5 text-xs leading-relaxed text-accent-foreground">
+                  <p className="rounded-lg border border-accent/40 bg-accent/8 px-3 py-2.5 text-xs leading-relaxed text-accent">
                     <span className="font-semibold">Test mode.</span> No SMS was sent — the code is
                     printed in the terminal running <code className="font-mono">pnpm dev</code>. Set{' '}
                     <code className="font-mono">SMS_DRY_RUN=false</code> once SimplySend is
