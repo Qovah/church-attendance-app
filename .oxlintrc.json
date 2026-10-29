@@ -46,6 +46,12 @@
         "typescript/no-non-null-assertion": "off",
         "import/no-unassigned-import": "off"
       }
+    },
+    {
+      "files": ["src/routes/**"],
+      "rules": {
+        "unicorn/filename-case": "off"
+      }
     }
   ],
   "ignorePatterns": [

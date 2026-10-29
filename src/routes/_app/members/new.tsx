@@ -1,0 +1,66 @@
+import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
+import { ChevronLeft } from 'lucide-react'
+import { toast } from 'sonner'
+import { EMPTY_MEMBER, MemberForm } from '@/components/member-form'
+import { Button } from '@/components/ui/button'
+import { createMember, membersQueryOptions } from '@/lib/server/members'
+
+export const Route = createFileRoute('/_app/members/new')({
+  loader: ({ context }) => context.queryClient.query(membersQueryOptions),
+  component: NewMemberPage,
+})
+
+function NewMemberPage() {
+  const { data } = useSuspenseQuery(membersQueryOptions)
+  const router = useRouter()
+  const queryClient = useQueryClient()
+
+  const mutation = useMutation({
+    mutationFn: createMember,
+    onSuccess: async (result) => {
+      /*
+       * A shared phone number is a warning, never a block. Families share
+       * handsets here — 82 numbers in the source data were shared — so the
+       * duplicate queue is where a human decides, not the registration form.
+       */
+      toast.success(`${result.displayName} added`, {
+        description: result.possibleDuplicateOf
+          ? `Note: ${result.possibleDuplicateOf} has the same phone number. If they are the same person, sort it out under Duplicates.`
+          : undefined,
+        duration: result.possibleDuplicateOf ? 10_000 : 4000,
+      })
+      await queryClient.invalidateQueries({ queryKey: ['members'] })
+      router.navigate({ to: '/members' })
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  return (
+    <div className="mx-auto w-full max-w-2xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
+      <Button asChild variant="ghost" size="sm" className="-ml-2">
+        <Link to="/members">
+          <ChevronLeft className="size-4" />
+          Members
+        </Link>
+      </Button>
+
+      <h1 className="mt-4 font-display text-3xl font-light">Add a member</h1>
+      <p className="mt-1.5 text-sm text-muted-foreground">
+        Only the name is required. Everything else can be filled in later.
+      </p>
+
+      <div className="mt-8">
+        <MemberForm
+          initial={EMPTY_MEMBER}
+          cells={data.cells}
+          canSeeContacts={data.canSeeContacts}
+          submitLabel="Add member"
+          pending={mutation.isPending}
+          onSubmit={(values) => mutation.mutate({ data: values })}
+          onCancel={() => router.navigate({ to: '/members' })}
+        />
+      </div>
+    </div>
+  )
+}

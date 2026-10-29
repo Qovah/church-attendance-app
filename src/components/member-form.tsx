@@ -1,0 +1,302 @@
+/**
+ * The one member form, shared by "add" and "edit".
+ *
+ * Deliberately NOT asking for a date of birth: the source spreadsheet only
+ * ever captured a birth month and an age bracket, so a date field would make
+ * new records silently incomparable with the 910 imported ones. Month is what
+ * the birthday report can actually use for everybody.
+ */
+import { useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+
+export const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
+
+export const STAGES = [
+  { value: 'first_timer', label: 'First timer' },
+  { value: 'visitor', label: 'Visitor' },
+  { value: 'regular', label: 'Regular' },
+  { value: 'member', label: 'Member' },
+] as const
+
+export const STATUSES = [
+  { value: 'active', label: 'Active' },
+  { value: 'inactive', label: 'Inactive' },
+  { value: 'relocated', label: 'Relocated' },
+  { value: 'deceased', label: 'Deceased' },
+] as const
+
+export const MARITAL = [
+  { value: 'single', label: 'Single' },
+  { value: 'married', label: 'Married' },
+  { value: 'divorced', label: 'Divorced' },
+  { value: 'separated', label: 'Separated' },
+  { value: 'widowed', label: 'Widowed' },
+] as const
+
+const NONE = '__none__'
+
+export type MemberFormValues = {
+  displayName: string
+  gender: 'male' | 'female' | null
+  maritalStatus: 'single' | 'married' | 'divorced' | 'separated' | 'widowed' | null
+  membershipStage: 'first_timer' | 'visitor' | 'regular' | 'member'
+  status: 'active' | 'inactive' | 'relocated' | 'deceased'
+  birthMonth: number | null
+  cellId: string | null
+  phone: string | null
+  residentialAddress: string | null
+  notes: string | null
+}
+
+export const EMPTY_MEMBER: MemberFormValues = {
+  displayName: '',
+  gender: null,
+  maritalStatus: null,
+  membershipStage: 'first_timer',
+  status: 'active',
+  birthMonth: null,
+  cellId: null,
+  phone: null,
+  residentialAddress: null,
+  notes: null,
+}
+
+export function MemberForm({
+  initial,
+  cells,
+  canSeeContacts,
+  submitLabel,
+  pending,
+  onSubmit,
+  onCancel,
+}: {
+  initial: MemberFormValues
+  cells: { id: string; name: string }[]
+  canSeeContacts: boolean
+  submitLabel: string
+  pending: boolean
+  onSubmit: (values: MemberFormValues) => void
+  onCancel: () => void
+}) {
+  const [values, setValues] = useState(initial)
+
+  const set = <K extends keyof MemberFormValues>(key: K, value: MemberFormValues[K]) =>
+    setValues((v) => ({ ...v, [key]: value }))
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSubmit(values)
+      }}
+      className="space-y-7"
+    >
+      <Field label="Full name" htmlFor="displayName">
+        <Input
+          id="displayName"
+          required
+          value={values.displayName}
+          onChange={(e) => set('displayName', e.target.value)}
+          className="h-11"
+          placeholder="As they write it themselves"
+        />
+      </Field>
+
+      <div className="grid gap-5 sm:grid-cols-2">
+        <Field label="Gender" htmlFor="gender">
+          <Picker
+            id="gender"
+            value={values.gender ?? NONE}
+            onChange={(v) => set('gender', v === NONE ? null : (v as 'male' | 'female'))}
+            placeholder="Not recorded"
+            options={[
+              { value: 'male', label: 'Male' },
+              { value: 'female', label: 'Female' },
+            ]}
+          />
+        </Field>
+
+        <Field label="Marital status" htmlFor="marital">
+          <Picker
+            id="marital"
+            value={values.maritalStatus ?? NONE}
+            onChange={(v) =>
+              set('maritalStatus', v === NONE ? null : (v as MemberFormValues['maritalStatus']))
+            }
+            placeholder="Not recorded"
+            options={MARITAL.map((m) => ({ value: m.value, label: m.label }))}
+          />
+        </Field>
+
+        <Field
+          label="Birth month"
+          htmlFor="birthMonth"
+          hint="Month only — it is all the old records have, so it is what the birthday list can use for everyone."
+        >
+          <Picker
+            id="birthMonth"
+            value={values.birthMonth ? String(values.birthMonth) : NONE}
+            onChange={(v) => set('birthMonth', v === NONE ? null : Number(v))}
+            placeholder="Not recorded"
+            options={MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))}
+          />
+        </Field>
+
+        <Field
+          label="Cell"
+          htmlFor="cell"
+          hint="Whoever leads this cell is who marks them present."
+        >
+          <Picker
+            id="cell"
+            value={values.cellId ?? NONE}
+            onChange={(v) => set('cellId', v === NONE ? null : v)}
+            placeholder="Unassigned"
+            options={cells.map((c) => ({ value: c.id, label: c.name }))}
+          />
+        </Field>
+
+        <Field label="Stage" htmlFor="stage">
+          <Picker
+            id="stage"
+            value={values.membershipStage}
+            onChange={(v) => set('membershipStage', v as MemberFormValues['membershipStage'])}
+            options={STAGES.map((s) => ({ value: s.value, label: s.label }))}
+          />
+        </Field>
+
+        <Field label="Status" htmlFor="status">
+          <Picker
+            id="status"
+            value={values.status}
+            onChange={(v) => set('status', v as MemberFormValues['status'])}
+            options={STATUSES.map((s) => ({ value: s.value, label: s.label }))}
+          />
+        </Field>
+      </div>
+
+      {canSeeContacts ? (
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field
+            label="Phone"
+            htmlFor="phone"
+            hint="Leave blank if they have none — better blank than wrong."
+          >
+            <Input
+              id="phone"
+              type="tel"
+              inputMode="tel"
+              value={values.phone ?? ''}
+              onChange={(e) => set('phone', e.target.value || null)}
+              className="h-11"
+              placeholder="024 123 4567"
+            />
+          </Field>
+
+          <Field label="Address" htmlFor="address">
+            <Input
+              id="address"
+              value={values.residentialAddress ?? ''}
+              onChange={(e) => set('residentialAddress', e.target.value || null)}
+              className="h-11"
+              placeholder="Area or suburb"
+            />
+          </Field>
+        </div>
+      ) : null}
+
+      <Field label="Notes" htmlFor="notes">
+        <Input
+          id="notes"
+          value={values.notes ?? ''}
+          onChange={(e) => set('notes', e.target.value || null)}
+          className="h-11"
+          placeholder="Anything worth remembering"
+        />
+      </Field>
+
+      <div className="flex items-center justify-end gap-2 border-t pt-5">
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={pending || values.displayName.trim().length < 2}>
+          {pending ? 'Saving…' : submitLabel}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function Field({
+  label,
+  htmlFor,
+  hint,
+  children,
+}: {
+  label: string
+  htmlFor: string
+  hint?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={htmlFor} className="text-sm font-medium">
+        {label}
+      </Label>
+      {children}
+      {hint ? <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
+    </div>
+  )
+}
+
+function Picker({
+  id,
+  value,
+  onChange,
+  options,
+  placeholder,
+}: {
+  id: string
+  value: string
+  onChange: (value: string) => void
+  options: { value: string; label: string }[]
+  placeholder?: string
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger id={id} className="h-11 w-full">
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {placeholder ? <SelectItem value={NONE}>{placeholder}</SelectItem> : null}
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}

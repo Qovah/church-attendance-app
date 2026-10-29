@@ -43,6 +43,13 @@ const NAV: NavItem[] = [
     capability: 'report:read:group',
   },
   {
+    to: '/members',
+    label: 'Members',
+    short: 'Members',
+    icon: Users,
+    capability: 'member:read:group',
+  },
+  {
     to: '/groups',
     label: 'Cells & ministries',
     short: 'Groups',
@@ -56,7 +63,13 @@ const NAV: NavItem[] = [
     icon: GitMerge,
     capability: 'member:write',
   },
-  { to: '/users', label: 'Users', short: 'Users', icon: Users, capability: 'user:manage' },
+  {
+    to: '/users',
+    label: 'Users',
+    short: 'Users',
+    icon: CircleUserRound,
+    capability: 'user:manage',
+  },
 ]
 
 function AppLayout() {
