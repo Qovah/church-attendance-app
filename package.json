@@ -22,7 +22,8 @@
     "check:groups": "tsx scripts/check-groups.ts",
     "check:attendance": "tsx scripts/check-attendance.ts",
     "check:reports": "tsx scripts/check-reports.ts",
-    "check:sms": "tsx scripts/check-sms.ts"
+    "check:sms": "tsx scripts/check-sms.ts",
+    "auth:set-password": "tsx scripts/set-password.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.0",

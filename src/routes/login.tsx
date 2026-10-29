@@ -1,41 +1,42 @@
-// oxlint-disable jsx-a11y/no-autofocus -- This screen exists to do exactly one
-// thing: take a phone number. Focusing that single field is what makes it
-// usable one-handed, and a screen-reader user lands on the labelled input.
+// oxlint-disable jsx-a11y/no-autofocus -- This screen exists to do one thing:
+// sign somebody in. Focusing the first field is what makes it usable
+// one-handed, and a screen-reader user lands on a labelled input.
 import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { useMutation } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { Logo } from '@/components/brand'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { authClient } from '@/lib/auth-client'
-import { formatPhoneForDisplay, toE164 } from '@/lib/phone'
-import { fetchSession, fetchSmsDeliveryMode } from '@/lib/server/session'
+import { toE164 } from '@/lib/phone'
+import { fetchSession } from '@/lib/server/session'
 
 export const Route = createFileRoute('/login')({
   beforeLoad: async () => {
     const session = await fetchSession()
     if (session.user) throw redirect({ to: '/dashboard' })
   },
-  loader: () => fetchSmsDeliveryMode(),
   component: LoginPage,
 })
 
-type Step = { name: 'phone' } | { name: 'code'; phoneE164: string }
-
 /**
- * Better Auth's own messages ("OTP not found", "Invalid phone number") are
+ * Better Auth's own messages ("Invalid phone number", "User not found") are
  * accurate and useless to a church secretary. Each of these says what to do
- * next instead, because every one of them is recoverable.
+ * next instead.
+ *
+ * Note they are all deliberately vague about *which* half was wrong. Telling
+ * someone "that number exists but the password is wrong" hands an attacker a
+ * way to enumerate staff accounts, and tells the honest user nothing they can
+ * act on that "check both" doesn't.
  */
 const AUTH_MESSAGES: Record<string, string> = {
+  INVALID_PHONE_NUMBER_OR_PASSWORD: 'That phone number and password do not match. Check both.',
+  INVALID_EMAIL_OR_PASSWORD: 'That email and password do not match. Check both.',
   INVALID_PHONE_NUMBER:
     "We don't recognise that number. Check the digits, or ask the church office to add you.",
-  OTP_NOT_FOUND: "That code has already been used or has expired. Tap 'Resend code'.",
-  OTP_EXPIRED: "Codes last 5 minutes and that one has run out. Tap 'Resend code'.",
-  INVALID_OTP: "That code isn't right. Check the last message you received.",
-  TOO_MANY_ATTEMPTS: 'Too many tries. Request a new code and enter it carefully.',
+  USER_NOT_FOUND: "We don't recognise that. Check it, or ask the church office to add you.",
 }
 
 function authMessage(error: { code?: string; message?: string }, fallback: string): string {
@@ -44,49 +45,46 @@ function authMessage(error: { code?: string; message?: string }, fallback: strin
 
 function LoginPage() {
   const router = useRouter()
-  const { dryRun } = Route.useLoaderData()
-  const [step, setStep] = useState<Step>({ name: 'phone' })
-  const [phone, setPhone] = useState('')
-  const [code, setCode] = useState('')
-  const codeRef = useRef<HTMLInputElement>(null)
+  const [identifier, setIdentifier] = useState('')
+  const [password, setPassword] = useState('')
 
-  const sendOtp = useMutation({
-    mutationFn: async (raw: string) => {
-      const e164 = toE164(raw)
-      if (!e164) throw new Error('That does not look like a Ghana phone number.')
-      const { error } = await authClient.phoneNumber.sendOtp({ phoneNumber: e164 })
-      if (error) throw new Error(authMessage(error, 'Could not send the code.'))
-      return e164
-    },
-    onSuccess: (e164) => {
-      setStep({ name: 'code', phoneE164: e164 })
-      toast.success('Code sent', {
-        description: dryRun
-          ? 'Test mode — the code is in the dev server terminal, not an SMS.'
-          : `We texted ${formatPhoneForDisplay(e164)}.`,
-      })
-      setTimeout(() => codeRef.current?.focus(), 80)
-    },
-    onError: (error: Error) => toast.error(error.message),
-  })
+  const signIn = useMutation({
+    mutationFn: async () => {
+      const entry = identifier.trim()
+      if (!entry) throw new Error('Enter your phone number or email.')
 
-  const verify = useMutation({
-    mutationFn: async ({ phoneE164, otp }: { phoneE164: string; otp: string }) => {
-      const { error } = await authClient.phoneNumber.verify({ phoneNumber: phoneE164, code: otp })
-      if (error) throw new Error(authMessage(error, 'That code was not right.'))
+      /*
+       * One field, two credentials. Staff think of themselves as having "a
+       * login", not "a phone login or an email login", and most of them have
+       * no real email at all — their address is a synthesised `.invalid` one
+       * they have never seen. Asking them to pick a method first would be
+       * asking a question they cannot answer.
+       *
+       * An "@" is the only thing that can disambiguate: a Ghana number never
+       * contains one, and an email always does.
+       */
+      const asPhone = entry.includes('@') ? null : toE164(entry)
+      if (!asPhone && !entry.includes('@')) {
+        throw new Error('That does not look like a Ghana phone number or an email address.')
+      }
+
+      const { error } = asPhone
+        ? await authClient.signIn.phoneNumber({ phoneNumber: asPhone, password })
+        : await authClient.signIn.email({ email: entry.toLowerCase(), password })
+
+      if (error) throw new Error(authMessage(error, 'Could not sign you in.'))
     },
     onSuccess: async () => {
       await router.invalidate()
+      /*
+       * Always to the dashboard. The forced password change is enforced by the
+       * app shell, not decided here, so there is exactly one place that knows
+       * the rule and no way for this screen to skip it.
+       */
       router.navigate({ to: '/dashboard' })
     },
-    onError: (error: Error) => {
-      setCode('')
-      // No description — AUTH_MESSAGES already carries the next action.
-      toast.error(error.message)
-    },
+    onError: (error: Error) => toast.error(error.message),
   })
-
-  const busy = sendOtp.isPending || verify.isPending
 
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1.1fr_1fr]">
@@ -131,140 +129,69 @@ function LoginPage() {
           </div>
 
           <div className="mt-10 lg:mt-0">
-            {step.name === 'phone' ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  sendOtp.mutate(phone)
-                }}
-                className="space-y-6"
-              >
-                <header>
-                  <h2 className="font-display text-3xl font-light">Sign in</h2>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    Enter your phone number and we&rsquo;ll text you a code. No password to
-                    remember.
-                  </p>
-                </header>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                signIn.mutate()
+              }}
+              className="space-y-6"
+            >
+              <header>
+                <h2 className="font-display text-3xl font-light">Sign in</h2>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Use your phone number or email, and your password.
+                </p>
+              </header>
 
-                <div className="space-y-2">
-                  <Label htmlFor="phone" className="text-sm font-medium">
-                    Phone number
-                  </Label>
-                  <Input
-                    id="phone"
-                    name="phone"
-                    type="tel"
-                    inputMode="tel"
-                    autoComplete="tel"
-                    autoFocus
-                    required
-                    placeholder="024 123 4567"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="h-14 text-lg tracking-wide"
-                  />
-                </div>
+              <div className="space-y-2">
+                <Label htmlFor="identifier" className="text-sm font-medium">
+                  Phone number or email
+                </Label>
+                <Input
+                  id="identifier"
+                  name="identifier"
+                  autoFocus
+                  autoComplete="username"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="024 123 4567"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  className="h-14 text-base"
+                />
+              </div>
 
-                <Button type="submit" disabled={busy} className="h-14 w-full text-base">
-                  {sendOtp.isPending ? 'Sending…' : 'Send my code'}
-                </Button>
-              </form>
-            ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  verify.mutate({ phoneE164: step.phoneE164, otp: code })
-                }}
-                className="space-y-6"
-              >
-                <header>
-                  <h2 className="font-display text-3xl font-light">Enter your code</h2>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    We sent 6 digits to{' '}
-                    <span className="font-medium text-foreground">
-                      {formatPhoneForDisplay(step.phoneE164)}
-                    </span>
-                    .
-                  </p>
-                </header>
+              <div className="space-y-2">
+                <Label htmlFor="password" className="text-sm font-medium">
+                  Password
+                </Label>
+                <Input
+                  id="password"
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="h-14 text-base"
+                />
+              </div>
 
-                {/*
-                 * Without this, dry-run mode is indistinguishable from a
-                 * broken login: the form says the code was sent and no SMS
-                 * ever arrives. Shown only when the server reports dry run.
-                 */}
-                {dryRun ? (
-                  <p className="rounded-lg border border-accent/40 bg-accent/8 px-3 py-2.5 text-xs leading-relaxed text-accent">
-                    <span className="font-semibold">Test mode.</span> No SMS was sent — the code is
-                    printed in the terminal running <code className="font-mono">pnpm dev</code>. Set{' '}
-                    <code className="font-mono">SMS_DRY_RUN=false</code> once SimplySend is
-                    configured.
-                  </p>
-                ) : null}
-
-                <div className="space-y-2">
-                  <Label htmlFor="code" className="text-sm font-medium">
-                    6-digit code
-                  </Label>
-                  <Input
-                    id="code"
-                    ref={codeRef}
-                    name="code"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    pattern="\d{6}"
-                    maxLength={6}
-                    required
-                    placeholder="------"
-                    value={code}
-                    onChange={(e) => {
-                      const next = e.target.value.replace(/\D/g, '').slice(0, 6)
-                      setCode(next)
-                      // Submit as soon as it's complete — no extra tap needed.
-                      if (next.length === 6 && !verify.isPending) {
-                        verify.mutate({ phoneE164: step.phoneE164, otp: next })
-                      }
-                    }}
-                    className="h-16 text-center font-display text-3xl tracking-[0.5em]"
-                  />
-                </div>
-
-                <Button
-                  type="submit"
-                  disabled={busy || code.length < 6}
-                  className="h-14 w-full text-base"
-                >
-                  {verify.isPending ? 'Checking…' : 'Sign in'}
-                </Button>
-
-                <div className="flex items-center justify-between text-sm">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCode('')
-                      setStep({ name: 'phone' })
-                    }}
-                    className="text-muted-foreground underline-offset-4 hover:underline"
-                  >
-                    Use a different number
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sendOtp.isPending}
-                    onClick={() => sendOtp.mutate(step.phoneE164)}
-                    className="font-medium text-primary underline-offset-4 hover:underline disabled:opacity-50"
-                  >
-                    Resend code
-                  </button>
-                </div>
-              </form>
-            )}
+              <Button type="submit" disabled={signIn.isPending} className="h-14 w-full text-base">
+                {signIn.isPending ? 'Signing in…' : 'Sign in'}
+              </Button>
+            </form>
           </div>
 
+          {/*
+           * There is no self-service reset: recovery used to be an SMS code,
+           * and now it is a person. Saying so plainly is the whole help text,
+           * because a "Forgot password?" link that leads nowhere is worse than
+           * none at all.
+           */}
           <p className="mt-10 text-xs leading-relaxed text-muted-foreground">
-            Accounts are created by a church administrator. If your number isn&rsquo;t recognised,
-            ask the church office to add you.
+            Accounts are created by a church administrator. If you have forgotten your password or
+            cannot get in, ask the church office to reset it for you.
           </p>
         </div>
       </main>

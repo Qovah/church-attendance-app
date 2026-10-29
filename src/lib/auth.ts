@@ -3,12 +3,11 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { admin as adminPlugin } from 'better-auth/plugins/admin'
 import { phoneNumber } from 'better-auth/plugins/phone-number'
 import { tanstackStartCookies } from 'better-auth/tanstack-start'
-import { eq, inArray } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { db } from '@/db'
 import * as schema from '@/db/schema'
-import { user as userTable, verification as verificationTable } from '@/db/schema'
-import { getSmsProvider } from '@/lib/sms'
-import { formatPhoneForDisplay, toE164 } from '@/lib/phone'
+import { user as userTable } from '@/db/schema'
+import { toE164 } from '@/lib/phone'
 
 const secret = process.env.BETTER_AUTH_SECRET
 
@@ -57,13 +56,38 @@ export const auth = betterAuth({
    */
 
   /**
-   * Available for admins and anyone who does have an email, but sign-up is
-   * disabled: accounts are created by an administrator, never self-served.
+   * The only way in. Sign-up stays disabled: accounts are created by an
+   * administrator, never self-served.
+   *
+   * `minPasswordLength` is enforced by Better Auth on every path that sets a
+   * password, including the admin reset, so a hurried administrator cannot
+   * provision an account with "1234" to be fixed later.
    */
   emailAndPassword: {
     enabled: true,
     disableSignUp: true,
     minPasswordLength: 10,
+  },
+
+  /**
+   * `mustChangePassword` is ours, not Better Auth's, and it must be declared
+   * here or it is silently stripped from the session user — the column keeps
+   * its value in the database, `fetchSession` reports `false`, and the forced
+   * password change never fires. It fails open and quietly, which is the worst
+   * way for this particular flag to fail.
+   *
+   * `input: false` stops it being settable through any user-facing update
+   * endpoint: only our own server functions may raise or clear it.
+   */
+  user: {
+    additionalFields: {
+      mustChangePassword: {
+        type: 'boolean',
+        required: false,
+        defaultValue: false,
+        input: false,
+      },
+    },
   },
 
   session: {
@@ -79,24 +103,28 @@ export const auth = betterAuth({
   },
 
   plugins: [
+    /*
+     * Kept ONLY so a phone number can be used as a sign-in identifier
+     * (`POST /sign-in/phone-number`, phone + password). All of this plugin's
+     * one-time-code machinery is deliberately disabled below.
+     */
     phoneNumber({
-      otpLength: 6,
-      expiresIn: 300,
-      allowedAttempts: 3,
-      requireVerification: true,
+      /*
+       * MUST stay false. When true, signing in with an unverified number does
+       * not simply fail — the route generates an OTP and calls `sendOTP`
+       * before rejecting, which would quietly spend an SMS credit on every
+       * attempt. Numbers are vouched for by the administrator who types them
+       * in, and `phoneNumberVerified` is set at creation.
+       */
+      requireVerification: false,
 
       /**
-       * Gate OTP requests on an existing, active account.
+       * Gate sign-in on an existing, active account.
        *
-       * Without this, `send-otp` cheerfully issues a code for *any* number, so
-       * the UI said "we texted you" to people who have no account, and the
-       * subsequent `verify` died with an opaque 500 (`FAILED_TO_UPDATE_USER`,
-       * thrown because there is no user to mark verified and
-       * `signUpOnVerification` is deliberately off). It also meant anyone
-       * could make us spend SMS credits on arbitrary numbers.
-       *
-       * This is the only hook that runs *before* the code is generated and
-       * sent, which is why the two unrelated jobs below live together.
+       * Runs before the password is even checked, so a deactivated leader is
+       * refused regardless of whether they still remember their password —
+       * `banned` stays the single source of truth for deactivation rather
+       * than something only the session layer enforces.
        *
        * It does tell a caller which numbers have accounts. That is a trade we
        * accept: this is internal staff software for a few dozen leaders, and
@@ -111,46 +139,32 @@ export const auth = betterAuth({
           where: eq(userTable.phoneNumber, e164),
           columns: { id: true, banned: true },
         })
-        if (!account || account.banned) return false
-
-        /**
-         * Drop any code still outstanding for this number. Better Auth inserts
-         * a new verification row per request without clearing the old one, so
-         * "Resend code" otherwise leaves the previous code alive until it
-         * expires. The newest row is the one that gets matched, so the stale
-         * one is only litter — but it is litter that is a currently-valid
-         * login code, and it accumulates a row per tap.
-         */
-        await db
-          .delete(verificationTable)
-          .where(inArray(verificationTable.identifier, [e164, input]))
-
-        return true
+        return Boolean(account) && !account?.banned
       },
 
       /**
        * NOTE: `signUpOnVerification` is deliberately NOT configured.
        *
        * With it, anyone who can receive an SMS could create themselves an
-       * account by verifying a code. This is staff software for a church —
-       * accounts are provisioned by an administrator, and phone OTP only ever
-       * signs in a user who already exists. Do not add it without also adding
-       * an invitation mechanism.
+       * account by verifying a code. Accounts here are provisioned by an
+       * administrator. Do not add it without also adding an invitation
+       * mechanism.
        */
 
-      sendOTP: async ({ phoneNumber: rawPhone, code }) => {
-        const e164 = toE164(rawPhone) ?? rawPhone
-        const result = await getSmsProvider().send({
-          recipients: [{ phoneE164: e164 }],
-          message: `Your GHLC attendance login code is ${code}. It expires in 5 minutes. Do not share it.`,
-        })
-
-        if (!result.ok) {
-          // Surfaces as a failed login rather than a silent hang.
-          throw new Error(
-            `Could not send login code to ${formatPhoneForDisplay(e164)}: ${result.error}`,
-          )
-        }
+      /**
+       * OTP sign-in was removed in favour of passwords, but this plugin still
+       * exposes `/phone-number/send-otp` and the password-reset routes
+       * publicly. Throwing here makes those endpoints inert rather than
+       * leaving a second, unmonitored way into the app that nobody tests and
+       * that spends SMS credits when poked.
+       *
+       * Password resets are performed by an administrator (see
+       * `resetUserPassword` in src/lib/server/users.ts).
+       */
+      sendOTP: async () => {
+        throw new Error(
+          'One-time-code sign-in is disabled. Ask an administrator to reset your password.',
+        )
       },
     }),
 

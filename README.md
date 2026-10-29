@@ -13,13 +13,13 @@ Design and decisions: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 |     |                                                                     |
 | --- | ------------------------------------------------------------------- |
 | ✅  | Schema (22 tables), migrations, seed                                |
-| ✅  | Phone-OTP auth with role-based permissions                          |
+| ✅  | Password auth (phone or email) with role-based permissions          |
 | ✅  | Member import: 1,003 records with normalisation + provenance        |
 | ✅  | Duplicate review queue: 98 candidate pairs, soft merge, audit trail |
 | ✅  | Dashboard (roster health), user management                          |
 | ✅  | Phase 1 — member directory, cell/ministry CRUD, attendance capture  |
 | ✅  | Phase 2 — six reports, charts and PDF export                        |
-| ⬜  | Phase 3 — bulk SMS via SimplySend                                   |
+| ✅  | Phase 3 — segments, bulk SMS, delivery reconciliation               |
 
 ## Getting started
 
@@ -39,32 +39,51 @@ pnpm db:seed                    # service types, "Unassigned" cell, settings
 pnpm import:members -- --file "/path/to/GHLC Membership sheet.xlsx"
 
 # Create the first administrator — self-signup is disabled by design
-pnpm tsx scripts/create-admin.ts --name "Your Name" --phone 0244123456
+pnpm tsx scripts/create-admin.ts \
+  --name "Your Name" --phone 0244123456 --password "a long passphrase"
 
 pnpm dev                        # http://localhost:3000
 ```
 
-Sign in with the phone number you just registered. With `SMS_DRY_RUN=true`
-(the default) the login code is **printed to the dev server console** instead of
-being sent, so local development costs no SMS credits.
+Sign in with that phone number (or email) and the password you set.
+
+### Passwords
+
+There is no self-service reset — recovery is an administrator, not a text
+message. Administrators set a first password and read it out; the holder is
+forced to choose their own before they can use anything, so an admin never
+walks away knowing a working credential.
+
+If every administrator is locked out, or you need to set a password outside the
+app:
+
+```bash
+pnpm auth:set-password +233244123456        # prompts, so it stays out of shell history
+```
+
+That requires shell and database access, which is the only authorisation it can
+meaningfully check. It flags the account so the holder must still choose their
+own password, and signs out any existing sessions.
 
 ## Commands
 
-| Command                                         | Purpose                                   |
-| ----------------------------------------------- | ----------------------------------------- |
-| `pnpm dev`                                      | Dev server on :3000                       |
-| `pnpm build` / `pnpm start`                     | Production build and serve                |
-| `pnpm typecheck`                                | `tsc --noEmit`                            |
-| `pnpm lint` / `pnpm lint:types`                 | oxlint, with type-aware rules             |
-| `pnpm format`                                   | oxfmt                                     |
-| `pnpm db:generate` / `db:migrate` / `db:studio` | Drizzle schema workflow                   |
-| `pnpm db:seed`                                  | Idempotent seed                           |
-| `pnpm import:members`                           | Spreadsheet import + duplicate detection  |
-| `pnpm tsx scripts/check-merge.ts`               | Asserts merge invariants, then rolls back |
-| `pnpm tsx scripts/check-phone.ts`               | Phone parser against real source values   |
-| `pnpm check:groups`                             | Group CRUD guard rails over real HTTP     |
-| `pnpm check:attendance`                         | Attendance guard rails over real HTTP     |
-| `pnpm check:reports`                            | Report correctness + PDF over real HTTP   |
+| Command                                         | Purpose                                          |
+| ----------------------------------------------- | ------------------------------------------------ |
+| `pnpm dev`                                      | Dev server on :3000                              |
+| `pnpm build` / `pnpm start`                     | Production build and serve                       |
+| `pnpm typecheck`                                | `tsc --noEmit`                                   |
+| `pnpm lint` / `pnpm lint:types`                 | oxlint, with type-aware rules                    |
+| `pnpm format`                                   | oxfmt                                            |
+| `pnpm db:generate` / `db:migrate` / `db:studio` | Drizzle schema workflow                          |
+| `pnpm db:seed`                                  | Idempotent seed                                  |
+| `pnpm import:members`                           | Spreadsheet import + duplicate detection         |
+| `pnpm tsx scripts/check-merge.ts`               | Asserts merge invariants, then rolls back        |
+| `pnpm tsx scripts/check-phone.ts`               | Phone parser against real source values          |
+| `pnpm check:groups`                             | Group CRUD guard rails over real HTTP            |
+| `pnpm check:attendance`                         | Attendance guard rails over real HTTP            |
+| `pnpm check:reports`                            | Report correctness + PDF over real HTTP          |
+| `pnpm check:sms`                                | Segments, sending and resume over real HTTP      |
+| `pnpm auth:set-password <phone-or-email>`       | Set a password from the CLI (bootstrap/recovery) |
 
 ## Things that will bite you
 

@@ -38,6 +38,9 @@ const LEADER_PHONE = '+233240000096'
 const TEST_DATE = '2019-01-06'
 const TEST_TYPE = 'zzcheck-Service'
 
+/* Only ever used against a local dev database. */
+const HARNESS_PASSWORD = 'harness-password-not-a-secret'
+
 let cookie = ''
 let passed = 0
 const failures: string[] = []
@@ -128,29 +131,43 @@ async function signIn(phone: string, role: string, name: string) {
     )
   }
 
-  await db.delete(verification).where(eq(verification.identifier, phone))
+  /*
+   * Sign in with a password, not a one-time code. OTP sign-in was removed, so
+   * the harness provisions a password the same way an administrator would —
+   * through Better Auth's own hashing — and then uses the real
+   * `/sign-in/phone-number` endpoint, exercising the path staff actually use.
+   */
+  const ctx = await auth.$context
+  const hashed = await ctx.password.hash(HARNESS_PASSWORD)
+  const account = await db.query.user.findFirst({
+    where: eq(userTable.phoneNumber, phone),
+  })
+  if (!account) throw new Error('Harness account missing after creation.')
 
-  const sent = await fetch(`${BASE}/api/auth/phone-number/send-otp`, {
+  if (await ctx.internalAdapter.findCredentialAccount(account.id)) {
+    await ctx.internalAdapter.updatePassword(account.id, hashed)
+  } else {
+    await ctx.internalAdapter.createAccount({
+      userId: account.id,
+      providerId: 'credential',
+      accountId: account.id,
+      password: hashed,
+    })
+  }
+  /* Never pinned to the change-password screen; it is not a human. */
+  await db
+    .update(userTable)
+    .set({ mustChangePassword: false, phoneNumberVerified: true })
+    .where(eq(userTable.id, account.id))
+
+  const signedIn = await fetch(`${BASE}/api/auth/sign-in/phone-number`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phoneNumber: phone }),
+    body: JSON.stringify({ phoneNumber: phone, password: HARNESS_PASSWORD }),
   })
-  if (!sent.ok) throw new Error(`send-otp failed: ${sent.status} ${await sent.text()}`)
+  if (!signedIn.ok) throw new Error(`sign-in failed: ${signedIn.status} ${await signedIn.text()}`)
 
-  const row = await db.query.verification.findFirst({
-    where: eq(verification.identifier, phone),
-  })
-  if (!row) throw new Error('No OTP was stored — is SMS_DRY_RUN=true?')
-  const code = row.value.split(':')[0]
-
-  const verified = await fetch(`${BASE}/api/auth/phone-number/verify`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phoneNumber: phone, code }),
-  })
-  if (!verified.ok) throw new Error(`verify failed: ${verified.status} ${await verified.text()}`)
-
-  cookie = (verified.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ')
+  cookie = (signedIn.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ')
   if (!cookie) throw new Error('No session cookie returned.')
 }
 

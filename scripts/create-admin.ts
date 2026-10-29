@@ -30,11 +30,17 @@ async function main() {
   const password = arg('--password')
   const emailArg = arg('--email')
 
-  if (!name || !rawPhone) {
+  if (!name || !rawPhone || !password) {
     throw new Error(
-      'Usage: pnpm tsx scripts/create-admin.ts --name "Full Name" --phone 0244123456 [--password "..."] [--email "..."]',
+      'Usage: pnpm tsx scripts/create-admin.ts --name "Full Name" --phone 0244123456 --password "..." [--email "..."]',
     )
   }
+  /*
+   * Required, not optional, since sign-in became password-only. An admin
+   * created without one looks fine in the user list and cannot log in — and
+   * this is the *first* admin, so there is nobody to fix it for them.
+   */
+  if (password.length < 10) throw new Error('Password must be at least 10 characters.')
 
   const phone = parseGhanaPhone(rawPhone)
   if (!phone.ok) {
@@ -69,28 +75,18 @@ async function main() {
     { method: 'admin' },
   )
 
-  if (password) {
-    if (password.length < 10) throw new Error('Password must be at least 10 characters.')
-    await ctx.internalAdapter.createAccount({
-      userId: created.id,
-      providerId: 'credential',
-      accountId: created.id,
-      password: await ctx.password.hash(password),
-    })
-  }
+  await ctx.internalAdapter.createAccount({
+    userId: created.id,
+    providerId: 'credential',
+    accountId: created.id,
+    password: await ctx.password.hash(password),
+  })
 
   console.info(`\nAdmin created.`)
   console.info(`  name:  ${name}`)
-  console.info(`  phone: ${phone.e164}  (sign in with a one-time code)`)
+  console.info(`  phone: ${phone.e164}`)
   console.info(`  email: ${email}${emailArg ? '' : '  (synthetic, non-routable)'}`)
-  console.info(
-    password
-      ? '  password sign-in: enabled'
-      : '  password sign-in: not set — use phone OTP, or re-run with --password',
-  )
-  console.info(
-    '\nWith SMS_DRY_RUN=true the login code is printed to the dev server console rather than sent.',
-  )
+  console.info('\nSign in with that phone number (or email) and the password you just set.')
 }
 
 main()

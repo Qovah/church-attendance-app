@@ -10,6 +10,8 @@ export type SessionPayload = {
     email: string
     role: string
     phoneNumber: string | null
+    /** True while an administrator-set password is still in force. */
+    mustChangePassword: boolean
   } | null
   capabilities: Capability[]
 }
@@ -34,25 +36,11 @@ export const fetchSession = createServerFn({ method: 'GET' })
         email: context.user.email,
         role: context.user.role,
         phoneNumber: context.user.phoneNumber,
+        mustChangePassword: context.user.mustChangePassword,
       },
       capabilities: [...capabilitiesFor(context.user.role)],
     }
   })
-
-/**
- * Whether login codes are actually being texted.
- *
- * The login screen needs this because in dry-run mode the code is printed to
- * the server console and no SMS is sent — which, without a visible notice,
- * looks exactly like a broken login: the form says "code sent" and nothing
- * ever arrives. Returns a boolean only; nothing about the credentials.
- */
-export const fetchSmsDeliveryMode = createServerFn({ method: 'GET' }).handler(
-  async (): Promise<{ dryRun: boolean }> => {
-    const { smsProviderStatus } = await import('@/lib/sms')
-    return { dryRun: smsProviderStatus().dryRun }
-  },
-)
 
 export const sessionQueryOptions = {
   queryKey: ['session'] as const,

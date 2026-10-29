@@ -101,6 +101,7 @@ Confirmed choice. The deciding factor is that **your users may not have email ad
 9. **pdfmake 0.3 is a breaking rewrite** of 0.2: no `PdfPrinter` class, all output methods return Promises, fonts registered by absolute file path server-side (ship the TTFs via `includeFiles`). Mark pdfmake external to the bundler.
 10. **Vercel response bodies cap at 4.5 MB.** Large PDFs go to Blob storage and are served by redirect.
 11. **Never export a plain function from a server module a component imports.** `createServerFn` exports are replaced with client stubs, so importing one from a route is safe. A _plain_ exported function is not replaced: the browser then evaluates the whole module, including its `import { db } from '@/db'`, pulls `pg` into the client bundle and throws `ReferenceError: Buffer is not defined` during init. Hydration dies **app-wide** — forms fall back to native submits, buttons stop responding — and nothing on screen says why. Shared plain helpers live in a module no component imports (`segment-engine.ts`, `absence.ts`); client-safe display helpers live outside `lib/server` entirely (`lib/sms/display.ts`). `export type` is erased and always safe.
+12. **A custom column on `user` must be declared in `user.additionalFields`** or Better Auth silently strips it from the session. The column keeps its value in the database and `getSession` reports the default, so a flag like `mustChangePassword` reads as `false` and whatever it guards never fires. It fails open, and nothing logs it.
 
 ---
 
@@ -582,3 +583,42 @@ Three things worth keeping from this:
 - **The fix is structural, not a lazy import.** `await import('@/db')` papers
   over it; moving the shared logic to a module no component can reach makes the
   mistake impossible to repeat. See trap 11 and `src/lib/server/absence.ts`.
+
+### 13.8 Phone OTP replaced by passwords
+
+Sign-in was originally a one-time code texted to the user's phone — no
+passwords at all. That was replaced with a password per user, set and reset by
+administrators, with phone number _or_ email as the identifier.
+
+Why the change holds up:
+
+- **A login should not cost money or depend on a third party.** Every OTP
+  sign-in spent an SMS credit and required SimplySend's Sender ID approval,
+  which had not arrived. Staff could not have logged in at all on launch day.
+- **Recovery is now a person, not a text.** An administrator resets the
+  password. That is slower than a self-service code and it is the correct
+  trade for a few dozen staff who see each other weekly.
+
+What the design has to get right, and does:
+
+- **An admin-set password is a credential two people know.** Every path that
+  sets one — creation, admin reset, the CLI — raises `mustChangePassword`,
+  and `/_app`'s `beforeLoad` pins the user to the change-password screen until
+  they replace it. Cleared only by the user themselves.
+- **Resets revoke sessions.** The usual reason to reset is that somebody else
+  may have had access, so leaving their session alive would defeat the point.
+- **Changing your own password re-checks the current one** even though you are
+  already signed in. An unattended phone on a Sunday morning is the normal
+  case, and without that check anyone could lock the owner out.
+- **The first admin has no in-app way in.** `pnpm auth:set-password` exists for
+  exactly that chicken-and-egg, and as the recovery path if every admin is
+  locked out at once. It requires shell and database access, which is the only
+  authorisation it can meaningfully check.
+- **`requireVerification` must stay `false`.** With it on, signing in with an
+  unverified number does not merely fail — Better Auth generates an OTP and
+  calls `sendOTP` _before_ rejecting, spending a credit on every attempt.
+  Numbers are vouched for by the admin who types them in.
+
+The migration flags every pre-existing account, because all of them were
+OTP-only and have no password at all. They cannot sign in until an admin (or
+the CLI) sets one — stated plainly in the migration rather than discovered.

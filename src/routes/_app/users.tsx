@@ -28,7 +28,14 @@ import {
 } from '@/components/ui/select'
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, ROLES, type Role } from '@/lib/permissions'
 import { formatPhoneForDisplay } from '@/lib/phone'
-import { createUser, setUserBanned, setUserRole, usersQueryOptions } from '@/lib/server/users'
+import {
+  MIN_PASSWORD_LENGTH,
+  createUser,
+  resetUserPassword,
+  setUserBanned,
+  setUserRole,
+  usersQueryOptions,
+} from '@/lib/server/users'
 import { sessionQueryOptions } from '@/lib/server/session'
 
 export const Route = createFileRoute('/_app/users')({
@@ -72,8 +79,8 @@ function UsersPage() {
           <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">Access</p>
           <h1 className="mt-2 font-display text-4xl font-light">Who can use this</h1>
           <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">
-            People sign in with their phone number and a one-time code — no passwords. Nobody can
-            create their own account.
+            People sign in with their phone number or email and a password. You set the first one
+            and they must replace it immediately. Nobody can create their own account.
           </p>
         </div>
         <NewUserDialog onCreated={refresh} />
@@ -102,9 +109,16 @@ function UsersPage() {
                       Deactivated
                     </Badge>
                   ) : null}
-                  {!u.phoneNumberVerified && !u.banned ? (
+                  {/*
+                   * Driven by `mustChangePassword`, not `phoneNumberVerified`:
+                   * the number is vouched for at creation now, so that flag no
+                   * longer tells you anything about whether they have been in.
+                   * This one says something actionable — the password you read
+                   * out is still live, and still known to whoever set it.
+                   */}
+                  {u.mustChangePassword && !u.banned ? (
                     <Badge variant="outline" className="text-[10px]">
-                      Not signed in yet
+                      Temporary password
                     </Badge>
                   ) : null}
                 </div>
@@ -132,6 +146,8 @@ function UsersPage() {
                     ))}
                   </SelectContent>
                 </Select>
+
+                <ResetPasswordDialog userId={u.id} name={u.name} onDone={refresh} />
 
                 <Button
                   variant="ghost"
@@ -174,17 +190,19 @@ function NewUserDialog({ onCreated }: { onCreated: () => Promise<void> }) {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [role, setRole] = useState<Role>('group_leader')
+  const [password, setPassword] = useState('')
 
   const create = useMutation({
-    mutationFn: () => createUser({ data: { name, phone, role } }),
+    mutationFn: () => createUser({ data: { name, phone, role, password } }),
     onSuccess: async (user) => {
       toast.success(`${user.name} can now sign in`, {
-        description: `They use ${formatPhoneForDisplay(user.phoneE164)} and a one-time code.`,
+        description: `Give them ${formatPhoneForDisplay(user.phoneE164)} and the password you just set. They must change it when they first sign in.`,
       })
       setOpen(false)
       setName('')
       setPhone('')
       setRole('group_leader')
+      setPassword('')
       await onCreated()
     },
     onError: (e: Error) => toast.error(e.message),
@@ -208,7 +226,8 @@ function NewUserDialog({ onCreated }: { onCreated: () => Promise<void> }) {
           <DialogHeader>
             <DialogTitle className="font-display text-2xl font-light">Add a person</DialogTitle>
             <DialogDescription>
-              They will sign in with this phone number. Make sure it is the one they actually use.
+              They will sign in with this phone number and the password you set below. Make sure the
+              number is the one they actually use.
             </DialogDescription>
           </DialogHeader>
 
@@ -258,6 +277,29 @@ function NewUserDialog({ onCreated }: { onCreated: () => Promise<void> }) {
                 {ROLE_DESCRIPTIONS[role]}
               </p>
             </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="new-password">Temporary password</Label>
+              <Input
+                id="new-password"
+                required
+                /*
+                 * Deliberately not type="password". You are about to read this
+                 * aloud or type it into WhatsApp, so hiding it from the person
+                 * choosing it only invites a typo that locks somebody out —
+                 * and it is a throwaway credential by design.
+                 */
+                autoComplete="off"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="at least 10 characters"
+                className="h-12"
+              />
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Read this out to them. They will have to choose their own password the first time
+                they sign in, so it stops working straight away.
+              </p>
+            </div>
           </div>
 
           <DialogFooter className="mt-7">
@@ -266,6 +308,92 @@ function NewUserDialog({ onCreated }: { onCreated: () => Promise<void> }) {
             </Button>
             <Button type="submit" disabled={create.isPending}>
               {create.isPending ? 'Adding…' : 'Add person'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/**
+ * Reset somebody's password.
+ *
+ * Kept as a per-person dialog rather than a row of buttons because this is a
+ * destructive act dressed as a convenience: it signs the person out
+ * everywhere, immediately. Naming them in the dialog is the confirmation step
+ * — a generic "Are you sure?" on a list of similar rows is how the wrong
+ * person gets reset on a busy Sunday.
+ */
+function ResetPasswordDialog({
+  userId,
+  name,
+  onDone,
+}: {
+  userId: string
+  name: string
+  onDone: () => Promise<void>
+}) {
+  const [open, setOpen] = useState(false)
+  const [password, setPassword] = useState('')
+
+  const reset = useMutation({
+    mutationFn: () => resetUserPassword({ data: { userId, password } }),
+    onSuccess: async (result) => {
+      toast.success(`Password reset for ${result.name}`, {
+        description: 'Read it out to them. They must choose their own when they sign in.',
+      })
+      setOpen(false)
+      setPassword('')
+      await onDone()
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="sm">
+          Reset password
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            reset.mutate()
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle className="font-display text-2xl font-light">
+              Reset {name}&rsquo;s password
+            </DialogTitle>
+            <DialogDescription>
+              This signs {name} out on every device straight away, and they will have to choose a
+              new password the next time they sign in.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="mt-6 space-y-2">
+            <Label htmlFor={`reset-${userId}`}>New temporary password</Label>
+            <Input
+              id={`reset-${userId}`}
+              required
+              autoFocus
+              autoComplete="off"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={`at least ${MIN_PASSWORD_LENGTH} characters`}
+              className="h-12"
+            />
+          </div>
+
+          <DialogFooter className="mt-7">
+            <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={reset.isPending}>
+              {reset.isPending ? 'Resetting…' : 'Reset password'}
             </Button>
           </DialogFooter>
         </form>

@@ -34,6 +34,7 @@ export type AuthedUser = {
   role: string
   phoneNumber: string | null
   banned: boolean
+  mustChangePassword: boolean
 }
 
 /** Resolves the session. Does not require one — context.user may be null. */
@@ -49,6 +50,8 @@ export const sessionMiddleware = createMiddleware({ type: 'function' }).server(a
         role: (result.user as { role?: string }).role ?? 'group_leader',
         phoneNumber: (result.user as { phoneNumber?: string | null }).phoneNumber ?? null,
         banned: (result.user as { banned?: boolean }).banned ?? false,
+        mustChangePassword:
+          (result.user as { mustChangePassword?: boolean }).mustChangePassword ?? false,
       }
     : null
 

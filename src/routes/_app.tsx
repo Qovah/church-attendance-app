@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   GitMerge,
   LayoutDashboard,
+  KeyRound,
   LogOut,
   MessageSquare,
   MoreHorizontal,
@@ -27,9 +28,27 @@ import { ROLE_LABELS, isRole } from '@/lib/permissions'
 import { fetchSession } from '@/lib/server/session'
 
 export const Route = createFileRoute('/_app')({
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     const session = await fetchSession()
     if (!session.user) throw redirect({ to: '/login' })
+
+    /*
+     * An administrator-set password is a credential two people know, so the
+     * app is unusable until it is replaced. Enforced once here, for every
+     * screen under /_app, rather than per route — the failure mode of
+     * forgetting it on one new page is an account quietly running on a shared
+     * password forever.
+     *
+     * This is a UX guard like the one above: it stops a person navigating, not
+     * a request. It is not a security boundary, and does not need to be — the
+     * user is legitimately signed in either way, and every server function
+     * authorises independently. What it protects is accountability: actions in
+     * the audit log should be attributable to one person.
+     */
+    if (session.user.mustChangePassword && location.pathname !== '/change-password') {
+      throw redirect({ to: '/change-password' })
+    }
+
     // UX only — every server function re-checks authorisation independently.
     return { session }
   },
@@ -186,6 +205,12 @@ function AppLayout() {
                 <span className="block text-xs text-muted-foreground">{roleLabel}</span>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
+              <DropdownMenuItem asChild>
+                <Link to="/change-password">
+                  <KeyRound className="size-4" />
+                  Change password
+                </Link>
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={signOut}>
                 <LogOut className="size-4" />
                 Sign out
@@ -211,6 +236,12 @@ function AppLayout() {
                 <span className="block text-xs text-muted-foreground">{roleLabel}</span>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
+              <DropdownMenuItem asChild>
+                <Link to="/change-password">
+                  <KeyRound className="size-4" />
+                  Change password
+                </Link>
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={signOut}>
                 <LogOut className="size-4" />
                 Sign out

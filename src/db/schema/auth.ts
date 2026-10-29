@@ -38,6 +38,20 @@ export const user = pgTable('user', {
    */
   role: text('role').notNull().default('group_leader'),
 
+  /**
+   * Set whenever an administrator sets or resets this account's password.
+   *
+   * An admin has to type a first password and read it out, so for a short
+   * window somebody other than the account holder knows a working credential.
+   * This flag closes that window: the app refuses to go anywhere except the
+   * change-password screen until the user picks their own. It is cleared only
+   * by the user changing it themselves, never by an admin.
+   *
+   * Not a Better Auth field — ours, which is why nothing in the plugin layer
+   * reads or writes it.
+   */
+  mustChangePassword: boolean('must_change_password').notNull().default(false),
+
   // admin plugin — `banned` is our single source of truth for deactivation.
   banned: boolean('banned').notNull().default(false),
   banReason: text('ban_reason'),
