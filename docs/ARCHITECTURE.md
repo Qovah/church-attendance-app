@@ -100,6 +100,7 @@ Confirmed choice. The deciding factor is that **your users may not have email ad
 8. **Neon pooling on Vercel Fluid Compute**: create the pool at module scope, register with `attachDatabasePool` from `@vercel/functions`, keep max 3–5. Do **not** set max to 1 (contradicts older serverless advice).
 9. **pdfmake 0.3 is a breaking rewrite** of 0.2: no `PdfPrinter` class, all output methods return Promises, fonts registered by absolute file path server-side (ship the TTFs via `includeFiles`). Mark pdfmake external to the bundler.
 10. **Vercel response bodies cap at 4.5 MB.** Large PDFs go to Blob storage and are served by redirect.
+11. **Never export a plain function from a server module a component imports.** `createServerFn` exports are replaced with client stubs, so importing one from a route is safe. A _plain_ exported function is not replaced: the browser then evaluates the whole module, including its `import { db } from '@/db'`, pulls `pg` into the client bundle and throws `ReferenceError: Buffer is not defined` during init. Hydration dies **app-wide** — forms fall back to native submits, buttons stop responding — and nothing on screen says why. Shared plain helpers live in a module no component imports (`segment-engine.ts`, `absence.ts`); client-safe display helpers live outside `lib/server` entirely (`lib/sms/display.ts`). `export type` is erased and always safe.
 
 ---
 
@@ -347,6 +348,28 @@ Design decisions forced by the provider:
 
 **Lead-time risk**: the Sender ID must be **manually pre-approved by SimplySend over WhatsApp**, and the API key and webhook URL are provisioned by hand. Turnaround is unknown and outside our control. **Start that conversation now**, or phase 3 code will sit finished and idle.
 
+**Built in phase 3** (`segment-engine.ts`, `segments.ts`, `campaigns.ts`, `/sms`):
+
+- **Segments are an AND of clauses, each an OR of values** — flat, not a nested
+  boolean tree. Every segment asked for (absentees, married, a ministry, a
+  birthday month) fits, and a flat filter can be read back aloud before
+  somebody spends money on it.
+- **Nothing is netted off silently.** 69 members have no phone and 27 handsets
+  are shared by 57 people, so the compose screen reports reach, no-phone and
+  shared-handset counts separately. De-duplication keys on the **phone number**,
+  not `households`, which is still empty.
+- **Age filters use the reported bracket verbatim**, never a computed age: the
+  roster holds both `13 to 19` and `16 to 21` from different form versions, so
+  a 17-year-old may sit in either. The screen says so.
+- **Sending is claimed with a conditional UPDATE**, so a double-tap cannot bill
+  twice, and **resumable** via a unique `(campaign_id, batch_index)`, so a
+  retry after exhausted credit never re-texts anyone.
+- **A 402 or 401 stops the run** rather than failing the same way thirty more
+  times, leaving the campaign `partial` — exactly what a resume expects.
+- **Dry runs are recorded as dry runs** (`sms_campaigns.dry_run`), so history
+  cannot claim a rehearsal was a send. Drafting is allowed without an approved
+  Sender ID precisely so the feature is usable while SimplySend replies.
+
 ---
 
 ## 9. Import and dedupe pipeline
@@ -532,3 +555,30 @@ Three fixes:
 - **Dry-run mode is now stated on screen**, and Better Auth's error codes are
   mapped to sentences that say what to do next (`AUTH_MESSAGES` in
   `src/routes/login.tsx`) instead of "OTP not found".
+
+### 13.7 A plain export broke hydration across the whole app
+
+Building phase 3, the SMS screens imported `CAMPAIGN_STATUS_LABELS` and
+`describeBlockedSend` from `src/lib/server/campaigns.ts`, and the segment
+filter reused the watchlist rule by exporting `watchlistData` from
+`reports.ts`. All three are ordinary functions and constants, and all three
+type-checked, linted and passed every server-side test — the 61-assertion SMS
+harness went green while the app was broken in a browser.
+
+The symptom was invisible to every check we had: the login form submitted
+natively, putting `?phone=…` in the URL and never sending a code. The cause
+was `ReferenceError: Buffer is not defined`, thrown while the client evaluated
+`pg` — which it only loaded because a plain export forced it to evaluate a
+module that imports the database. React then never hydrated, anywhere.
+
+Three things worth keeping from this:
+
+- **Server-side tests cannot see it.** Every harness here talks HTTP to server
+  functions, which is exactly the half that still worked. Only loading a page
+  in a real browser surfaced it.
+- **It is silent and total.** Not a visible error, not one broken screen — the
+  whole app degrades to un-hydrated HTML, which still renders and still
+  navigates, so it reads as "slow" rather than "broken".
+- **The fix is structural, not a lazy import.** `await import('@/db')` papers
+  over it; moving the shared logic to a module no component can reach makes the
+  mistake impossible to repeat. See trap 11 and `src/lib/server/absence.ts`.

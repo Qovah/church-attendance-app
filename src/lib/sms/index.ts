@@ -54,6 +54,12 @@ function createDryRunProvider(reason: string): SmsProvider {
 }
 
 let cached: SmsProvider | undefined
+/*
+ * Kept beside the cached provider rather than parsed back out of its name.
+ * `provider.name` is "dry-run (SMS_DRY_RUN=true)", so using it as the reason
+ * produced "dry-run mode (dry-run (SMS_DRY_RUN=true))" on screen.
+ */
+let cachedDryRunReason: string | undefined
 
 /**
  * Resolve the SMS provider from the environment.
@@ -72,9 +78,11 @@ export function getSmsProvider(): SmsProvider {
   const baseUrl = process.env.SIMPLYSEND_BASE_URL
 
   if (process.env.SMS_DRY_RUN === 'true') {
-    cached = createDryRunProvider('SMS_DRY_RUN=true')
+    cachedDryRunReason = 'SMS_DRY_RUN=true'
+    cached = createDryRunProvider(cachedDryRunReason)
   } else if (!apiKey || !anonKey || !defaultSender || !baseUrl) {
-    cached = createDryRunProvider('SimplySend credentials not configured')
+    cachedDryRunReason = 'SimplySend credentials are not configured'
+    cached = createDryRunProvider(cachedDryRunReason)
   } else {
     cached = createSimplySendProvider({ baseUrl, apiKey, anonKey, defaultSender })
   }
@@ -88,6 +96,6 @@ export function smsProviderStatus(): { configured: boolean; dryRun: boolean; rea
   return {
     configured: !dryRun,
     dryRun,
-    ...(dryRun ? { reason: provider.name } : {}),
+    ...(dryRun && cachedDryRunReason ? { reason: cachedDryRunReason } : {}),
   }
 }

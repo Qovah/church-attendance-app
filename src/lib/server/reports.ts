@@ -33,18 +33,12 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import {
-  appSettings,
-  attendance,
-  groups,
-  members,
-  serviceTypes,
-  services,
-  user as userTable,
-} from '@/db/schema'
+import { attendance, groups, members, serviceTypes, services, user as userTable } from '@/db/schema'
 import { formatServiceDate } from '@/lib/dates'
 import { can } from '@/lib/permissions'
 import { formatPhoneForDisplay } from '@/lib/phone'
+import { watchlistData } from '@/lib/server/absence'
+import type { WatchlistPayload, WatchlistRow } from '@/lib/server/absence'
 import { requireCapability } from '@/lib/server/middleware'
 import { notMerged } from '@/lib/server/roster'
 
@@ -316,183 +310,16 @@ export const fetchAbsentees = createServerFn({ method: 'GET' })
 
 /* ------------------------------------------------------------------ */
 /* 3. Consecutive-absence watchlist — the flagging feature             */
+/*                                                                     */
+/* The rule itself lives in absence.ts, which explains why. Re-exported */
+/* as types only so existing importers keep working.                   */
 /* ------------------------------------------------------------------ */
 
-export type WatchlistRow = {
-  id: string
-  displayName: string
-  cellName: string | null
-  leaderName: string | null
-  phoneE164: string | null
-  missedCount: number
-  /** Null when we have no record of them ever attending. */
-  lastSeenDate: string | null
-  lastSeenLabel: string | null
-}
+export type { WatchlistPayload, WatchlistRow }
 
 const watchlistInput = z
   .object({ threshold: z.number().int().min(1).max(20).nullable().default(null) })
   .default({ threshold: null })
-
-async function readSetting<T>(key: string, fallback: T): Promise<T> {
-  const row = await db.query.appSettings.findFirst({ where: eq(appSettings.key, key) })
-  return (row?.value as T | undefined) ?? fallback
-}
-
-/**
- * Who has gone quiet.
- *
- * Computed in TypeScript over two small queries rather than as a SQL window
- * function, deliberately. The rule is not "N rows in a row" — it is "N
- * consecutive *occasions* on which this person was on the roll and the roll
- * was closed", where both Sunday services on the same date collapse into one
- * occasion if `absence.anySundayServiceCounts` is on. Expressing that
- * collapse, plus per-member eligibility windows, in one window function
- * produces SQL nobody can safely modify later. The data is tiny — tens of
- * occasions, ~900 members — so clarity wins over cleverness here.
- */
-export type WatchlistPayload = {
-  threshold: number
-  anySundayCounts: boolean
-  occasionsConsidered: number
-  rows: WatchlistRow[]
-  canSeeContacts: boolean
-}
-
-/* Separated from the server function for the same reason as absenteeData. */
-async function watchlistData(
-  role: string,
-  data: { threshold: number | null },
-): Promise<WatchlistPayload> {
-  const context = { user: { role } }
-  {
-    const threshold =
-      data.threshold ?? (await readSetting<number>('absence.consecutiveThreshold', 3))
-    const anySundayCounts = await readSetting<boolean>('absence.anySundayServiceCounts', true)
-
-    /*
-     * Only closed services of a counting type. Midweek and prayer are seeded
-     * as non-counting so that someone who simply never attends prayer
-     * meetings is not mistaken for someone who has stopped coming.
-     */
-    const counting = await db
-      .select({
-        id: services.id,
-        date: services.serviceDate,
-        typeName: serviceTypes.name,
-      })
-      .from(services)
-      .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-      .where(and(closedServices, eq(serviceTypes.countsTowardAbsenceStreak, true)))
-      .orderBy(desc(services.serviceDate))
-      .limit(40)
-
-    if (counting.length === 0) {
-      return {
-        threshold,
-        anySundayCounts,
-        occasionsConsidered: 0,
-        rows: [],
-        canSeeContacts: can(context.user.role, 'member:read:phone'),
-      }
-    }
-
-    /* Occasions, newest first. One per date if Sundays are interchangeable. */
-    const occasions: { date: string; serviceIds: string[] }[] = []
-    for (const s of counting) {
-      const last = occasions.at(-1)
-      if (anySundayCounts && last?.date === s.date) {
-        last.serviceIds.push(s.id)
-      } else {
-        occasions.push({ date: s.date, serviceIds: [s.id] })
-      }
-    }
-
-    const allServiceIds = counting.map((s) => s.id)
-
-    const [roster, presentRows] = await Promise.all([
-      db
-        .select({
-          id: members.id,
-          displayName: members.displayName,
-          cellName: groups.name,
-          leaderName: sql<string | null>`leader.name`,
-          phoneE164: members.phoneE164,
-          onRollFrom: sql<string>`coalesce(${members.joinedAt}, ${members.createdAt}::date)`,
-        })
-        .from(members)
-        .leftJoin(groups, eq(groups.id, members.primaryCellId))
-        .leftJoin(sql`${userTable} as leader`, sql`leader.id = ${groups.leaderUserId}`)
-        .where(and(notMerged, eq(members.status, 'active'))),
-
-      db
-        .select({ memberId: attendance.memberId, serviceId: attendance.serviceId })
-        .from(attendance)
-        .where(inArray(attendance.serviceId, allServiceIds)),
-    ])
-
-    const presentByMember = new Map<string, Set<string>>()
-    for (const r of presentRows) {
-      let set = presentByMember.get(r.memberId)
-      if (!set) {
-        set = new Set()
-        presentByMember.set(r.memberId, set)
-      }
-      set.add(r.serviceId)
-    }
-
-    const labelFor = new Map(counting.map((s) => [s.id, s.typeName]))
-
-    const rows: WatchlistRow[] = []
-    for (const person of roster) {
-      const seen = presentByMember.get(person.id)
-
-      let missed = 0
-      let lastSeenDate: string | null = null
-      let lastSeenLabel: string | null = null
-
-      for (const occasion of occasions) {
-        /* Occasions before they were on the roll end the walk, not the streak. */
-        if (occasion.date < person.onRollFrom) break
-
-        const attendedId = occasion.serviceIds.find((id) => seen?.has(id))
-        if (attendedId) {
-          lastSeenDate = occasion.date
-          lastSeenLabel = labelFor.get(attendedId) ?? null
-          break
-        }
-        missed += 1
-      }
-
-      if (missed >= threshold) {
-        rows.push({
-          id: person.id,
-          displayName: person.displayName,
-          cellName: person.cellName,
-          leaderName: person.leaderName,
-          phoneE164: person.phoneE164,
-          missedCount: missed,
-          lastSeenDate,
-          lastSeenLabel,
-        })
-      }
-    }
-
-    const canSeeContacts = can(context.user.role, 'member:read:phone')
-
-    const ordered = rows.toSorted(
-      (a, b) => b.missedCount - a.missedCount || a.displayName.localeCompare(b.displayName),
-    )
-
-    return {
-      threshold,
-      anySundayCounts,
-      occasionsConsidered: occasions.length,
-      rows: ordered.map((r) => ({ ...r, phoneE164: canSeeContacts ? r.phoneE164 : null })),
-      canSeeContacts,
-    }
-  }
-}
 
 export const fetchWatchlist = createServerFn({ method: 'GET' })
   .middleware([requireCapability('report:read:all')])

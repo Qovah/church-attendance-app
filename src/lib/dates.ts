@@ -16,6 +16,29 @@ export function todayLocal(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+/**
+ * Month names, indexed 1-12 with a blank at 0.
+ *
+ * `members.birthMonth` is a 1-based integer (the Google Form only ever asked
+ * for a month), so the leading blank lets `MONTH_NAMES[m]` be written without
+ * an off-by-one adjustment at every call site.
+ */
+export const MONTH_NAMES = [
+  '',
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const
+
 /** `2026-10-25` → `Sun, 25 Oct 2026`. Returns the input unchanged if unparseable. */
 export function formatServiceDate(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number)

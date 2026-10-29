@@ -29,6 +29,13 @@
       "when": 1793304584907,
       "tag": "0003_broken_molly_hayes",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793305206384,
+      "tag": "0004_narrow_ser_duncan",
+      "breakpoints": true
     }
   ]
 }

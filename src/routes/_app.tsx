@@ -6,6 +6,8 @@ import {
   GitMerge,
   LayoutDashboard,
   LogOut,
+  MessageSquare,
+  MoreHorizontal,
   Network,
   Users,
 } from 'lucide-react'
@@ -80,6 +82,13 @@ const NAV: NavItem[] = [
     capability: 'group:manage',
   },
   {
+    to: '/sms',
+    label: 'SMS',
+    short: 'SMS',
+    icon: MessageSquare,
+    capability: 'sms:draft',
+  },
+  {
     to: '/duplicates',
     label: 'Duplicates',
     short: 'Duplicates',
@@ -102,6 +111,20 @@ function AppLayout() {
   const allowed = NAV.filter((item) =>
     (session.capabilities as Capability[]).includes(item.capability),
   )
+
+  /*
+   * The bottom bar divides the width between its items, so it degrades
+   * silently: an administrator sees eight destinations, which on a 375px phone
+   * is a 47px tap target with a label too narrow to read. Past five, the tail
+   * moves into a "More" menu instead. Four fixed items plus More keeps every
+   * target above the ~44px minimum, and the four kept are the ones the nav is
+   * ordered by frequency for — the overflow is admin work, which nobody does
+   * one-handed in a service.
+   */
+  const MOBILE_SLOTS = 5
+  const overflows = allowed.length > MOBILE_SLOTS
+  const primary = overflows ? allowed.slice(0, MOBILE_SLOTS - 1) : allowed
+  const overflow = overflows ? allowed.slice(MOBILE_SLOTS - 1) : []
 
   const signOut = async () => {
     await authClient.signOut()
@@ -206,7 +229,7 @@ function AppLayout() {
          * standing up and one-handed, so the controls belong in thumb reach.
          */}
         <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-          {allowed.map((item) => (
+          {primary.map((item) => (
             <Link
               key={item.to}
               to={item.to}
@@ -216,6 +239,25 @@ function AppLayout() {
               {item.short}
             </Link>
           ))}
+
+          {overflow.length > 0 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger className="flex flex-1 flex-col items-center gap-1 py-3 text-[11px] text-muted-foreground transition-colors">
+                <MoreHorizontal className="size-5" />
+                More
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" side="top" className="w-48">
+                {overflow.map((item) => (
+                  <DropdownMenuItem key={item.to} asChild>
+                    <Link to={item.to} className="flex items-center gap-2.5">
+                      <item.icon className="size-4" />
+                      {item.label}
+                    </Link>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
         </nav>
       </div>
     </div>

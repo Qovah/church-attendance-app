@@ -1,0 +1,2 @@
+ALTER TABLE "sms_campaigns" ADD COLUMN "dry_run" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "sms_batches_campaign_index_unique" ON "sms_batches" USING btree ("campaign_id","batch_index");

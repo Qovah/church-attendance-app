@@ -12,6 +12,7 @@
  * people instead of 200 unknown ones.
  */
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -19,6 +20,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
 import { user } from './auth'
@@ -58,6 +60,17 @@ export const smsCampaigns = pgTable(
     /** Billing is in SMS units, not money: 160 chars per part, one unit per part. */
     unitsUsed: integer('units_used').notNull().default(0),
 
+    /**
+     * True when this ran against the dry-run provider — no texts left the
+     * building and no credits were spent.
+     *
+     * Stored rather than inferred, because without it the campaign history
+     * would claim "sent to 198 people" for a local test and nobody reading it
+     * six months later could tell the difference. A report that cannot
+     * distinguish a rehearsal from a send is worse than no report.
+     */
+    dryRun: boolean('dry_run').notNull().default(false),
+
     requestedBy: text('requested_by').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     sentAt: timestamp('sent_at', { withTimezone: true }),
@@ -95,6 +108,14 @@ export const smsBatches = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    /*
+     * Makes a resumed send idempotent. `sendCampaign` can be re-run after a
+     * crash or a mid-campaign credit failure, and it inserts each batch with
+     * ON CONFLICT DO NOTHING against this index. Without it, a retry would
+     * create a second row for batch 3 and text those twenty-five people
+     * twice — real money, and the kind of mistake a congregation remembers.
+     */
+    uniqueIndex('sms_batches_campaign_index_unique').on(t.campaignId, t.batchIndex),
     index('sms_batches_campaign_idx').on(t.campaignId),
     index('sms_batches_provider_idx').on(t.providerCampaignId),
     index('sms_batches_status_idx').on(t.status),
