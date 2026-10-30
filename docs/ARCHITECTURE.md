@@ -664,3 +664,28 @@ have no fifth. There is deliberately no `fortnightly`: it needs an anchor date
 to count from, which nothing here is worth. The schedule is a hint for the date
 the picker offers first and is **never** a filter — a Sunday service moved for
 a funeral still has to be markable without ceremony.
+
+### 13.10 PWA: installable, deliberately not offline
+
+The app is installable — manifest, maskable icons, iOS meta, standalone
+display — and a service worker caches static assets so a phone is not
+re-downloading the bundle over 3G every Sunday.
+
+It does **not** work offline, and that is the decision, not a gap. Every write
+here is a server function call. A precached app shell would let a cell leader
+open the app in a basement, tap fifty names, watch each one light up, press
+"Done" and lose all of it — and the app could not say otherwise, because the
+code that would say so is the code that needs the network. A blank page is a
+worse experience and a far better outcome.
+
+So: `/_serverFn` and `/api/` are never cached or served from cache (a stale
+answer there is a wrong attendance figure or a session that looks valid after
+sign-out), navigations are network-only with an explicit offline page as the
+fallback, and only fingerprinted assets are cached. A persistent bar says _"No
+connection. Nothing you tap now will be saved."_ rather than one failed toast
+per tap.
+
+Real offline support means an outbox — queued mutations in IndexedDB, replayed
+on reconnect, reconciled against `attendance_service_member_unique`, with the
+UI honest about what is pending. Worth building; not something to acquire by
+accident from a caching layer.

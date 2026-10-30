@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <title>No connection — GHLC Attendance</title>
+    <!--
+      Everything is inline. This page is served precisely when the network is
+      gone, so a stylesheet or a font it had to fetch would be the one thing it
+      could not get.
+    -->
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        padding: 2rem 1.5rem;
+        box-sizing: border-box;
+        background: #0a0a0a;
+        color: #fafafa;
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          'Helvetica Neue',
+          sans-serif;
+        line-height: 1.6;
+        text-align: center;
+      }
+      .wrap {
+        max-width: 24rem;
+      }
+      img {
+        width: 64px;
+        height: 64px;
+        margin: 0 auto 1.75rem;
+        display: block;
+      }
+      h1 {
+        font-size: 1.5rem;
+        font-weight: 400;
+        margin: 0 0 0.75rem;
+        letter-spacing: -0.01em;
+      }
+      p {
+        margin: 0 0 1rem;
+        color: #a1a1aa;
+        font-size: 0.9375rem;
+      }
+      .warn {
+        color: #fca5a5;
+      }
+      button {
+        margin-top: 0.75rem;
+        width: 100%;
+        padding: 0.875rem 1.25rem;
+        font: inherit;
+        font-weight: 500;
+        color: #0a0a0a;
+        background: #fafafa;
+        border: 0;
+        border-radius: 0.75rem;
+        cursor: pointer;
+      }
+      button:active {
+        opacity: 0.85;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <img src="/icon-192.png" alt="" />
+      <h1>No connection</h1>
+      <p>
+        The attendance app needs the internet to work. Your phone cannot reach it at the moment.
+      </p>
+      <!--
+        The one thing worth saying on this page: nothing was lost, and nothing
+        can be marked until they are back. Staff who have half-marked a roll
+        need to know which of those two it is.
+      -->
+      <p class="warn">
+        Anything you had already saved is safe. Attendance cannot be marked until you are back
+        online.
+      </p>
+      <p>Move somewhere with signal, or switch between Wi-Fi and mobile data, then try again.</p>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </div>
+    <script>
+      // Reload the moment the connection comes back, so nobody is left staring
+      // at this page after walking outside.
+      addEventListener('online', () => location.reload())
+    </script>
+  </body>
+</html>

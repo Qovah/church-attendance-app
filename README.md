@@ -88,6 +88,19 @@ Two things on that screen behave differently from the rest of the app:
   outright once anything has been held under it. Renaming is safe and applies
   to past reports too, which is how you fix a typo everywhere at once.
 
+### Installing on a phone
+
+Open the site in Chrome or Safari and use **Add to Home Screen**. It then opens
+full-screen with its own icon, and the app's files are cached so it starts
+quickly on a slow connection.
+
+**It does not work offline.** That is deliberate. Marking someone present
+writes to the server, so if the app opened without a connection you could tap
+fifty names and lose every one of them without being told. Instead you get a
+clear "No connection" screen, and a red bar across the bottom if the signal
+drops while you are working — anything already saved is safe, and nothing new
+will be. Find signal and carry on.
+
 ## Commands
 
 | Command                                         | Purpose                                          |
