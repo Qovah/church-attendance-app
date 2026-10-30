@@ -431,7 +431,8 @@ function MembersPage() {
             <DialogHeader>
               <DialogTitle>Move {selectedCount.toLocaleString()} into a cell</DialogTitle>
               <DialogDescription>
-                That cell’s leader becomes responsible for marking them present each service.
+                They will be grouped under that cell in reports and follow-up. It does not change
+                who checks them in — that is whoever is on registration.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-2 py-4">
@@ -450,7 +451,7 @@ function MembersPage() {
               </Select>
               {data.cells.length <= 1 ? (
                 <p className="text-xs text-destructive">
-                  There are no real cells yet — create them under Cells &amp; ministries first.
+                  There are no real cells yet — create them under Cells &amp; Ministries first.
                 </p>
               ) : null}
             </div>

@@ -99,13 +99,18 @@ function TrendPage() {
               navigate({ search: { type: typeId ?? undefined, limit: Number(v) } })
             }
           >
-            <SelectTrigger className="h-10 w-32">
+            {/*
+             * "Last 26" on its own reads as weeks, which it is not — these are
+             * the last N *closed gatherings*, however long that spans. Say the
+             * noun. The cell comparison screen already phrases it this way.
+             */}
+            <SelectTrigger className="h-10 w-48">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {[8, 13, 26, 52].map((n) => (
                 <SelectItem key={n} value={String(n)}>
-                  Last {n}
+                  Last {n} gatherings
                 </SelectItem>
               ))}
             </SelectContent>
@@ -121,7 +126,7 @@ function TrendPage() {
         <>
           <div className="mt-6 grid gap-3 sm:grid-cols-3">
             <Stat label="Gatherings charted" value={String(data.points.length)} />
-            <Stat label="Average present" value={String(average)} emphasis />
+            <Stat label="Average present" value={String(average)} />
             <Stat
               label="Best attended"
               value={best ? `${best.present}` : '—'}
@@ -183,19 +188,14 @@ function TrendPage() {
   )
 }
 
-function Stat({
-  label,
-  value,
-  note,
-  emphasis,
-}: {
-  label: string
-  value: string
-  note?: string
-  emphasis?: boolean
-}) {
+/*
+ * No emphasised variant. These three cards are all just descriptions of what
+ * you are looking at — none is a conclusion — so ringing one of them implied a
+ * significance that was not there.
+ */
+function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <div className={`rounded-xl border p-4 ${emphasis ? 'border-primary/40 bg-card' : 'bg-card'}`}>
+    <div className="rounded-xl border bg-card p-4">
       <p className="font-display text-3xl font-light tabular-nums">{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{label}</p>
       {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}

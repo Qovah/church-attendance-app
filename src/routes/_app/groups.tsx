@@ -564,7 +564,7 @@ function ReassignDialog({
           <DialogDescription>
             All {group.memberCount.toLocaleString()}{' '}
             {group.memberCount === 1 ? 'member' : 'members'} will move to the cell you pick, and
-            that cell’s leader becomes responsible for marking them.
+            will be counted under it in reports from then on.
           </DialogDescription>
         </DialogHeader>
 

@@ -29,7 +29,7 @@
  * expects.
  */
 import { createServerFn } from '@tanstack/react-start'
-import { and, desc, eq, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import {
@@ -53,6 +53,7 @@ import {
 } from '@/lib/server/segment-engine'
 import { recordAudit } from '@/lib/server/audit'
 import { requireCapability } from '@/lib/server/middleware'
+import { byName } from '@/lib/server/roster-filters'
 
 /* ------------------------------------------------------------------ */
 /* Provider status                                                     */
@@ -719,7 +720,7 @@ export const fetchCampaign = createServerFn({ method: 'GET' })
         .from(smsRecipients)
         .innerJoin(members, eq(members.id, smsRecipients.memberId))
         .where(eq(smsRecipients.campaignId, data.id))
-        .orderBy(members.displayName),
+        .orderBy(asc(byName)),
     ])
 
     const parsed = segmentDefinitionSchema.safeParse(segment?.definition ?? {})

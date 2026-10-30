@@ -97,7 +97,7 @@ const NAV: NavItem[] = [
   {
     to: '/attendance',
     label: 'Attendance',
-    short: 'Mark',
+    short: 'Check in',
     icon: ClipboardCheck,
     capability: 'attendance:record',
   },
@@ -117,7 +117,7 @@ const NAV: NavItem[] = [
   },
   {
     to: '/groups',
-    label: 'Cells & ministries',
+    label: 'Cells & Ministries',
     short: 'Groups',
     icon: Network,
     capability: 'group:manage',

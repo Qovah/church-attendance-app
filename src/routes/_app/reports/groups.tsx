@@ -48,7 +48,12 @@ function GroupComparisonPage() {
     detail:
       r.rate === null
         ? `${r.rosterSize} on the roll`
-        : `${r.rate > 0 && r.rate * 100 < 1 ? '<1' : Math.round(r.rate * 100)}% · ${r.averagePresent.toFixed(1)} of ${r.rosterSize}`,
+        : /*
+           * Rounded, not `.toFixed(1)`. It is an average of whole people, and
+           * "9.0 of 1003" invites the question of what a tenth of a person is.
+           * The decimal was never telling anyone anything they could act on.
+           */
+          `${r.rate > 0 && r.rate * 100 < 1 ? '<1' : Math.round(r.rate * 100)}% · ${Math.round(r.averagePresent).toLocaleString()} of ${r.rosterSize.toLocaleString()}`,
   }))
 
   return (

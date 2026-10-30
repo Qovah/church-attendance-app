@@ -33,6 +33,7 @@ import type { ServiceCadence } from '@/lib/dates'
 import { can } from '@/lib/permissions'
 import { recordAudit } from '@/lib/server/audit'
 import { authedMiddleware, requireCapability } from '@/lib/server/middleware'
+import { byName } from '@/lib/server/roster-filters'
 
 /** A member is markable unless they have been merged away or are deceased. */
 const markable = and(isNull(members.mergedIntoId), ne(members.status, 'deceased'))
@@ -271,7 +272,7 @@ export const fetchAttendanceSession = createServerFn({ method: 'GET' })
           and(eq(attendance.memberId, members.id), eq(attendance.serviceId, data.serviceId)),
         )
         .where(markable)
-        .orderBy(asc(members.displayName)),
+        .orderBy(asc(byName)),
       db
         .select({ id: groups.id, name: groups.name })
         .from(groups)

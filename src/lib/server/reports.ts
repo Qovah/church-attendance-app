@@ -39,8 +39,9 @@ import { can } from '@/lib/permissions'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { watchlistData } from '@/lib/server/absence'
 import type { WatchlistPayload, WatchlistRow } from '@/lib/server/absence'
+import { recordAudit } from '@/lib/server/audit'
 import { requireCapability } from '@/lib/server/middleware'
-import { notMerged } from '@/lib/server/roster-filters'
+import { notMerged, byName } from './roster-filters'
 
 /**
  * Was this person on the roll on this date?
@@ -289,7 +290,7 @@ async function absenteeData(role: string, data: { serviceId: string }): Promise<
             )`,
         ),
       )
-      .orderBy(asc(groups.name), asc(members.displayName))
+      .orderBy(asc(groups.name), asc(byName))
 
     return {
       serviceLabel: `${service.typeName} · ${service.date}`,
@@ -600,7 +601,7 @@ export const fetchBirthdays = createServerFn({ method: 'GET' })
           .from(members)
           .leftJoin(groups, eq(groups.id, members.primaryCellId))
           .where(and(onRoll, eq(members.birthMonth, month)))
-          .orderBy(asc(members.displayName)),
+          .orderBy(asc(byName)),
 
         db
           .select({ month: members.birthMonth, value: count() })
@@ -699,6 +700,26 @@ export const downloadWatchlistPdf = createServerFn({ method: 'POST' })
       emptyMessage: `Nobody has missed ${payload.threshold} or more in a row.`,
     })
 
+    /*
+     * Logged because this leaves the building. The sheet carries hundreds of
+     * members' names and, for anyone with `member:read:phone`, their phone
+     * numbers — a data export under Ghana's Data Protection Act, and the one
+     * action here that cannot be undone once the file exists. Record WHAT went
+     * out and HOW MUCH, never the contents.
+     */
+    await recordAudit({
+      actorUserId: context.user.id,
+      action: 'report.exported',
+      entityType: 'report_export',
+      entityId: 'watchlist',
+      after: {
+        report: 'Absence watchlist',
+        rows: payload.rows.length,
+        includedPhoneNumbers: payload.canSeeContacts,
+        threshold: payload.threshold,
+      },
+    })
+
     return {
       filename: pdfFilename(title),
       base64: buffer.toString('base64'),
@@ -739,6 +760,20 @@ export const downloadAbsenteesPdf = createServerFn({ method: 'POST' })
       ]),
       generatedBy: context.user.name,
       emptyMessage: 'Everybody on the roll was marked present.',
+    })
+
+    // See the note on downloadWatchlistPdf: this is a data export.
+    await recordAudit({
+      actorUserId: context.user.id,
+      action: 'report.exported',
+      entityType: 'report_export',
+      entityId: data.serviceId,
+      after: {
+        report: 'Absentee list',
+        gathering: payload.serviceLabel,
+        rows: payload.absentees.length,
+        includedPhoneNumbers: payload.canSeeContacts,
+      },
     })
 
     return {

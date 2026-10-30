@@ -194,7 +194,16 @@ export async function watchlistData(
     const canSeeContacts = can(context.user.role, 'member:read:phone')
 
     const ordered = rows.toSorted(
-      (a, b) => b.missedCount - a.missedCount || a.displayName.localeCompare(b.displayName),
+      /*
+       * `sensitivity: 'base'` so casing does not decide the tie. The roster
+       * comes from a spreadsheet where some names are typed in capitals and
+       * some are not, and that says nothing about the person — it must not
+       * push them to a different part of the list. Matches the `lower()`
+       * ordering the database does (see roster-filters.ts).
+       */
+      (a, b) =>
+        b.missedCount - a.missedCount ||
+        a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }),
     )
 
     return {

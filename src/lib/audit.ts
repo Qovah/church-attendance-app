@@ -27,6 +27,13 @@ export const AUDIT_ENTITY_TYPES = [
   'sms_campaign',
   'saved_segment',
   'merge_candidate',
+  /*
+   * A PDF export is not a change to a record, so it has no entity of its own —
+   * but it takes hundreds of members' names and phone numbers out of the
+   * system, which under Ghana's Data Protection Act is exactly the kind of
+   * processing that should be attributable to a person.
+   */
+  'report_export',
 ] as const
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]
@@ -40,6 +47,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   sms_campaign: 'SMS campaign',
   saved_segment: 'Segment',
   merge_candidate: 'Duplicate pair',
+  report_export: 'Report export',
 }
 
 export const AUDIT_ACTIONS = [
@@ -76,6 +84,8 @@ export const AUDIT_ACTIONS = [
   'sms.campaign.sent',
   'sms.campaign.reconciled',
 
+  'report.exported',
+
   'segment.created',
   'segment.updated',
   'segment.deleted',
@@ -102,6 +112,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'member.created': 'Member added',
   'member.updated': 'Member edited',
   'member.cell_assigned': 'Members assigned to a cell',
+
+  'report.exported': 'Report downloaded as PDF',
 
   'duplicate.merged': 'Duplicate records merged',
   'duplicate.kept_separate': 'Duplicates kept separate',

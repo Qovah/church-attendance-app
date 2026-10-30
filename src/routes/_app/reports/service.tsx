@@ -145,8 +145,8 @@ function Summary({ serviceId }: { serviceId: string }) {
           </p>
           {completeness !== null && completeness < 0.9 ? (
             <p className="mt-1.5 text-sm text-muted-foreground">
-              {data.service.doorHeadcount - data.present} people were present but unrecorded. Every
-              report that counts them as absent is wrong about them.
+              {data.service.doorHeadcount - data.present} people were counted at the door but have
+              no record in the system — most likely first-timers who have not been added yet.
             </p>
           ) : null}
         </div>

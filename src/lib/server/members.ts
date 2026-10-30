@@ -26,7 +26,7 @@ import { can, canAny } from '@/lib/permissions'
 import { parseGhanaPhone } from '@/lib/phone'
 import { recordAudit } from './audit'
 import { authedMiddleware, requireCapability } from './middleware'
-import { notMerged } from './roster-filters'
+import { notMerged, byName } from './roster-filters'
 
 export type MemberListRow = {
   id: string
@@ -86,7 +86,7 @@ export const fetchMembers = createServerFn({ method: 'GET' })
       .from(members)
       .leftJoin(groups, eq(groups.id, members.primaryCellId))
       .where(notMerged)
-      .orderBy(asc(members.displayName))
+      .orderBy(asc(byName))
 
     const [cells, ministries] = await Promise.all([
       db

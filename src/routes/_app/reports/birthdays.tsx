@@ -53,7 +53,10 @@ function BirthdaysPage() {
         <p className="mb-4 text-xs text-muted-foreground">
           Tap a month to list it. {known} of {known + data.missingBirthMonth} active members have a
           birth month recorded
-          {data.missingBirthMonth > 0 ? `; ${data.missingBirthMonth} do not` : ''}.
+          {data.missingBirthMonth > 0
+            ? `; ${data.missingBirthMonth} ${data.missingBirthMonth === 1 ? 'does' : 'do'} not`
+            : ''}
+          .
         </p>
         <MonthColumns
           counts={data.countByMonth}
