@@ -51,8 +51,7 @@ function connectionString(): string {
   /*
    * Read lazily, not at module load. On Workers the value arrives from the
    * Worker's secrets, and reading it at import time ties the module's
-   * evaluation order to how the host populates process.env. A function also
-   * means Hyperdrive can be swapped in here later without touching callers.
+   * evaluation order to how the host populates process.env.
    */
   const url = process.env.DATABASE_URL
   if (!url) {
@@ -64,8 +63,41 @@ function connectionString(): string {
   return url
 }
 
-function createPool(max: number): { db: Db; pool: Pool } {
-  const pool = new Pool({ connectionString: connectionString(), max, idleTimeoutMillis: 5_000 })
+/**
+ * The Hyperdrive connection string, when the binding is present.
+ *
+ * Bindings are NOT exposed on `process.env` — only secrets and vars are, via
+ * `nodejs_compat_populate_process_env`. A binding is a live object on the
+ * Worker's env, so it has to be read from there, which is what the
+ * `cloudflare:workers` module gives us at module scope.
+ *
+ * The import is dynamic and inside a try because `cloudflare:workers` does not
+ * exist off-Workers: a static import would break `pnpm dev` and every script in
+ * scripts/. Falling back to DATABASE_URL rather than throwing is deliberate —
+ * Hyperdrive is a latency optimisation, and losing it should make the app slow,
+ * not dead.
+ *
+ * Memoised on the promise so concurrent requests resolve it once.
+ */
+let hyperdriveUrl: Promise<string | null> | null = null
+
+function resolveHyperdriveUrl(): Promise<string | null> {
+  hyperdriveUrl ??= (async () => {
+    if (!isWorkers) return null
+    try {
+      const { env } = (await import('cloudflare:workers')) as unknown as {
+        env: Record<string, { connectionString?: string } | undefined>
+      }
+      return env.HYPERDRIVE?.connectionString ?? null
+    } catch {
+      return null
+    }
+  })()
+  return hyperdriveUrl
+}
+
+function createPool(max: number, url: string = connectionString()): { db: Db; pool: Pool } {
+  const pool = new Pool({ connectionString: url, max, idleTimeoutMillis: 5_000 })
   return { db: drizzle(pool, { schema }), pool }
 }
 
@@ -124,7 +156,8 @@ export const pool: Pool = forward(() => longLived().pool)
  */
 export async function withRequestDb<T>(fn: () => T | Promise<T>): Promise<T> {
   if (!isWorkers || requestScope.getStore()) return fn()
-  return requestScope.run(createPool(2).db, fn)
+  const url = (await resolveHyperdriveUrl()) ?? connectionString()
+  return requestScope.run(createPool(2, url).db, fn)
 }
 
 export { schema }

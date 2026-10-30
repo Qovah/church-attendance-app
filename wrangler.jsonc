@@ -64,6 +64,34 @@
   "rules": [{ "type": "ESModule", "globs": ["**/*.mjs", "**/*.js"] }],
 
   /*
+   * Hyperdrive: a warm Postgres connection pool living in Cloudflare's network,
+   * in front of the Neon database in Frankfurt.
+   *
+   * This is a latency fix, and a large one. A Worker isolate is reused across
+   * requests but its sockets are not, so the app opens a fresh connection per
+   * request (see src/db/index.ts for why it must). Against Neon directly that
+   * cost a measured ~800ms of TCP and TLS handshake on *every* server function
+   * call — a 1 KB response took 1.4s. Hyperdrive keeps the pool warm on
+   * Cloudflare's side, so the Worker gets a connection without the handshake.
+   *
+   * The id is a reference to a config stored on the account, not a credential;
+   * the database password lives inside that config, not here. Recreate with:
+   *   npx wrangler hyperdrive create ghlc-neon-eu --connection-string=...
+   * and note it wants Neon's DIRECT endpoint, not the -pooler one — pooling is
+   * the job Hyperdrive is doing.
+   *
+   * A binding is NOT visible on process.env, unlike a secret. That is why
+   * src/db/index.ts reads it from the `cloudflare:workers` env rather than
+   * from process.env.DATABASE_URL, and falls back to the secret when absent.
+   */
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "89e429fba449408da2347b9e1535ac55",
+    },
+  ],
+
+  /*
    * Non-secret configuration. Deliberately here rather than as Worker secrets:
    * these are endpoints and switches, not credentials, and having them in the
    * diff means a change to how the app behaves in production is reviewable.
