@@ -1,4 +1,5 @@
 import { Link, Outlet, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
+import { Suspense } from 'react'
 import {
   BarChart3,
   CalendarCog,
@@ -11,9 +12,11 @@ import {
   MessageSquare,
   MoreHorizontal,
   Network,
+  ScrollText,
   Users,
 } from 'lucide-react'
 import { Mark } from '@/components/brand'
+import { RoutePending } from '@/components/route-states'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -147,6 +150,13 @@ const NAV: NavItem[] = [
     icon: CircleUserRound,
     capability: 'user:manage',
   },
+  {
+    to: '/audit',
+    label: 'Activity log',
+    short: 'Log',
+    icon: ScrollText,
+    capability: 'audit:read',
+  },
 ]
 
 function AppLayout() {
@@ -278,7 +288,23 @@ function AppLayout() {
 
         {/* pb-24 leaves room for the fixed mobile nav below */}
         <main className="flex-1 px-5 pt-6 pb-24 sm:px-8 lg:px-12 lg:py-10 lg:pb-12">
-          <Outlet />
+          {/*
+           * The Suspense boundary is load-bearing, not decoration.
+           *
+           * Pages use `useSuspenseQuery`, which suspends again whenever its
+           * query is invalidated — not only on first load. Refreshing the user
+           * list after changing a role did exactly that, and with no boundary
+           * below the root, React unmounted the entire tree: header, navigation
+           * and all, leaving a blank screen until the refetch landed.
+           *
+           * Putting it here, *inside* the layout and around the Outlet only,
+           * means a page can suspend as often as it likes and the chrome around
+           * it stays put. The navigation is how somebody leaves a screen that
+           * is misbehaving, so it is the last thing that should disappear.
+           */}
+          <Suspense fallback={<RoutePending />}>
+            <Outlet />
+          </Suspense>
         </main>
 
         {/*

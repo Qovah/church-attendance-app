@@ -14,9 +14,11 @@
  */
 import { useState } from 'react'
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { Link, createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute, notFound } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { ChevronLeft, RefreshCw, Send } from 'lucide-react'
+import { RouteNotFound } from '@/components/route-states'
+import { isRecordGone } from '@/lib/errors'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,9 +36,16 @@ import { CAMPAIGN_STATUS_LABELS, RESUMABLE_STATUSES } from '@/lib/sms/display'
 const PAGE_SIZE = 25
 
 export const Route = createFileRoute('/_app/sms/$campaignId')({
-  loader: ({ context, params }) =>
-    context.queryClient.query(campaignQueryOptions(params.campaignId)),
+  loader: async ({ context, params }) => {
+    try {
+      return await context.queryClient.query(campaignQueryOptions(params.campaignId))
+    } catch (error) {
+      if (isRecordGone(error)) throw notFound()
+      throw error
+    }
+  },
   component: CampaignDetailPage,
+  notFoundComponent: () => <RouteNotFound what="That campaign" />,
 })
 
 function CampaignDetailPage() {

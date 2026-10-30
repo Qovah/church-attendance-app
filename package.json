@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite dev --port 3000",
     "build": "vite build",
-    "start": "wrangler dev --config .output/server/wrangler.json",
+    "start": "wrangler dev --config .output/server/wrangler.json --env-file \"$PWD/.dev.vars\"",
     "deploy": "pnpm build && wrangler deploy --config .output/server/wrangler.json",
     "cf:tail": "wrangler tail ghlc-attendance",
     "typecheck": "tsc --noEmit",

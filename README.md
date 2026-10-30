@@ -142,6 +142,17 @@ and it can still reach `localhost:5432` — so you can exercise the whole app
 against your local database before anything is published. Use it. Several of
 the traps below are invisible in `pnpm dev` and appear only here.
 
+Two pieces of wiring make `pnpm start` work, and both are easy to lose:
+
+- `--env-file "$PWD/.dev.vars"` in the `start` script. Wrangler resolves a
+  relative `--env-file` against the **config** file, which lives in
+  `.output/server/`, not against the working directory — so a plain
+  `--env-file .dev.vars` silently loads nothing and every page 500s with
+  `BETTER_AUTH_SECRET is not set`.
+- `localConnectionString` on the Hyperdrive binding in `wrangler.jsonc`.
+  Without it wrangler refuses to boot at all. It points at local Postgres, so
+  `pnpm start` still exercises workerd against a database you can safely break.
+
 Secrets live in `.dev.vars` locally (same keys as `.env`; both are gitignored)
 and as Worker secrets in production:
 

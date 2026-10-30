@@ -88,6 +88,21 @@
     {
       "binding": "HYPERDRIVE",
       "id": "89e429fba449408da2347b9e1535ac55",
+
+      /*
+       * `wrangler dev` only — ignored on deploy, where the real config above is
+       * used. Without it `pnpm start` refuses to boot at all, asking for
+       * CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE, which quietly
+       * broke the one way we have of testing in workerd before shipping
+       * (CLAUDE.md §4).
+       *
+       * Points at the LOCAL database, never Neon: the whole value of `pnpm
+       * start` is exercising the Workers runtime against a database you can
+       * safely break. The password is a placeholder — local Postgres is trust
+       * auth and ignores it — but wrangler rejects a password-less URL, so it
+       * cannot simply be omitted. Nothing here is a credential.
+       */
+      "localConnectionString": "postgresql://nana:local@localhost:5432/ghlc_attendance",
     },
   ],
 
