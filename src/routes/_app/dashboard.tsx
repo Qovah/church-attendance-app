@@ -9,7 +9,7 @@ import {
   UserRoundSearch,
 } from 'lucide-react'
 import type { RosterHealth } from '@/lib/server/roster'
-import { rosterHealthQueryOptions } from '@/lib/server/roster'
+import { rosterHealthQueryOptions } from '@/lib/queries/roster'
 
 export const Route = createFileRoute('/_app/dashboard')({
   loader: ({ context }) => context.queryClient.query(rosterHealthQueryOptions),
@@ -133,7 +133,7 @@ function TodoSection({ issues }: { issues: RosterHealth['issues'] }) {
       count: issues.unassignedCell,
       icon: SignpostBig,
       title: 'Members with no cell',
-      body: 'Nobody is responsible for marking these present, so they would read as absent every single week.',
+      body: 'They sit outside every cell, so nobody is watching for them and they read as absent every single week.',
       urgent: true,
     },
     {

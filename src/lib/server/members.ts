@@ -21,11 +21,12 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { auditLog, groupMembers, groups, members } from '@/db/schema'
+import { groupMembers, groups, members } from '@/db/schema'
 import { can, canAny } from '@/lib/permissions'
 import { parseGhanaPhone } from '@/lib/phone'
+import { recordAudit } from './audit'
 import { authedMiddleware, requireCapability } from './middleware'
-import { notMerged } from './roster'
+import { notMerged, byName } from './roster-filters'
 
 export type MemberListRow = {
   id: string
@@ -85,7 +86,7 @@ export const fetchMembers = createServerFn({ method: 'GET' })
       .from(members)
       .leftJoin(groups, eq(groups.id, members.primaryCellId))
       .where(notMerged)
-      .orderBy(asc(members.displayName))
+      .orderBy(asc(byName))
 
     const [cells, ministries] = await Promise.all([
       db
@@ -148,7 +149,7 @@ export const assignMembersToCell = createServerFn({ method: 'POST' })
       .where(and(inArray(members.id, data.memberIds), notMerged))
       .returning({ id: members.id })
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'member.cell_assigned',
       entityType: 'group',
@@ -367,7 +368,7 @@ export const updateMember = createServerFn({ method: 'POST' })
 
     const appliedMinistries = await setMinistries(data.id, data.ministryIds)
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'member.updated',
       entityType: 'member',
@@ -459,7 +460,7 @@ export const createMember = createServerFn({ method: 'POST' })
 
     const appliedMinistries = await setMinistries(created.id, data.ministryIds)
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'member.created',
       entityType: 'member',
@@ -478,13 +479,3 @@ export const createMember = createServerFn({ method: 'POST' })
       possibleDuplicateOf: possibleDuplicate?.displayName ?? null,
     }
   })
-
-export const membersQueryOptions = {
-  queryKey: ['members'] as const,
-  queryFn: () => fetchMembers(),
-}
-
-export const memberQueryOptions = (id: string) => ({
-  queryKey: ['member', id] as const,
-  queryFn: () => fetchMember({ data: { id } }),
-})

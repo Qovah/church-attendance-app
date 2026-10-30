@@ -3,14 +3,13 @@ import { and, count, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '@/db'
 import { groups, members, mergeCandidates } from '@/db/schema'
 import { requireCapability } from './middleware'
-
-/**
- * Every roster query must exclude merged tombstones, or duplicates reappear in
- * counts the moment someone merges them. Defined once and reused so it can't
- * be forgotten per-query.
+/*
+ * `notMerged` and `liveMember` live in ./roster-filters, and the React Query
+ * options in src/lib/queries/roster.ts: this module must export server
+ * functions and types only, or a route importing a plain value from it would
+ * bundle the schema for the browser (CLAUDE.md §1).
  */
-export const notMerged = isNull(members.mergedIntoId)
-export const liveMember = and(eq(members.status, 'active'), notMerged)
+import { liveMember, notMerged } from './roster-filters'
 
 export type RosterHealth = {
   total: number
@@ -149,8 +148,3 @@ export const fetchRosterHealth = createServerFn({ method: 'GET' })
       },
     }
   })
-
-export const rosterHealthQueryOptions = {
-  queryKey: ['roster-health'] as const,
-  queryFn: () => fetchRosterHealth(),
-}

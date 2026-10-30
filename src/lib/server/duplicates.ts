@@ -137,8 +137,3 @@ export const decideDuplicate = createServerFn({ method: 'POST' })
       filledFields: result.filledFields,
     }
   })
-
-export const duplicatesQueryOptions = {
-  queryKey: ['duplicates'] as const,
-  queryFn: () => fetchDuplicates(),
-}

@@ -41,9 +41,3 @@ export const fetchSession = createServerFn({ method: 'GET' })
       capabilities: [...capabilitiesFor(context.user.role)],
     }
   })
-
-export const sessionQueryOptions = {
-  queryKey: ['session'] as const,
-  queryFn: () => fetchSession(),
-  staleTime: 60_000,
-}

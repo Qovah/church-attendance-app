@@ -11,7 +11,8 @@
  */
 import { and, eq, or } from 'drizzle-orm'
 import type { db as Database } from '@/db'
-import { auditLog, members, mergeCandidates } from '@/db/schema'
+import { members, mergeCandidates } from '@/db/schema'
+import { recordAudit } from './audit'
 
 /** Fields copied from the tombstoned record onto the survivor, gaps only. */
 export const CARRY_OVER_FIELDS = [
@@ -110,15 +111,22 @@ export async function applyMerge(
       ),
     )
 
-  await tx.insert(auditLog).values({
-    actorUserId: input.actorUserId,
-    action: 'duplicate.merged',
-    entityType: 'member',
-    entityId: input.keepId,
-    // Full prior state of both records, so the merge can be undone by hand.
-    before: { keep, drop },
-    after: { keptId: input.keepId, tombstonedId: input.dropId, filledFields },
-  })
+  /*
+   * Written through `tx`, not `db`: if anything after this throws, the row
+   * claiming the merge must disappear with the merge itself.
+   */
+  await recordAudit(
+    {
+      actorUserId: input.actorUserId,
+      action: 'duplicate.merged',
+      entityType: 'member',
+      entityId: input.keepId,
+      // Full prior state of both records, so the merge can be undone by hand.
+      before: { keep, drop },
+      after: { keptId: input.keepId, tombstonedId: input.dropId, filledFields },
+    },
+    tx,
+  )
 
   return { keptId: input.keepId, tombstonedId: input.dropId, filledFields }
 }
@@ -133,11 +141,14 @@ export async function applyDistinct(
     .set({ status: 'distinct', decidedBy: input.actorUserId, decidedAt: new Date() })
     .where(eq(mergeCandidates.id, input.candidateId))
 
-  await tx.insert(auditLog).values({
-    actorUserId: input.actorUserId,
-    action: 'duplicate.kept_separate',
-    entityType: 'merge_candidate',
-    entityId: input.candidateId,
-    after: { memberAId: input.memberAId, memberBId: input.memberBId },
-  })
+  await recordAudit(
+    {
+      actorUserId: input.actorUserId,
+      action: 'duplicate.kept_separate',
+      entityType: 'merge_candidate',
+      entityId: input.candidateId,
+      after: { memberAId: input.memberAId, memberBId: input.memberBId },
+    },
+    tx,
+  )
 }

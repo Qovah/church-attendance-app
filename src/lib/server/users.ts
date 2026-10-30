@@ -2,20 +2,13 @@ import { createServerFn } from '@tanstack/react-start'
 import { asc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { auditLog, user as userTable } from '@/db/schema'
+import { user as userTable } from '@/db/schema'
 import { auth, syntheticEmailForPhone } from '@/lib/auth'
 import { ROLES } from '@/lib/permissions'
+import { MIN_PASSWORD_LENGTH } from '@/lib/passwords'
 import { parseGhanaPhone } from '@/lib/phone'
+import { recordAudit } from './audit'
 import { authedMiddleware, requireCapability } from './middleware'
-
-/**
- * The minimum a password may be, mirrored from `emailAndPassword` in auth.ts.
- *
- * Duplicated deliberately so the server function rejects a short password with
- * a sentence a human can act on, rather than letting Better Auth throw its own
- * generic error from two layers down.
- */
-export const MIN_PASSWORD_LENGTH = 10
 
 /**
  * Set (or replace) an account's password.
@@ -139,7 +132,7 @@ export const createUser = createServerFn({ method: 'POST' })
 
     await writePassword(created.id, data.password)
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'user.created',
       entityType: 'user',
@@ -169,7 +162,7 @@ export const setUserRole = createServerFn({ method: 'POST' })
 
     await db.update(userTable).set({ role: data.role }).where(eq(userTable.id, data.userId))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'user.role_changed',
       entityType: 'user',
@@ -206,7 +199,7 @@ export const setUserBanned = createServerFn({ method: 'POST' })
       await ctx.internalAdapter.deleteUserSessions(data.userId)
     }
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: data.banned ? 'user.deactivated' : 'user.reactivated',
       entityType: 'user',
@@ -250,7 +243,7 @@ export const resetUserPassword = createServerFn({ method: 'POST' })
     const ctx = await auth.$context
     await ctx.internalAdapter.deleteUserSessions(target.id)
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'user.password_reset',
       entityType: 'user',
@@ -312,7 +305,7 @@ export const changeOwnPassword = createServerFn({ method: 'POST' })
      * logging the user out of the device they just used would be a confusing
      * way to confirm success.
      */
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'user.password_changed',
       entityType: 'user',
@@ -321,8 +314,3 @@ export const changeOwnPassword = createServerFn({ method: 'POST' })
 
     return { ok: true as const }
   })
-
-export const usersQueryOptions = {
-  queryKey: ['users'] as const,
-  queryFn: () => fetchUsers(),
-}

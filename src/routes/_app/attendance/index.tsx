@@ -37,7 +37,8 @@ import {
   todayLocal,
 } from '@/lib/dates'
 import type { Capability } from '@/lib/permissions'
-import { openService, servicesQueryOptions } from '@/lib/server/attendance'
+import { servicesQueryOptions } from '@/lib/queries/attendance'
+import { openService } from '@/lib/server/attendance'
 
 export const Route = createFileRoute('/_app/attendance/')({
   loader: ({ context }) => context.queryClient.query(servicesQueryOptions),

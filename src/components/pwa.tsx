@@ -12,15 +12,63 @@ import { useEffect, useState } from 'react'
 import { WifiOff } from 'lucide-react'
 
 /**
- * Registers the worker, in production only.
+ * Registers the worker in production — and actively tears it down in dev.
  *
- * Not in dev: Vite serves modules unhashed there, so a cached asset survives
- * an edit and you end up debugging code you already changed.
+ * Not registering in dev is not enough, and assuming it was cost a long
+ * debugging session. `pnpm start` serves a *production* build on
+ * http://localhost:3000, the same origin `pnpm dev` uses, so one run of it
+ * registers a worker that then survives the switch back to dev. A service
+ * worker is scoped to an origin, and it does not care which build put it
+ * there.
+ *
+ * What follows is ugly. The worker serves `destination === 'script'`
+ * cache-first, which is correct for Vite's fingerprinted production output and
+ * actively wrong for dev, where module URLs are unhashed and stable. So the
+ * browser mixes stale modules from the old production build with fresh ones
+ * from Vite — including two different copies of React and React Query. The
+ * symptom is not a stale page but
+ * `TypeError: can't access property "useContext", dispatcher is null`, thrown
+ * from the first `useSuspenseQuery` on every lazily-loaded route, which reads
+ * like an application bug and is not one.
+ *
+ * Hence: in dev, unregister anything already there and drop its caches.
  */
 export function ServiceWorkerRegistration() {
   useEffect(() => {
-    if (!import.meta.env.PROD) return
     if (!('serviceWorker' in navigator)) return
+
+    if (!import.meta.env.PROD) {
+      /*
+       * `controller` is the worker currently intercepting this page's
+       * requests. Unregistering does not evict it — it keeps serving until
+       * the page is reloaded — so when one is present the modules already in
+       * memory may be the stale ones, and reloading is the only way out.
+       *
+       * The sessionStorage flag is what stops that becoming a reload loop if
+       * the teardown ever fails.
+       */
+      const controlled = navigator.serviceWorker.controller !== null
+      const RELOAD_FLAG = 'ghlc-sw-dev-reloaded'
+
+      void navigator.serviceWorker
+        .getRegistrations()
+        .then((registrations) => Promise.all(registrations.map((r) => r.unregister())))
+        .then(() => globalThis.caches?.keys())
+        .then((keys) => Promise.all((keys ?? []).map((key) => globalThis.caches.delete(key))))
+        .then(() => {
+          if (!controlled || sessionStorage.getItem(RELOAD_FLAG)) return
+          sessionStorage.setItem(RELOAD_FLAG, '1')
+          console.warn(
+            '[ghlc] Removed a service worker left over from a production build on this origin. Reloading once with fresh modules.',
+          )
+          location.reload()
+        })
+        .catch(() => {
+          /* Best effort. A dev machine that cannot clear its own caches is
+           * not something the app can do anything useful about. */
+        })
+      return
+    }
 
     /*
      * After load, not during. Registration competes with the first render for

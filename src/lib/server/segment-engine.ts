@@ -42,7 +42,7 @@ import { db } from '@/db'
 import { groupMembers, members } from '@/db/schema'
 import { MONTH_NAMES } from '@/lib/dates'
 import { watchlistData } from '@/lib/server/absence'
-import { notMerged } from '@/lib/server/roster'
+import { notMerged, byName } from './roster-filters'
 
 /* ------------------------------------------------------------------ */
 /* Definition                                                          */
@@ -185,7 +185,7 @@ export async function resolveSegment(definition: SegmentDefinition): Promise<Seg
     })
     .from(members)
     .where(and(notMerged, ...clauses))
-    .orderBy(asc(members.displayName))
+    .orderBy(asc(byName))
 
   /*
    * The absence filter is applied here, in TypeScript, against the watchlist's

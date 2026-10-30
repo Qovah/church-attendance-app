@@ -11,7 +11,7 @@ import { Link, createFileRoute } from '@tanstack/react-router'
 import { AlertTriangle, MessageSquare, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { campaignsQueryOptions, smsStatusQueryOptions } from '@/lib/server/campaigns'
+import { campaignsQueryOptions, smsStatusQueryOptions } from '@/lib/queries/campaigns'
 import { CAMPAIGN_STATUS_LABELS, describeBlockedSend } from '@/lib/sms/display'
 
 export const Route = createFileRoute('/_app/sms/')({

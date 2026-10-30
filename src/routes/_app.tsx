@@ -1,4 +1,5 @@
 import { Link, Outlet, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
+import { Suspense } from 'react'
 import {
   BarChart3,
   CalendarCog,
@@ -11,9 +12,11 @@ import {
   MessageSquare,
   MoreHorizontal,
   Network,
+  ScrollText,
   Users,
 } from 'lucide-react'
 import { Mark } from '@/components/brand'
+import { RoutePending } from '@/components/route-states'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -26,11 +29,29 @@ import {
 import { authClient } from '@/lib/auth-client'
 import type { Capability } from '@/lib/permissions'
 import { ROLE_LABELS, isRole } from '@/lib/permissions'
-import { fetchSession } from '@/lib/server/session'
+import { sessionQueryOptions } from '@/lib/queries/session'
 
 export const Route = createFileRoute('/_app')({
-  beforeLoad: async ({ location }) => {
-    const session = await fetchSession()
+  beforeLoad: async ({ location, context }) => {
+    /*
+     * Through the query cache, not `fetchSession()` directly.
+     *
+     * `beforeLoad` on this layout runs on every navigation under /_app, and a
+     * parent's beforeLoad must settle before any child loader starts. Calling
+     * the server function straight meant each page change made two sequential
+     * round trips — session, then the page's own data — and on Workers each one
+     * carried its own database connection. Measured in production: 1,430ms for
+     * a 1 KB session response, blocking a 2,941ms members query, for ~4.4s to
+     * move between two tabs.
+     *
+     * `ensureQueryData` respects the 60s staleTime on sessionQueryOptions, so
+     * normal navigation reads from cache and the round trip disappears
+     * entirely. It still hits the network when stale, so sign-out and session
+     * expiry are noticed; the 60s is the window in which a revoked session
+     * could still navigate, which is acceptable precisely because this is a UX
+     * guard — every server function re-authorises on its own (CLAUDE.md §2).
+     */
+    const session = await context.queryClient.ensureQueryData(sessionQueryOptions)
     if (!session.user) throw redirect({ to: '/login' })
 
     /*
@@ -76,7 +97,10 @@ const NAV: NavItem[] = [
   {
     to: '/attendance',
     label: 'Attendance',
-    short: 'Mark',
+    /* Same word as the desktop sidebar. `short` exists for the mobile bar,
+       where space is tight, but a different word for the same destination
+       costs more than the space it saves. */
+    short: 'Attendance',
     icon: ClipboardCheck,
     capability: 'attendance:record',
   },
@@ -96,7 +120,7 @@ const NAV: NavItem[] = [
   },
   {
     to: '/groups',
-    label: 'Cells & ministries',
+    label: 'Cells & Ministries',
     short: 'Groups',
     icon: Network,
     capability: 'group:manage',
@@ -128,6 +152,13 @@ const NAV: NavItem[] = [
     short: 'Users',
     icon: CircleUserRound,
     capability: 'user:manage',
+  },
+  {
+    to: '/audit',
+    label: 'Activity log',
+    short: 'Log',
+    icon: ScrollText,
+    capability: 'audit:read',
   },
 ]
 
@@ -260,7 +291,23 @@ function AppLayout() {
 
         {/* pb-24 leaves room for the fixed mobile nav below */}
         <main className="flex-1 px-5 pt-6 pb-24 sm:px-8 lg:px-12 lg:py-10 lg:pb-12">
-          <Outlet />
+          {/*
+           * The Suspense boundary is load-bearing, not decoration.
+           *
+           * Pages use `useSuspenseQuery`, which suspends again whenever its
+           * query is invalidated — not only on first load. Refreshing the user
+           * list after changing a role did exactly that, and with no boundary
+           * below the root, React unmounted the entire tree: header, navigation
+           * and all, leaving a blank screen until the refetch landed.
+           *
+           * Putting it here, *inside* the layout and around the Outlet only,
+           * means a page can suspend as often as it likes and the chrome around
+           * it stays put. The navigation is how somebody leaves a screen that
+           * is misbehaving, so it is the last thing that should disappear.
+           */}
+          <Suspense fallback={<RoutePending />}>
+            <Outlet />
+          </Suspense>
         </main>
 
         {/*

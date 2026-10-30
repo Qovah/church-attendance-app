@@ -4,7 +4,8 @@ import { ChevronLeft } from 'lucide-react'
 import { toast } from 'sonner'
 import { EMPTY_MEMBER, MemberForm } from '@/components/member-form'
 import { Button } from '@/components/ui/button'
-import { createMember, membersQueryOptions } from '@/lib/server/members'
+import { membersQueryOptions } from '@/lib/queries/members'
+import { createMember } from '@/lib/server/members'
 
 export const Route = createFileRoute('/_app/members/new')({
   loader: ({ context }) => context.queryClient.query(membersQueryOptions),

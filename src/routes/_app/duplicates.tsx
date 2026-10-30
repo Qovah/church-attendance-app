@@ -4,7 +4,8 @@ import { Check, PartyPopper, Users2 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { decideDuplicate, duplicatesQueryOptions } from '@/lib/server/duplicates'
+import { duplicatesQueryOptions } from '@/lib/queries/duplicates'
+import { decideDuplicate } from '@/lib/server/duplicates'
 import { formatPhoneForDisplay } from '@/lib/phone'
 
 export const Route = createFileRoute('/_app/duplicates')({

@@ -55,12 +55,12 @@ import {
   describeSchedule,
   formatServiceDate,
 } from '@/lib/dates'
+import { serviceTypesQueryOptions } from '@/lib/queries/service-types'
 import {
   type ServiceTypeRow,
   createServiceType,
   deleteServiceType,
   reorderServiceType,
-  serviceTypesQueryOptions,
   setAbsenceCounting,
   setServiceTypeActive,
   updateServiceType,

@@ -1,24 +1,39 @@
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { Link, createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute, notFound } from '@tanstack/react-router'
 import { ChevronLeft, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { MONTHS, type MemberFormValues, MemberForm } from '@/components/member-form'
+import { RouteNotFound } from '@/components/route-states'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { isRecordGone } from '@/lib/errors'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { formatServiceDate } from '@/lib/dates'
-import { memberQueryOptions, membersQueryOptions, updateMember } from '@/lib/server/members'
-import { memberHistoryQueryOptions } from '@/lib/server/reports'
+import { memberQueryOptions, membersQueryOptions } from '@/lib/queries/members'
+import { memberHistoryQueryOptions } from '@/lib/queries/reports'
+import { updateMember } from '@/lib/server/members'
 
 export const Route = createFileRoute('/_app/members/$memberId')({
   loader: async ({ context, params }) => {
-    await Promise.all([
-      context.queryClient.query(memberQueryOptions(params.memberId)),
-      context.queryClient.query(membersQueryOptions),
-    ])
+    try {
+      await Promise.all([
+        context.queryClient.query(memberQueryOptions(params.memberId)),
+        context.queryClient.query(membersQueryOptions),
+      ])
+    } catch (error) {
+      /*
+       * A deleted or merged-away member is a 404, not a fault. Links to member
+       * records get shared in WhatsApp and kept for weeks, and merging
+       * duplicates is routine here — so this is an ordinary outcome, and it
+       * should read like one.
+       */
+      if (isRecordGone(error)) throw notFound()
+      throw error
+    }
   },
   component: MemberDetailPage,
+  notFoundComponent: () => <RouteNotFound what="That member" />,
 })
 
 const STAGE_LABELS: Record<string, string> = {

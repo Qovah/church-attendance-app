@@ -33,7 +33,19 @@ export function isSyntheticEmail(email: string): boolean {
 
 export const auth = betterAuth({
   secret,
-  baseURL: process.env.BETTER_AUTH_URL ?? 'http://localhost:3000',
+  /*
+   * `||`, not `??`: an empty string must fall through too. Cloudflare preview
+   * deployments get a generated hostname that cannot be known at build time,
+   * so wrangler.jsonc sets BETTER_AUTH_URL to "" there and Better Auth infers
+   * the origin from the request instead. With `??` the empty string would win
+   * and every preview sign-in would fail against a baseURL of "".
+   *
+   * Inference is only acceptable because it is scoped to previews: the origin
+   * comes from the Host header, which a caller controls. Production and local
+   * dev both set the variable explicitly, and production must keep doing so —
+   * it is what pins the cookie domain and the callback URLs.
+   */
+  baseURL: process.env.BETTER_AUTH_URL || undefined,
 
   database: drizzleAdapter(db, {
     provider: 'pg',
@@ -100,6 +112,27 @@ export const auth = betterAuth({
     enabled: true,
     window: 60,
     max: 20,
+  },
+
+  advanced: {
+    /*
+     * Where the caller's IP comes from behind Cloudflare.
+     *
+     * Without this the Worker warns "Rate limiting could not determine a
+     * client IP and is falling back to a single shared per-path bucket" — i.e.
+     * the 20-per-minute limit above becomes global rather than per-person. One
+     * leader mistyping their password on a Sunday morning would then lock out
+     * every other leader trying to sign in, which is precisely when the app is
+     * under load.
+     *
+     * `cf-connecting-ip` is set by Cloudflare itself and cannot be spoofed by
+     * the client: the edge overwrites any inbound copy. Do not add
+     * `x-forwarded-for` alongside it — that one IS caller-supplied, so anyone
+     * could evade the limit by varying it.
+     */
+    ipAddress: {
+      ipAddressHeaders: ['cf-connecting-ip'],
+    },
   },
 
   plugins: [

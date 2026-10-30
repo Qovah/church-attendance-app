@@ -14,7 +14,7 @@ import { MonthColumns } from '@/components/charts'
 import { Button } from '@/components/ui/button'
 import { MONTHS } from '@/components/member-form'
 import { formatPhoneForDisplay } from '@/lib/phone'
-import { birthdaysQueryOptions } from '@/lib/server/reports'
+import { birthdaysQueryOptions } from '@/lib/queries/reports'
 
 const searchSchema = z.object({ month: z.coerce.number().int().min(1).max(12).optional() })
 
@@ -44,7 +44,14 @@ function BirthdaysPage() {
       <header className="mt-4">
         <h1 className="font-display text-3xl font-light">Birthdays</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          By month, because a month is all the records have for everybody.
+          {/*
+           * Says what is missing, not just what is shown. Nobody on the roll
+           * has an exact day recorded — the old registration form only ever
+           * asked for a month — so "whose birthday is today?" has no answer
+           * yet, and somebody will look for one.
+           */}
+          Month only. No exact dates have been collected yet, so this cannot tell you whose birthday
+          falls on a given day.
         </p>
       </header>
 
@@ -53,7 +60,10 @@ function BirthdaysPage() {
         <p className="mb-4 text-xs text-muted-foreground">
           Tap a month to list it. {known} of {known + data.missingBirthMonth} active members have a
           birth month recorded
-          {data.missingBirthMonth > 0 ? `; ${data.missingBirthMonth} do not` : ''}.
+          {data.missingBirthMonth > 0
+            ? `; ${data.missingBirthMonth} ${data.missingBirthMonth === 1 ? 'does' : 'do'} not`
+            : ''}
+          .
         </p>
         <MonthColumns
           counts={data.countByMonth}

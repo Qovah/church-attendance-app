@@ -34,15 +34,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { GROUP_TYPES, GROUP_TYPE_LABELS, GROUP_TYPE_PLURALS, type GroupType } from '@/lib/groups'
+import { groupsQueryOptions } from '@/lib/queries/groups'
 import {
-  GROUP_TYPES,
-  GROUP_TYPE_LABELS,
-  GROUP_TYPE_PLURALS,
   type GroupRow,
-  type GroupType,
   createGroup,
   deleteGroup,
-  groupsQueryOptions,
   reassignCellMembers,
   setGroupActive,
   updateGroup,
@@ -113,8 +110,8 @@ function GroupsPage() {
               {data.unassignedCount === 1 ? 'member has' : 'members have'} no cell.
             </p>
             <p className="mt-0.5 text-muted-foreground">
-              Nobody is responsible for marking them, so they will appear absent every week. Assign
-              them from the member list.
+              They sit outside every cell, so nobody is watching for them and they appear absent
+              every week. Assign them from the member list.
             </p>
           </div>
         </div>
@@ -380,7 +377,7 @@ function CreateDialog({
             <DialogTitle>New {label}</DialogTitle>
             <DialogDescription>
               {type === 'cell'
-                ? 'A cell is responsible for marking its members present each service.'
+                ? 'A cell is how attendance is grouped and followed up. Registration still marks people present.'
                 : `A ${label} groups people together for reports and messaging. It never marks attendance.`}
             </DialogDescription>
           </DialogHeader>
@@ -567,7 +564,7 @@ function ReassignDialog({
           <DialogDescription>
             All {group.memberCount.toLocaleString()}{' '}
             {group.memberCount === 1 ? 'member' : 'members'} will move to the cell you pick, and
-            that cell’s leader becomes responsible for marking them.
+            will be counted under it in reports from then on.
           </DialogDescription>
         </DialogHeader>
 

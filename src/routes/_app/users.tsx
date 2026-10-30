@@ -28,15 +28,10 @@ import {
 } from '@/components/ui/select'
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, ROLES, type Role } from '@/lib/permissions'
 import { formatPhoneForDisplay } from '@/lib/phone'
-import {
-  MIN_PASSWORD_LENGTH,
-  createUser,
-  resetUserPassword,
-  setUserBanned,
-  setUserRole,
-  usersQueryOptions,
-} from '@/lib/server/users'
-import { sessionQueryOptions } from '@/lib/server/session'
+import { MIN_PASSWORD_LENGTH } from '@/lib/passwords'
+import { usersQueryOptions } from '@/lib/queries/users'
+import { createUser, resetUserPassword, setUserBanned, setUserRole } from '@/lib/server/users'
+import { sessionQueryOptions } from '@/lib/queries/session'
 
 export const Route = createFileRoute('/_app/users')({
   loader: ({ context }) => context.queryClient.query(usersQueryOptions),

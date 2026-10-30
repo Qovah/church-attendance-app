@@ -7,17 +7,9 @@
  */
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import {
-  BarChart3,
-  Cake,
-  ChevronRight,
-  ClipboardList,
-  HeartPulse,
-  Network,
-  UserMinus,
-} from 'lucide-react'
-import { servicesQueryOptions } from '@/lib/server/attendance'
-import { watchlistQueryOptions } from '@/lib/server/reports'
+import { BarChart3, Cake, ChevronRight, ClipboardList, Network, UserMinus } from 'lucide-react'
+import { servicesQueryOptions } from '@/lib/queries/attendance'
+import { watchlistQueryOptions } from '@/lib/queries/reports'
 
 export const Route = createFileRoute('/_app/reports/')({
   loader: async ({ context }) => {
@@ -111,19 +103,7 @@ function ReportsIndexPage() {
           blurb="Which cells need pastoral help."
         />
 
-        <ReportCard
-          to="/reports/birthdays"
-          icon={Cake}
-          title="Birthdays by month"
-          blurb="Replaces the twelve spreadsheet tabs."
-        />
-
-        <ReportCard
-          to="/dashboard"
-          icon={HeartPulse}
-          title="Roster health"
-          blurb="Missing phones, unassigned members, pending duplicates."
-        />
+        <ReportCard to="/reports/birthdays" icon={Cake} title="Birthdays by month" />
       </div>
     </div>
   )
@@ -139,7 +119,8 @@ function ReportCard({
   to: string
   icon: typeof BarChart3
   title: string
-  blurb: string
+  /** Optional: some cards say everything they need to in the title. */
+  blurb?: string
   emphasis?: boolean
 }) {
   return (
@@ -154,7 +135,7 @@ function ReportCard({
       />
       <span className="min-w-0 flex-1">
         <span className="block font-medium">{title}</span>
-        <span className="mt-0.5 block text-sm text-muted-foreground">{blurb}</span>
+        {blurb ? <span className="mt-0.5 block text-sm text-muted-foreground">{blurb}</span> : null}
       </span>
       <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
     </Link>

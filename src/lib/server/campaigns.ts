@@ -29,11 +29,10 @@
  * expects.
  */
 import { createServerFn } from '@tanstack/react-start'
-import { and, desc, eq, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import {
-  auditLog,
   groups,
   members,
   savedSegments,
@@ -52,7 +51,9 @@ import {
   resolveSegment,
   segmentDefinitionSchema,
 } from '@/lib/server/segment-engine'
+import { recordAudit } from '@/lib/server/audit'
 import { requireCapability } from '@/lib/server/middleware'
+import { byName } from '@/lib/server/roster-filters'
 
 /* ------------------------------------------------------------------ */
 /* Provider status                                                     */
@@ -166,7 +167,7 @@ export const createCampaign = createServerFn({ method: 'POST' })
       }
     }
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'sms.campaign.drafted',
       entityType: 'sms_campaign',
@@ -448,7 +449,7 @@ export const sendCampaign = createServerFn({ method: 'POST' })
         })
         .where(eq(smsCampaigns.id, data.id))
 
-      await db.insert(auditLog).values({
+      await recordAudit({
         actorUserId: context.user.id,
         action: 'sms.campaign.sent',
         entityType: 'sms_campaign',
@@ -510,84 +511,105 @@ export const reconcileCampaigns = createServerFn({ method: 'POST' })
       .default({ campaignId: null })
       .parse(data ?? {}),
   )
-  .handler(async ({ data }): Promise<{ polled: number; updated: number; errors: string[] }> => {
-    const cutoff = new Date(Date.now() - RECONCILE_AFTER_MINUTES * 60_000)
+  .handler(
+    async ({ data, context }): Promise<{ polled: number; updated: number; errors: string[] }> => {
+      const cutoff = new Date(Date.now() - RECONCILE_AFTER_MINUTES * 60_000)
 
-    /*
-     * One campaign named = a person pressed "Check delivery" and wants an
-     * answer now. No campaign named = the background sweep, which must be
-     * gentle: it only touches batches that are at least an hour old and have
-     * not been polled within the hour.
-     *
-     * The age floor matters. Without it the sweep polls every batch the moment
-     * it is sent, records "pending" — which is all the provider can say that
-     * early — and learns nothing, while making one HTTP call per batch every
-     * time it runs.
-     */
-    const onDemand = Boolean(data.campaignId)
-    const stale = await db
-      .select({ id: smsBatches.id, providerCampaignId: smsBatches.providerCampaignId })
-      .from(smsBatches)
-      .where(
-        and(
-          isNotNull(smsBatches.providerCampaignId),
-          inArray(smsBatches.status, ['sent', 'partial']),
-          data.campaignId ? eq(smsBatches.campaignId, data.campaignId) : undefined,
-          onDemand
-            ? undefined
-            : and(
-                lt(smsBatches.createdAt, cutoff),
-                or(isNull(smsBatches.lastPolledAt), lt(smsBatches.lastPolledAt, cutoff)),
-              ),
-        ),
-      )
-      .limit(50)
+      /*
+       * One campaign named = a person pressed "Check delivery" and wants an
+       * answer now. No campaign named = the background sweep, which must be
+       * gentle: it only touches batches that are at least an hour old and have
+       * not been polled within the hour.
+       *
+       * The age floor matters. Without it the sweep polls every batch the moment
+       * it is sent, records "pending" — which is all the provider can say that
+       * early — and learns nothing, while making one HTTP call per batch every
+       * time it runs.
+       */
+      const onDemand = Boolean(data.campaignId)
+      const stale = await db
+        .select({ id: smsBatches.id, providerCampaignId: smsBatches.providerCampaignId })
+        .from(smsBatches)
+        .where(
+          and(
+            isNotNull(smsBatches.providerCampaignId),
+            inArray(smsBatches.status, ['sent', 'partial']),
+            data.campaignId ? eq(smsBatches.campaignId, data.campaignId) : undefined,
+            onDemand
+              ? undefined
+              : and(
+                  lt(smsBatches.createdAt, cutoff),
+                  or(isNull(smsBatches.lastPolledAt), lt(smsBatches.lastPolledAt, cutoff)),
+                ),
+          ),
+        )
+        .limit(50)
 
-    const provider = getSmsProvider()
-    const errors: string[] = []
-    let updated = 0
+      const provider = getSmsProvider()
+      const errors: string[] = []
+      let updated = 0
 
-    for (const batch of stale) {
-      if (!batch.providerCampaignId) continue
-      const report = await provider.report(batch.providerCampaignId)
+      for (const batch of stale) {
+        if (!batch.providerCampaignId) continue
+        const report = await provider.report(batch.providerCampaignId)
 
-      if (!report.ok) {
-        errors.push(report.error)
+        if (!report.ok) {
+          errors.push(report.error)
+          await db
+            .update(smsBatches)
+            .set({ lastPolledAt: new Date(), error: report.error })
+            .where(eq(smsBatches.id, batch.id))
+          continue
+        }
+
+        const { total, delivered, pending, failed } = report.summary
+        /*
+         * Only settle a batch once nothing is pending. A batch with deliveries
+         * still in flight stays `sent` so the next run picks it up again —
+         * recording "partial" early would raise a follow-up for a text that
+         * arrives ten minutes later.
+         */
+        const settled = pending === 0 && total > 0
         await db
           .update(smsBatches)
-          .set({ lastPolledAt: new Date(), error: report.error })
+          .set({
+            summaryTotal: total,
+            summaryDelivered: delivered,
+            summaryPending: pending,
+            summaryFailed: failed,
+            lastPolledAt: new Date(),
+            error: null,
+            ...(settled
+              ? { status: failed > 0 ? ('partial' as const) : ('completed' as const) }
+              : {}),
+          })
           .where(eq(smsBatches.id, batch.id))
-        continue
+
+        updated += 1
       }
 
-      const { total, delivered, pending, failed } = report.summary
       /*
-       * Only settle a batch once nothing is pending. A batch with deliveries
-       * still in flight stays `sent` so the next run picks it up again —
-       * recording "partial" early would raise a follow-up for a text that
-       * arrives ten minutes later.
+       * Audited only when a person asked for it.
+       *
+       * The background sweep runs on a timer against every unsettled batch and
+       * usually changes nothing a human would recognise as an event; logging it
+       * would add rows faster than every other action in the app combined and
+       * bury them. An on-demand "Check delivery" is somebody deciding to go and
+       * ask the provider about a specific campaign, which is worth a row.
        */
-      const settled = pending === 0 && total > 0
-      await db
-        .update(smsBatches)
-        .set({
-          summaryTotal: total,
-          summaryDelivered: delivered,
-          summaryPending: pending,
-          summaryFailed: failed,
-          lastPolledAt: new Date(),
-          error: null,
-          ...(settled
-            ? { status: failed > 0 ? ('partial' as const) : ('completed' as const) }
-            : {}),
+      if (data.campaignId) {
+        await recordAudit({
+          actorUserId: context.user.id,
+          action: 'sms.campaign.reconciled',
+          entityType: 'sms_campaign',
+          entityId: data.campaignId,
+          after: { batchesPolled: stale.length, batchesUpdated: updated },
         })
-        .where(eq(smsBatches.id, batch.id))
+      }
 
-      updated += 1
-    }
-
-    return { polled: stale.length, updated, errors }
-  })
+      return { polled: stale.length, updated, errors }
+    },
+  )
 
 /* ------------------------------------------------------------------ */
 /* History                                                             */
@@ -698,7 +720,7 @@ export const fetchCampaign = createServerFn({ method: 'GET' })
         .from(smsRecipients)
         .innerJoin(members, eq(members.id, smsRecipients.memberId))
         .where(eq(smsRecipients.campaignId, data.id))
-        .orderBy(members.displayName),
+        .orderBy(asc(byName)),
     ])
 
     const parsed = segmentDefinitionSchema.safeParse(segment?.definition ?? {})
@@ -757,24 +779,10 @@ export const fetchCampaign = createServerFn({ method: 'GET' })
     }
   })
 
-export const smsStatusQueryOptions = {
-  queryKey: ['sms-status'] as const,
-  queryFn: () => fetchSmsStatus(),
-}
-
-export const campaignsQueryOptions = {
-  queryKey: ['sms-campaigns'] as const,
-  queryFn: () => fetchCampaigns(),
-}
-
-export const campaignQueryOptions = (id: string) => ({
-  queryKey: ['sms-campaign', id] as const,
-  queryFn: () => fetchCampaign({ data: { id } }),
-})
-
 /*
- * Presentation helpers (status labels, `describeBlockedSend`) deliberately do
- * NOT live here: see src/lib/sms/display.ts. A plain value exported from this
- * module and imported by a component forces the browser to evaluate this file,
- * which imports `db` and breaks hydration app-wide.
+ * Query options and presentation helpers (status labels,
+ * `describeBlockedSend`) deliberately do NOT live here: see
+ * src/lib/queries/campaigns.ts and src/lib/sms/display.ts. A plain value
+ * exported from this module and imported by a component forces the browser to
+ * evaluate this file, which imports `db` and breaks hydration app-wide.
  */

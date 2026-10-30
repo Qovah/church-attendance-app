@@ -106,7 +106,9 @@ will be. Find signal and carry on.
 | Command                                         | Purpose                                          |
 | ----------------------------------------------- | ------------------------------------------------ |
 | `pnpm dev`                                      | Dev server on :3000                              |
-| `pnpm build` / `pnpm start`                     | Production build and serve                       |
+| `pnpm build` / `pnpm start`                     | Production build, then serve it in workerd       |
+| `pnpm deploy`                                   | Build and push to Cloudflare Workers             |
+| `pnpm cf:tail`                                  | Live logs from the deployed Worker               |
 | `pnpm typecheck`                                | `tsc --noEmit`                                   |
 | `pnpm lint` / `pnpm lint:types`                 | oxlint, with type-aware rules                    |
 | `pnpm format`                                   | oxfmt                                            |
@@ -121,6 +123,56 @@ will be. Find signal and carry on.
 | `pnpm check:reports`                            | Report correctness + PDF over real HTTP          |
 | `pnpm check:sms`                                | Segments, sending and resume over real HTTP      |
 | `pnpm auth:set-password <phone-or-email>`       | Set a password from the CLI (bootstrap/recovery) |
+
+## Deploying
+
+Hosting is **Cloudflare Workers**, via Nitro. Nitro is the framework-agnostic
+layer: the host is one `preset` string in `vite.config.ts`, so moving to
+`node-server`, Netlify or Bun is a one-line change rather than a dependency
+swap.
+
+```bash
+pnpm build                      # emits .output/ (Worker + static assets)
+pnpm start                      # run that build locally in the real runtime
+pnpm deploy                     # build, then wrangler deploy
+```
+
+`pnpm start` runs **workerd**, the same engine Cloudflare runs in production,
+and it can still reach `localhost:5432` — so you can exercise the whole app
+against your local database before anything is published. Use it. Several of
+the traps below are invisible in `pnpm dev` and appear only here.
+
+Two pieces of wiring make `pnpm start` work, and both are easy to lose:
+
+- `--env-file "$PWD/.dev.vars"` in the `start` script. Wrangler resolves a
+  relative `--env-file` against the **config** file, which lives in
+  `.output/server/`, not against the working directory — so a plain
+  `--env-file .dev.vars` silently loads nothing and every page 500s with
+  `BETTER_AUTH_SECRET is not set`.
+- `localConnectionString` on the Hyperdrive binding in `wrangler.jsonc`.
+  Without it wrangler refuses to boot at all. It points at local Postgres, so
+  `pnpm start` still exercises workerd against a database you can safely break.
+
+Secrets live in `.dev.vars` locally (same keys as `.env`; both are gitignored)
+and as Worker secrets in production:
+
+```bash
+wrangler secret put DATABASE_URL        # and BETTER_AUTH_SECRET, SIMPLYSEND_*
+```
+
+Deploys go to the **Qovah Technologies** Cloudflare account, pinned as
+`account_id` in `wrangler.jsonc` — the signed-in login can see three accounts,
+and letting Wrangler choose is how the church's app ends up somewhere else.
+
+The database must be reachable from the internet, which `localhost` is not.
+Point `DATABASE_URL` at a hosted Postgres, and prefer putting **Hyperdrive** in
+front of it — a Worker opens a fresh connection per request, so without
+Hyperdrive's pooling every request pays a full TCP + TLS handshake.
+
+> **Before you move the real roster**, note that it is ~1,000 people's names,
+> phone numbers and home addresses, about a third of them minors. Hosting it
+> outside Ghana is a cross-border transfer under the Data Protection Act, not
+> just a deployment choice.
 
 ## Things that will bite you
 
@@ -177,6 +229,29 @@ Collected while building this; most cost real debugging time.
     and set `defaultStyle.font`, or it throws about Roboto. Access policies are
     process-wide, so they are set once at module load in
     `src/lib/server/pdf.ts`.
+15. **TanStack Start has no `target` option.** Its config is parsed by a zod
+    schema that _silently strips_ unknown keys, so `tanstackStart({ target:
+    'node-server' })` type-checks, runs, and does nothing. Deployment is a
+    separate plugin — here `nitroV2Plugin`. Nitro also needs an explicit
+    `compatibilityDate`, or it quietly resolves the **legacy** Cloudflare preset
+    and then cannot resolve `cloudflare:sockets`.
+16. **Never let Wrangler re-bundle Nitro's output** (`no_bundle: true`).
+    Wrangler's esbuild pass applies `keepNames`, rewriting functions as
+    `__name(fn, "x")`. Seroval serialises the SSR stream by _stringifying_
+    functions, so that wrapper lands in the HTML where `__name` is undefined.
+    You get correct HTML, HTTP 200, a silent server, and a **blank white page**.
+    Check with `curl -s localhost:3000/login | grep -c __name` — expect 0.
+17. **A module-scope database pool hangs on Workers.** Isolates are reused but a
+    socket belongs to the request that opened it; reusing one does not throw, it
+    _hangs_, and the runtime kills the request with "your Worker's code had hung
+    and would never generate a response". First requests on a cold isolate
+    succeed, then every route 500s. `src/db/index.ts` scopes a connection per
+    request via `AsyncLocalStorage`; Node still uses one shared pool.
+18. **pdfmake needs two things on Workers**: `__dirname` (declared via a Rollup
+    banner — nitro's `replace` only half-substitutes it) and an explicit
+    `registerStdFonts(...)`, because pdfkit otherwise loads base-14 metrics off
+    a filesystem that does not exist. Both failures return **HTTP 200** with an
+    error payload, so traces read "ok" and only the browser sees it.
 
 ## Layout
 

@@ -29,6 +29,50 @@ import fs from 'node:fs'
 import path from 'node:path'
 import pdfmake from 'pdfmake'
 import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces'
+/**
+ * Makes the base-14 Helvetica metrics available, on runtimes that cannot read
+ * them from disk.
+ *
+ * On Node, pdfkit loads these AFM metrics off its own package directory the
+ * first time a standard font is used, and its Node build does not even export
+ * `registerStdFonts`. On Cloudflare Workers there is no filesystem, so that
+ * lookup never happens and every export dies with
+ * `Standard font "Helvetica-Bold" is not registered. Call registerStdFonts()`.
+ *
+ * Hence the feature test rather than a static import: `pdfkit` resolves to a
+ * different build per runtime, so importing the name unconditionally breaks
+ * Node with "does not provide an export named 'registerStdFonts'" — which is
+ * exactly what it did, and only the report suite caught it.
+ *
+ * Only the four Helvetica faces are registered, matching ALLOWED_FONT_NAMES
+ * below. Courier, Times, Symbol and ZapfDingbats are never referenced and
+ * would be dead weight in the Worker bundle.
+ *
+ * Memoised on the promise so concurrent report requests register once.
+ */
+let stdFontsReady: Promise<void> | null = null
+
+function ensureStdFonts(): Promise<void> {
+  stdFontsReady ??= (async () => {
+    const pdfkit = (await import('pdfkit')) as unknown as {
+      registerStdFonts?: (...fonts: unknown[]) => void
+    }
+
+    // Node: pdfkit reads the metrics from its own package. Nothing to do.
+    if (typeof pdfkit.registerStdFonts !== 'function') return
+
+    const faces = await Promise.all([
+      import('pdfkit/standard-fonts/Helvetica'),
+      import('pdfkit/standard-fonts/HelveticaBold'),
+      import('pdfkit/standard-fonts/HelveticaOblique'),
+      import('pdfkit/standard-fonts/HelveticaBoldOblique'),
+    ])
+
+    pdfkit.registerStdFonts(...faces.map((face) => face.default))
+  })()
+
+  return stdFontsReady
+}
 
 /*
  * The access policies are a PROCESS-WIDE singleton, so they are set here at
@@ -102,6 +146,9 @@ const RULE = '#e5e7eb'
 const BRAND = '#c00000'
 
 export async function renderTablePdf(spec: TableReportSpec): Promise<Buffer> {
+  // Must happen before pdfmake resolves a font name, or Workers throws.
+  await ensureStdFonts()
+
   const generatedAt = new Date().toLocaleString('en-GB', {
     dateStyle: 'full',
     timeStyle: 'short',

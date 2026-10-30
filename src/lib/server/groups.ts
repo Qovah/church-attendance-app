@@ -17,22 +17,12 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, asc, count, eq, isNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { auditLog, groupMembers, groups, members, user as userTable } from '@/db/schema'
+import { groupMembers, groups, members, user as userTable } from '@/db/schema'
+import { GROUP_TYPES, GROUP_TYPE_LABELS } from '@/lib/groups'
+import type { GroupType } from '@/lib/groups'
+import { recordAudit } from './audit'
 import { requireCapability } from './middleware'
-import { notMerged } from './roster'
-
-export const GROUP_TYPES = ['cell', 'ministry'] as const
-export type GroupType = (typeof GROUP_TYPES)[number]
-
-export const GROUP_TYPE_LABELS: Record<GroupType, string> = {
-  cell: 'Cell',
-  ministry: 'Ministry',
-}
-
-export const GROUP_TYPE_PLURALS: Record<GroupType, string> = {
-  cell: 'Cells',
-  ministry: 'Ministries',
-}
+import { notMerged } from './roster-filters'
 
 export type GroupRow = {
   id: string
@@ -167,7 +157,7 @@ export const createGroup = createServerFn({ method: 'POST' })
 
     if (!created) throw new Error('Could not create that group.')
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'group.created',
       entityType: 'group',
@@ -230,7 +220,7 @@ export const updateGroup = createServerFn({ method: 'POST' })
       })
       .where(eq(groups.id, data.id))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'group.updated',
       entityType: 'group',
@@ -293,7 +283,7 @@ export const setGroupActive = createServerFn({ method: 'POST' })
       .set({ isActive: data.isActive, updatedAt: new Date() })
       .where(eq(groups.id, data.id))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: data.isActive ? 'group.restored' : 'group.archived',
       entityType: 'group',
@@ -356,7 +346,7 @@ export const deleteGroup = createServerFn({ method: 'POST' })
 
     await db.delete(groups).where(eq(groups.id, data.id))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'group.deleted',
       entityType: 'group',
@@ -404,7 +394,7 @@ export const reassignCellMembers = createServerFn({ method: 'POST' })
       .where(and(eq(members.primaryCellId, data.fromGroupId), notMerged))
       .returning({ id: members.id })
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'group.members_reassigned',
       entityType: 'group',
@@ -415,8 +405,3 @@ export const reassignCellMembers = createServerFn({ method: 'POST' })
 
     return { ok: true as const, moved: moved.length, toName: to.name }
   })
-
-export const groupsQueryOptions = {
-  queryKey: ['groups'] as const,
-  queryFn: () => fetchGroups(),
-}

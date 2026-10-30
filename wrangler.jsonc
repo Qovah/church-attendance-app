@@ -1,0 +1,216 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ghlc-attendance",
+
+  /*
+   * Qovah Technologies. Pinned deliberately: the signed-in Cloudflare login can
+   * see three accounts, and with more than one available Wrangler will either
+   * prompt or pick for you — which in CI, or in a hurry, means deploying the
+   * church's app to the wrong account. This is not a secret; account IDs are
+   * identifiers, not credentials.
+   *
+   * Override for a one-off without editing this file:
+   *   CLOUDFLARE_ACCOUNT_ID=... pnpm deploy
+   */
+  "account_id": "86ca482ea79df400f44531881f6326e3",
+
+  /*
+   * Deliberately minimal. Nitro's `cloudflare-module` preset reads this file
+   * at build time, merges it, and writes the real config to
+   * `.output/server/wrangler.json` — filling in `main` and the `assets`
+   * directory from its own output paths. Setting either of those here does
+   * not work: Nitro overrides them and logs "is overridden and will be
+   * ignored". So this file is for identity, compatibility and bindings only.
+   *
+   * compatibility_date must stay >= 2025-04-01 for
+   * `nodejs_compat_populate_process_env`, which is what lets
+   * `process.env.BETTER_AUTH_SECRET` and friends resolve from Worker secrets
+   * instead of being undefined. Nitro's preset would otherwise default this to
+   * 2024-09-19, which is too old. Don't lower it.
+   *
+   * `nodejs_compat` is implied at this date, but is listed explicitly because
+   * `pg` needs node:net / node:tls / node:crypto, and that should be obvious to
+   * anyone reading this file before changing the flag.
+   */
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  /*
+   * Do not let Wrangler re-bundle. Nitro has already produced a complete ESM
+   * bundle; running it through Wrangler's esbuild pass a second time is not
+   * merely redundant, it breaks the app.
+   *
+   * That second pass applies esbuild's `keepNames`, rewriting every function as
+   * `__name(fn, "originalName")` and defining `__name` inside the Worker's own
+   * module scope. Seroval serialises the SSR stream to the browser by
+   * *stringifying* its functions, so that wrapper text gets copied verbatim
+   * into the HTML — where `__name` does not exist. The inline payload script
+   * throws `ReferenceError: __name is not defined`, the router manifest is
+   * never assigned, and React removes the server-rendered markup it had just
+   * been given.
+   *
+   * The symptom is nasty: correct HTML on the wire, HTTP 200, nothing in the
+   * server logs, and a blank white page. Verify with
+   *   curl -s localhost:3000/login | grep -c __name     # expect 0
+   * Nitro's own output contains no `__name` at all, which is how we know the
+   * second pass is responsible.
+   *
+   * `find_additional_modules` + `rules` are what make this work: with bundling
+   * off, Wrangler must be told to upload Nitro's chunks/ files as ES modules
+   * rather than only the entry point.
+   */
+  "no_bundle": true,
+  "find_additional_modules": true,
+  "rules": [{ "type": "ESModule", "globs": ["**/*.mjs", "**/*.js"] }],
+
+  /*
+   * Hyperdrive: a warm Postgres connection pool living in Cloudflare's network,
+   * in front of the Neon database in Frankfurt.
+   *
+   * This is a latency fix, and a large one. A Worker isolate is reused across
+   * requests but its sockets are not, so the app opens a fresh connection per
+   * request (see src/db/index.ts for why it must). Against Neon directly that
+   * cost a measured ~800ms of TCP and TLS handshake on *every* server function
+   * call — a 1 KB response took 1.4s. Hyperdrive keeps the pool warm on
+   * Cloudflare's side, so the Worker gets a connection without the handshake.
+   *
+   * The id is a reference to a config stored on the account, not a credential;
+   * the database password lives inside that config, not here. Recreate with:
+   *   npx wrangler hyperdrive create ghlc-neon-eu --connection-string=...
+   * and note it wants Neon's DIRECT endpoint, not the -pooler one — pooling is
+   * the job Hyperdrive is doing.
+   *
+   * A binding is NOT visible on process.env, unlike a secret. That is why
+   * src/db/index.ts reads it from the `cloudflare:workers` env rather than
+   * from process.env.DATABASE_URL, and falls back to the secret when absent.
+   */
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "89e429fba449408da2347b9e1535ac55",
+
+      /*
+       * `wrangler dev` only — ignored on deploy, where the real config above is
+       * used. Without it `pnpm start` refuses to boot at all, asking for
+       * CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE, which quietly
+       * broke the one way we have of testing in workerd before shipping
+       * (CLAUDE.md §4).
+       *
+       * Points at the LOCAL database, never Neon: the whole value of `pnpm
+       * start` is exercising the Workers runtime against a database you can
+       * safely break. The password is a placeholder — local Postgres is trust
+       * auth and ignores it — but wrangler rejects a password-less URL, so it
+       * cannot simply be omitted. Nothing here is a credential.
+       */
+      "localConnectionString": "postgresql://nana:local@localhost:5432/ghlc_attendance",
+
+      /*
+       * NOTE — query caching must stay DISABLED on this config. It is not set
+       * here (it lives on the Cloudflare account); set it with:
+       *   npx wrangler hyperdrive update <id> --caching-disabled
+       * and check it with `npx wrangler hyperdrive get <id>`.
+       *
+       * Hyperdrive caches SELECT results for 60s by default, and this app
+       * reads immediately after almost every write. With caching on, closing a
+       * roll succeeded, reported success honestly, and then the refetch was
+       * served a stale read showing the roll still open — so it looked like
+       * the close had silently failed, and corrected itself a minute later.
+       * The same applies to marking a member, editing a record, every mutation.
+       *
+       * Attendance figures get disputed. A read that is a minute behind the
+       * write is worse than a slow one.
+       */
+    },
+  ],
+
+  /*
+   * Non-secret configuration. Deliberately here rather than as Worker secrets:
+   * these are endpoints and switches, not credentials, and having them in the
+   * diff means a change to how the app behaves in production is reviewable.
+   *
+   * The actual secrets — DATABASE_URL, BETTER_AUTH_SECRET,
+   * SIMPLYSEND_WEBHOOK_SECRET — are set with `wrangler secret put` and are
+   * never in this repo. List them with:
+   *   npx wrangler secret list --name ghlc-attendance
+   */
+  "vars": {
+    /*
+     * Better Auth builds callback and cookie URLs from this, so it must match
+     * the origin the browser actually used or login silently fails. Change it
+     * in the same commit as any custom domain, and redeploy — unlike a secret,
+     * a var only takes effect on deploy.
+     */
+    "BETTER_AUTH_URL": "https://ghlc-attendance.qovah.workers.dev",
+
+    /* SimplySend's API host. Public endpoint; the key is the secret. */
+    "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
+
+    /*
+     * No SMS leaves the Worker while this is "true" — OTP codes are written to
+     * the log instead (`pnpm cf:tail`).
+     *
+     * It is "true" deliberately, not by omission: SIMPLYSEND_API_KEY,
+     * SIMPLYSEND_ANON_KEY and SIMPLYSEND_SENDER_ID are all still empty, and the
+     * Sender ID is not yet approved by SimplySend. With real credentials absent
+     * the code falls back to dry-run anyway, so this only makes the intent
+     * explicit — and makes it impossible to start texting ~1,000 real people
+     * the moment a key is added, without someone also flipping this.
+     *
+     * Flip to "false" only once `smsProviderStatus()` reports configured, which
+     * the admin UI shows. Then test with ONE phone you own before any campaign.
+     */
+    "SMS_DRY_RUN": "true",
+  },
+
+  "observability": {
+    "enabled": true,
+  },
+
+  /*
+   * Preview deployments — what Cloudflare Workers Builds runs for any branch
+   * that is not the production one. Without this block the build fails
+   * outright with "Your Wrangler configuration is missing a `previews` block",
+   * so auto-deploy of a branch does nothing until it exists.
+   *
+   * Everything here is deliberately NOT production:
+   *
+   * - A SEPARATE Hyperdrive, pointed at a separate Neon branch. A preview is
+   *   built from whatever is on a feature branch, and the code on a feature
+   *   branch is by definition not trusted yet. Sharing the production binding
+   *   would let a half-finished commit close rolls, edit members or delete a
+   *   cell in the live roster. The Neon branch is copy-on-write, so previews
+   *   still behave against realistic data — and it holds a copy of real member
+   *   records, so it is not a dumping ground either.
+   *
+   * - SMS_DRY_RUN pinned "true", and not merely inherited. If production ever
+   *   flips to live sending, previews must not follow: a preview URL is the
+   *   last place that should be able to text a thousand people. This is the
+   *   setting that costs real money and reaches real phones, so it is pinned
+   *   in both places rather than defaulted in one.
+   *
+   * CAVEAT worth knowing: secrets are not per-preview, so a preview sees the
+   * production DATABASE_URL. src/db/index.ts prefers the Hyperdrive binding
+   * and only falls back to that secret, so in practice previews use the
+   * preview branch — but if Hyperdrive resolution ever failed, a preview would
+   * quietly land on the production database instead of failing loudly. If that
+   * matters more than uptime later, make the fallback conditional.
+   *
+   * - BETTER_AUTH_URL is left to the preview's own origin at runtime. A
+   *   preview gets a generated hostname that cannot be known here, and
+   *   hard-coding the production URL would send every preview sign-in to
+   *   production's cookie domain and silently fail to log anyone in.
+   */
+  "previews": {
+    "vars": {
+      "BETTER_AUTH_URL": "",
+      "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
+      "SMS_DRY_RUN": "true",
+    },
+    "hyperdrive": [
+      {
+        "binding": "HYPERDRIVE",
+        "id": "230383731bcf45b58d91f37233d746fd",
+      },
+    ],
+  },
+}
