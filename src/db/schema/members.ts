@@ -12,6 +12,8 @@ import {
 } from 'drizzle-orm/pg-core'
 import { user } from './auth'
 import {
+  educationLevelEnum,
+  employmentStatusEnum,
   genderEnum,
   maritalStatusEnum,
   memberSourceEnum,
@@ -74,6 +76,33 @@ export const members = pgTable(
     birthDate: date('birth_date'),
 
     maritalStatus: maritalStatusEnum('marital_status'),
+
+    /**
+     * Employment and education — the registration form's second section,
+     * which never made it into the app, so every one of these is empty for
+     * the ~1,000 imported records.
+     *
+     * The three free-text fields are branch-specific in the form: a job title
+     * and industry are asked of the employed, a business description of the
+     * self-employed, and skills of the unemployed. They are kept as separate
+     * columns rather than one "occupation" blob because they answer different
+     * questions — "who works in healthcare" and "who can do plumbing" are
+     * both things a church gets asked, and one merged field answers neither.
+     *
+     * Free text, not enums: the form's own examples ("Construction, car
+     * repairs, sewing, fashion, civil engineering, banking") are not a list
+     * anybody could finish, and a wrong-but-tidy dropdown would lose the
+     * detail that makes the answer useful.
+     */
+    employmentStatus: employmentStatusEnum('employment_status'),
+    educationLevel: educationLevelEnum('education_level'),
+    /** Employed: their role, and the industry they work in. */
+    jobTitle: text('job_title'),
+    industry: text('industry'),
+    /** Self-employed: the business or service they run. */
+    businessType: text('business_type'),
+    /** Unemployed: what they can do, and would like to work with. */
+    skills: text('skills'),
 
     /**
      * The age bracket as reported at signup, stored verbatim (e.g. '13 to 19').

@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { DELIVERY_DESCRIPTIONS, DELIVERY_LABELS, type DeliveryChannel } from '@/lib/delivery'
+import { educationLabel, employmentLabel } from '@/lib/employment'
 import { isRecordGone } from '@/lib/errors'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { formatServiceDate } from '@/lib/dates'
@@ -86,6 +87,12 @@ function MemberDetailPage() {
     ministryIds: member.ministries.map((m) => m.id),
     phone: member.phoneE164,
     email: member.email,
+    employmentStatus: member.employmentStatus as MemberFormValues['employmentStatus'],
+    educationLevel: member.educationLevel as MemberFormValues['educationLevel'],
+    jobTitle: member.jobTitle,
+    industry: member.industry,
+    businessType: member.businessType,
+    skills: member.skills,
     residentialAddress: member.residentialAddress,
     notes: member.notes,
   }
@@ -142,15 +149,28 @@ function MemberDetailPage() {
           <Row label="Gender" value={member.gender} />
           <Row label="Marital status" value={member.maritalStatus} />
           <Row
+            label="Date of birth"
+            value={member.birthDate ? formatServiceDate(member.birthDate) : null}
+          />
+          <Row
             label="Birth month"
             value={member.birthMonth ? (MONTHS[member.birthMonth - 1] ?? null) : null}
           />
           {/*
            * The age bracket is shown exactly as it was reported and never
            * turned into an age: the brackets overlap between form versions,
-           * and a bracket rots as the person ages.
+           * and a bracket rots as the person ages. Kept visible but no longer
+           * collected — a date of birth answers the same question properly —
+           * so it is only here for the ~1,000 records that have one.
            */}
           <Row label="Age group (as reported)" value={member.ageGroupReported} />
+
+          <Row label="Employment" value={employmentLabel(member.employmentStatus)} />
+          <Row label="Level of education" value={educationLabel(member.educationLevel)} />
+          <Row label="Job title" value={member.jobTitle} />
+          <Row label="Industry" value={member.industry} />
+          <Row label="Business or services" value={member.businessType} />
+          <Row label="Skills" value={member.skills} />
           {list.canSeeContacts ? (
             <Row
               label="Phone"

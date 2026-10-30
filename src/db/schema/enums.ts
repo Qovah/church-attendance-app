@@ -46,6 +46,44 @@ export const memberSourceEnum = pgEnum('member_source', [
  * "youth" is a query over the age column (§4.5), not a list a human has to
  * remember to update as people have birthdays.
  */
+/**
+ * What somebody does with their days — the old registration form's second
+ * section, which the app never captured.
+ *
+ * `other` is kept even though it carries no information, because the form
+ * offered it and roughly nobody's life fits four boxes. It is the honest
+ * answer for a pensioner, a full-time carer or somebody between things, and
+ * dropping it would push those people into `unemployed`, which is both wrong
+ * and the one value that triggers a skills follow-up.
+ */
+export const employmentStatusEnum = pgEnum('employment_status', [
+  'student',
+  'employed',
+  'self_employed',
+  'unemployed',
+  'other',
+])
+
+/**
+ * Highest level of education reached, in the Ghanaian system.
+ *
+ * Stored as the form's own ladder rather than normalised to an international
+ * scale: JHS and SHS are what people will say, and a mapping to "lower
+ * secondary" would make every value a translation nobody asked for. Ordered
+ * low to high so a report can sort on it later without a lookup table.
+ */
+export const educationLevelEnum = pgEnum('education_level', [
+  'primary',
+  'jhs',
+  'shs',
+  'diploma',
+  'hnd',
+  'professional',
+  'degree',
+  'masters',
+  'phd',
+])
+
 export const groupTypeEnum = pgEnum('group_type', ['cell', 'ministry'])
 
 export const groupMemberRoleEnum = pgEnum('group_member_role', ['member', 'leader', 'assistant'])

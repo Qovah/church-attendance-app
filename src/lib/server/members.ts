@@ -22,6 +22,13 @@ import { and, asc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { groupMembers, groups, members } from '@/db/schema'
+import {
+  EDUCATION_LEVELS,
+  EMPLOYMENT_STATUSES,
+  type EducationLevel,
+  type EmploymentStatus,
+  followUpFor,
+} from '@/lib/employment'
 import { can, canAny } from '@/lib/permissions'
 import { parseGhanaPhone } from '@/lib/phone'
 import { recordAudit } from './audit'
@@ -164,6 +171,12 @@ export type MemberDetail = MemberListRow & {
   /** Overlapping ministry membership, unlike the single owning cell. */
   ministries: { id: string; name: string }[]
   birthDate: string | null
+  employmentStatus: string | null
+  educationLevel: string | null
+  jobTitle: string | null
+  industry: string | null
+  businessType: string | null
+  skills: string | null
   givenName: string | null
   familyName: string | null
   whatsappE164: string | null
@@ -212,6 +225,12 @@ export const fetchMember = createServerFn({ method: 'GET' })
         ageGroupReported: members.ageGroupReported,
         birthMonth: members.birthMonth,
         birthDate: members.birthDate,
+        employmentStatus: members.employmentStatus,
+        educationLevel: members.educationLevel,
+        jobTitle: members.jobTitle,
+        industry: members.industry,
+        businessType: members.businessType,
+        skills: members.skills,
         cellId: members.primaryCellId,
         cellName: groups.name,
         phoneE164: members.phoneE164,
@@ -364,7 +383,50 @@ const updateMemberInput = z.object({
   ),
   residentialAddress: z.string().trim().max(300).nullable(),
   notes: z.string().trim().max(2000).nullable(),
+
+  /*
+   * Employment and education. The follow-up fields are free text because the
+   * form's own examples are not a list anybody could finish, and they are
+   * cleared server-side to match the status rather than trusted from the
+   * client — see `clearFollowUps` below.
+   */
+  employmentStatus: z.enum(EMPLOYMENT_STATUSES).nullable().default(null),
+  educationLevel: z.enum(EDUCATION_LEVELS).nullable().default(null),
+  jobTitle: z.string().trim().max(120).nullable().default(null),
+  industry: z.string().trim().max(120).nullable().default(null),
+  businessType: z.string().trim().max(200).nullable().default(null),
+  skills: z.string().trim().max(500).nullable().default(null),
 })
+
+/**
+ * Keep the branch fields consistent with the status, server-side.
+ *
+ * The form already hides what does not apply, but the form is not the only
+ * caller: every server function is a publicly POST-able endpoint. Without
+ * this, a request could store a job title against a student, and nothing
+ * downstream would ever notice — the field simply would not be displayed, so
+ * the record would be quietly wrong for as long as it existed.
+ */
+function clearFollowUps<
+  T extends {
+    employmentStatus: EmploymentStatus | null
+    educationLevel: EducationLevel | null
+    jobTitle: string | null
+    industry: string | null
+    businessType: string | null
+    skills: string | null
+  },
+>(data: T) {
+  const keep = followUpFor(data.employmentStatus)
+  return {
+    employmentStatus: data.employmentStatus,
+    educationLevel: keep.education ? data.educationLevel : null,
+    jobTitle: keep.job ? data.jobTitle : null,
+    industry: keep.job ? data.industry : null,
+    businessType: keep.business ? data.businessType : null,
+    skills: keep.skills ? data.skills : null,
+  }
+}
 
 export const updateMember = createServerFn({ method: 'POST' })
   .middleware([requireCapability('member:write')])
@@ -420,6 +482,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         primaryCellId: data.cellId,
         phoneE164,
         email,
+        ...clearFollowUps(data),
         residentialAddress: data.residentialAddress,
         notes: data.notes,
         updatedAt: new Date(),
@@ -444,6 +507,12 @@ export const updateMember = createServerFn({ method: 'POST' })
         primaryCellId: existing.primaryCellId,
         phoneE164: existing.phoneE164,
         email: existing.email,
+        employmentStatus: existing.employmentStatus,
+        educationLevel: existing.educationLevel,
+        jobTitle: existing.jobTitle,
+        industry: existing.industry,
+        businessType: existing.businessType,
+        skills: existing.skills,
         residentialAddress: existing.residentialAddress,
       },
       after: {
@@ -458,6 +527,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         ministryIds: appliedMinistries,
         phoneE164,
         email,
+        ...clearFollowUps(data),
         residentialAddress: data.residentialAddress,
       },
     })
@@ -515,6 +585,7 @@ export const createMember = createServerFn({ method: 'POST' })
         primaryCellId: cellId,
         phoneE164,
         email: data.email?.toLowerCase() ?? null,
+        ...clearFollowUps(data),
         phoneRaw: data.phone ?? null,
         residentialAddress: data.residentialAddress,
         notes: data.notes,
