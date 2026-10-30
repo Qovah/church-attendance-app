@@ -33,7 +33,19 @@ export function isSyntheticEmail(email: string): boolean {
 
 export const auth = betterAuth({
   secret,
-  baseURL: process.env.BETTER_AUTH_URL ?? 'http://localhost:3000',
+  /*
+   * `||`, not `??`: an empty string must fall through too. Cloudflare preview
+   * deployments get a generated hostname that cannot be known at build time,
+   * so wrangler.jsonc sets BETTER_AUTH_URL to "" there and Better Auth infers
+   * the origin from the request instead. With `??` the empty string would win
+   * and every preview sign-in would fail against a baseURL of "".
+   *
+   * Inference is only acceptable because it is scoped to previews: the origin
+   * comes from the Host header, which a caller controls. Production and local
+   * dev both set the variable explicitly, and production must keep doing so —
+   * it is what pins the cookie domain and the callback URLs.
+   */
+  baseURL: process.env.BETTER_AUTH_URL || undefined,
 
   database: drizzleAdapter(db, {
     provider: 'pg',

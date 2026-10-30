@@ -103,6 +103,23 @@
        * cannot simply be omitted. Nothing here is a credential.
        */
       "localConnectionString": "postgresql://nana:local@localhost:5432/ghlc_attendance",
+
+      /*
+       * NOTE — query caching must stay DISABLED on this config. It is not set
+       * here (it lives on the Cloudflare account); set it with:
+       *   npx wrangler hyperdrive update <id> --caching-disabled
+       * and check it with `npx wrangler hyperdrive get <id>`.
+       *
+       * Hyperdrive caches SELECT results for 60s by default, and this app
+       * reads immediately after almost every write. With caching on, closing a
+       * roll succeeded, reported success honestly, and then the refetch was
+       * served a stale read showing the roll still open — so it looked like
+       * the close had silently failed, and corrected itself a minute later.
+       * The same applies to marking a member, editing a record, every mutation.
+       *
+       * Attendance figures get disputed. A read that is a minute behind the
+       * write is worse than a slow one.
+       */
     },
   ],
 
@@ -147,5 +164,53 @@
 
   "observability": {
     "enabled": true,
+  },
+
+  /*
+   * Preview deployments — what Cloudflare Workers Builds runs for any branch
+   * that is not the production one. Without this block the build fails
+   * outright with "Your Wrangler configuration is missing a `previews` block",
+   * so auto-deploy of a branch does nothing until it exists.
+   *
+   * Everything here is deliberately NOT production:
+   *
+   * - A SEPARATE Hyperdrive, pointed at a separate Neon branch. A preview is
+   *   built from whatever is on a feature branch, and the code on a feature
+   *   branch is by definition not trusted yet. Sharing the production binding
+   *   would let a half-finished commit close rolls, edit members or delete a
+   *   cell in the live roster. The Neon branch is copy-on-write, so previews
+   *   still behave against realistic data — and it holds a copy of real member
+   *   records, so it is not a dumping ground either.
+   *
+   * - SMS_DRY_RUN pinned "true", and not merely inherited. If production ever
+   *   flips to live sending, previews must not follow: a preview URL is the
+   *   last place that should be able to text a thousand people. This is the
+   *   setting that costs real money and reaches real phones, so it is pinned
+   *   in both places rather than defaulted in one.
+   *
+   * CAVEAT worth knowing: secrets are not per-preview, so a preview sees the
+   * production DATABASE_URL. src/db/index.ts prefers the Hyperdrive binding
+   * and only falls back to that secret, so in practice previews use the
+   * preview branch — but if Hyperdrive resolution ever failed, a preview would
+   * quietly land on the production database instead of failing loudly. If that
+   * matters more than uptime later, make the fallback conditional.
+   *
+   * - BETTER_AUTH_URL is left to the preview's own origin at runtime. A
+   *   preview gets a generated hostname that cannot be known here, and
+   *   hard-coding the production URL would send every preview sign-in to
+   *   production's cookie domain and silently fail to log anyone in.
+   */
+  "previews": {
+    "vars": {
+      "BETTER_AUTH_URL": "",
+      "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
+      "SMS_DRY_RUN": "true",
+    },
+    "hyperdrive": [
+      {
+        "binding": "HYPERDRIVE",
+        "id": "230383731bcf45b58d91f37233d746fd",
+      },
+    ],
   },
 }
