@@ -22,7 +22,7 @@
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from '@/db'
 import { attendance, groups, members, serviceTypes, services } from '@/db/schema'
-import { can } from '@/lib/permissions'
+import { type PermissionSet, can } from '@/lib/permission-catalog'
 import { notMerged } from '@/lib/server/roster-filters'
 import { readSetting } from '@/lib/server/settings'
 
@@ -62,10 +62,9 @@ export type WatchlistPayload = {
 }
 
 export async function watchlistData(
-  role: string,
+  permissions: PermissionSet,
   data: { threshold: number | null },
 ): Promise<WatchlistPayload> {
-  const context = { user: { role } }
   {
     const threshold =
       data.threshold ?? (await readSetting<number>('absence.consecutiveThreshold', 3))
@@ -94,7 +93,7 @@ export async function watchlistData(
         anySundayCounts,
         occasionsConsidered: 0,
         rows: [],
-        canSeeContacts: can(context.user.role, 'member:read:phone'),
+        canSeeContacts: can(permissions, 'members.read.phone'),
       }
     }
 
@@ -179,7 +178,7 @@ export async function watchlistData(
       }
     }
 
-    const canSeeContacts = can(context.user.role, 'member:read:phone')
+    const canSeeContacts = can(permissions, 'members.read.phone')
 
     const ordered = rows.toSorted(
       /*

@@ -202,7 +202,12 @@ export const auth = betterAuth({
     }),
 
     adminPlugin({
-      // Only this role may manage other users; see src/lib/permissions.ts.
+      /*
+       * Better Auth's own admin endpoints gate on this. We do not call them —
+       * user management is our own server functions, authorised against the
+       * `roles` tables — so this is belt-and-braces for a surface we do not
+       * use rather than the app's authorisation model.
+       */
       adminRoles: ['admin'],
       defaultRole: 'group_leader',
     }),

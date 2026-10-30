@@ -16,7 +16,6 @@
  * `check-merge.ts`), and more importantly the rows already in the database
  * spell them this way.
  */
-import { ROLE_LABELS, isRole } from '@/lib/permissions'
 
 export const AUDIT_ENTITY_TYPES = [
   'member',
@@ -38,6 +37,8 @@ export const AUDIT_ENTITY_TYPES = [
   'setting',
   /* One run of the daily birthday job, keyed by the date it ran for. */
   'birthday_run',
+  /* A role, now that roles are editable data rather than code. */
+  'role',
 ] as const
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]
@@ -54,6 +55,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   report_export: 'Report export',
   setting: 'Setting',
   birthday_run: 'Birthday messages',
+  role: 'Role',
 }
 
 export const AUDIT_ACTIONS = [
@@ -118,6 +120,10 @@ export const AUDIT_ACTIONS = [
 
   'settings.updated',
   'birthday.greetings_sent',
+
+  'role.created',
+  'role.updated',
+  'role.deleted',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
@@ -183,6 +189,10 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
 
   'settings.updated': 'Setting changed',
   'birthday.greetings_sent': 'Birthday messages sent',
+
+  'role.created': 'Role created',
+  'role.updated': 'Role permissions changed',
+  'role.deleted': 'Role deleted',
 }
 
 export function auditActionLabel(action: string): string {
@@ -277,6 +287,9 @@ const FIELD_LABELS: Record<string, string> = {
   overCap: 'Held back by the daily cap',
   forced: 'Sent by hand',
   dailyCap: 'Daily cap',
+  permissions: 'Permissions',
+  scope: 'Sees',
+  roles: 'Roles',
   delivery: 'Password sent by',
   deliveryFellBackBecause: 'Shown on screen because',
   serviceTypeId: 'Kind of service',
@@ -324,7 +337,12 @@ function formatValue(key: string, value: unknown): string | null {
   }
   if (typeof value === 'string') {
     if (value === '') return null
-    if (key === 'role') return isRole(value) ? ROLE_LABELS[value] : value
+    /*
+     * Roles used to be four known strings with nice labels. They are editable
+     * rows now, so an audit row records the slug and this renders it as-is —
+     * a lookup would be wrong the moment somebody renamed a role, and the
+     * historical row should keep saying what it said at the time.
+     */
     // A bare uuid tells a reader nothing; a short prefix at least lets them match two rows.
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(value)) return `${value.slice(0, 8)}…`
     return value.length > 80 ? `${value.slice(0, 77)}…` : value

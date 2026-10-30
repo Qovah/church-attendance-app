@@ -66,7 +66,7 @@ const FORBIDDEN_MODULES = [/(^|\/)src\/db\//, /(^|\/)src\/lib\/auth\.ts$/]
  * robust to minification, which renames identifiers but never string literals.
  *
  * Deliberately NOT listed: capability names like `service:manage`. Those come
- * from src/lib/permissions.ts, which is shared on purpose so the nav can hide
+ * from src/lib/permission-catalog.ts, which is shared on purpose so the nav can hide
  * what you cannot use. Hiding a menu item is UX; the server function enforces
  * it regardless.
  */

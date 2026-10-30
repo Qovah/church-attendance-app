@@ -23,6 +23,7 @@ import 'dotenv/config'
 import { eq, like } from 'drizzle-orm'
 import { toJSON } from 'seroval'
 import { db, pool } from '../src/db'
+import { assignRoleBySlug } from './harness-roles'
 import {
   appSettings,
   auditLog,
@@ -144,7 +145,8 @@ async function signIn(role: string) {
     .update(userTable)
     .set({ mustChangePassword: false, phoneNumberVerified: true })
     .where(eq(userTable.id, account.id))
-
+  /* Roles are rows now: the slug above is only a label until it is assigned. */
+  await assignRoleBySlug(account.id, role)
   const signedIn = await fetch(`${BASE}/api/auth/sign-in/phone-number`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

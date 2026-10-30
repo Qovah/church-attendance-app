@@ -32,7 +32,11 @@ export const user = pgTable('user', {
   phoneNumberVerified: boolean('phone_number_verified').notNull().default(false),
 
   /**
-   * One of the role keys in src/lib/permissions.ts. Deliberately `text` rather
+   * LEGACY. Authorisation no longer reads this: roles live in the `roles`
+   * table and a login may hold several (see src/db/schema/roles.ts). It is
+   * kept because Better Auth's admin plugin declares it and years of audit
+   * rows name it, and it is maintained as a denormalised label only — one of
+   * the slugs the user holds, or 'none'. Deliberately `text` rather
    * than a pgEnum: Better Auth's admin plugin writes this column directly, and
    * an enum would reject any value it invents.
    */

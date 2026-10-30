@@ -271,6 +271,23 @@ Collected while building this; most cost real debugging time.
     log visible from the API. Reproduce a CI install with
     `git clone /path/to/repo /tmp/x && cd /tmp/x && pnpm install --frozen-lockfile`.
 
+### If nobody can manage roles any more
+
+No role is protected: an administrator can remove their own ability to edit
+roles, and the app will then correctly refuse to let them put it back. That is
+deliberate (docs/DECISIONS.md §5). The way out needs database credentials:
+
+```bash
+pnpm tsx scripts/grant-role.ts --list                      # what exists
+pnpm tsx scripts/grant-role.ts --phone +233… --role admin   # grant one
+pnpm tsx scripts/grant-role.ts --phone +233… --restore-admin
+```
+
+`--restore-admin` recreates an Administrator role with every permission in the
+catalogue if it has been deleted, tops it back up if it has merely been edited,
+and grants it. It writes an audit row with **no actor**, because nobody did it
+through the app.
+
 ## Layout
 
 ```

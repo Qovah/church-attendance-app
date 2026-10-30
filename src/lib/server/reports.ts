@@ -35,12 +35,12 @@ import { z } from 'zod'
 import { db } from '@/db'
 import { attendance, groups, members, serviceTypes, services, user as userTable } from '@/db/schema'
 import { formatServiceDate } from '@/lib/dates'
-import { can } from '@/lib/permissions'
+import { type PermissionSet, can } from '@/lib/permission-catalog'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { watchlistData } from '@/lib/server/absence'
 import type { WatchlistPayload, WatchlistRow } from '@/lib/server/absence'
 import { recordAudit } from '@/lib/server/audit'
-import { requireCapability } from '@/lib/server/middleware'
+import { requirePermission } from '@/lib/server/middleware'
 import { notMerged, byName } from './roster-filters'
 
 /**
@@ -87,7 +87,7 @@ export type ServiceSummary = {
 const serviceIdInput = z.object({ serviceId: z.string().uuid() })
 
 export const fetchServiceSummary = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:all')])
+  .middleware([requirePermission('reports.read')])
   .validator((data: unknown) => serviceIdInput.parse(data))
   .handler(async ({ data }): Promise<ServiceSummary> => {
     const [service] = await db
@@ -243,8 +243,10 @@ export type AbsenteePayload = {
  * EXACT same code path. A printed attendance record that disagrees with the
  * screen is worse than no printout at all — these get disputed.
  */
-async function absenteeData(role: string, data: { serviceId: string }): Promise<AbsenteePayload> {
-  const context = { user: { role } }
+async function absenteeData(
+  permissions: PermissionSet,
+  data: { serviceId: string },
+): Promise<AbsenteePayload> {
   {
     const [service] = await db
       .select({
@@ -264,7 +266,7 @@ async function absenteeData(role: string, data: { serviceId: string }): Promise<
       )
     }
 
-    const canSeeContacts = can(context.user.role, 'member:read:phone')
+    const canSeeContacts = can(permissions, 'members.read.phone')
 
     const rows = await db
       .select({
@@ -305,9 +307,9 @@ async function absenteeData(role: string, data: { serviceId: string }): Promise<
 }
 
 export const fetchAbsentees = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:all')])
+  .middleware([requirePermission('reports.read')])
   .validator((data: unknown) => serviceIdInput.parse(data))
-  .handler(({ data, context }) => absenteeData(context.user.role, data))
+  .handler(({ data, context }) => absenteeData(context.permissions, data))
 
 /* ------------------------------------------------------------------ */
 /* 3. Consecutive-absence watchlist — the flagging feature             */
@@ -323,9 +325,9 @@ const watchlistInput = z
   .default({ threshold: null })
 
 export const fetchWatchlist = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:all')])
+  .middleware([requirePermission('reports.read')])
   .validator((data: unknown) => watchlistInput.parse(data ?? {}))
-  .handler(({ data, context }) => watchlistData(context.user.role, data))
+  .handler(({ data, context }) => watchlistData(context.permissions, data))
 
 /* ------------------------------------------------------------------ */
 /* 4. Attendance trend                                                 */
@@ -349,7 +351,7 @@ const trendInput = z
   .default({ serviceTypeId: null, limit: 26 })
 
 export const fetchAttendanceTrend = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:all')])
+  .middleware([requirePermission('reports.read')])
   .validator((data: unknown) => trendInput.parse(data ?? {}))
   .handler(
     async ({ data }): Promise<{ points: TrendPoint[]; types: { id: string; name: string }[] }> => {
@@ -404,7 +406,7 @@ export type MemberHistoryEntry = {
 }
 
 export const fetchMemberHistory = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:group')])
+  .middleware([requirePermission('reports.read')])
   .validator((data: unknown) => z.object({ memberId: z.string().uuid() }).parse(data))
   .handler(
     async ({
@@ -488,7 +490,7 @@ const groupComparisonInput = z
   .default({ lastNServices: 8 })
 
 export const fetchGroupComparison = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:all')])
+  .middleware([requirePermission('reports.read')])
   .validator((data: unknown) => groupComparisonInput.parse(data ?? {}))
   .handler(
     async ({ data }): Promise<{ rows: GroupComparisonRow[]; servicesConsidered: number }> => {
@@ -574,7 +576,7 @@ const birthdayInput = z
 
 /** Replaces the twelve hand-maintained spreadsheet tabs. */
 export const fetchBirthdays = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:all')])
+  .middleware([requirePermission('reports.read')])
   .validator((data: unknown) => birthdayInput.parse(data ?? {}))
   .handler(
     async ({
@@ -619,7 +621,7 @@ export const fetchBirthdays = createServerFn({ method: 'GET' })
         return byMonth.find((b) => b.month === i + 1)?.value ?? 0
       })
 
-      const canSeeContacts = can(context.user.role, 'member:read:phone')
+      const canSeeContacts = can(context.permissions, 'members.read.phone')
 
       return {
         month,
@@ -657,11 +659,11 @@ export const fetchBirthdays = createServerFn({ method: 'GET' })
 export type PdfPayload = { filename: string; base64: string; byteLength: number }
 
 export const downloadWatchlistPdf = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('report:read:all')])
+  .middleware([requirePermission('reports.export')])
   .validator((data: unknown) => watchlistInput.parse(data ?? {}))
   .handler(async ({ data, context }): Promise<PdfPayload> => {
     const { renderTablePdf, pdfFilename } = await import('@/lib/server/pdf')
-    const payload = await watchlistData(context.user.role, data)
+    const payload = await watchlistData(context.permissions, data)
 
     const title = 'Absence watchlist'
     const buffer = await renderTablePdf({
@@ -728,11 +730,11 @@ export const downloadWatchlistPdf = createServerFn({ method: 'POST' })
   })
 
 export const downloadAbsenteesPdf = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('report:read:all')])
+  .middleware([requirePermission('reports.export')])
   .validator((data: unknown) => serviceIdInput.parse(data))
   .handler(async ({ data, context }): Promise<PdfPayload> => {
     const { renderTablePdf, pdfFilename } = await import('@/lib/server/pdf')
-    const payload = await absenteeData(context.user.role, data)
+    const payload = await absenteeData(context.permissions, data)
 
     const title = `Absentees — ${payload.serviceLabel}`
     const buffer = await renderTablePdf({
@@ -814,7 +816,7 @@ const missingBirthdaysInput = z
  * list get worked through rather than abandoned.
  */
 export const fetchMissingBirthdays = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:all')])
+  .middleware([requirePermission('reports.read')])
   .validator((data: unknown) => missingBirthdaysInput.parse(data ?? {}))
   .handler(
     async ({
@@ -865,7 +867,7 @@ export const fetchMissingBirthdays = createServerFn({ method: 'GET' })
         db.select({ value: count() }).from(members).where(onRoll),
       ])
 
-      const canSeeContacts = can(context.user.role, 'member:read:phone')
+      const canSeeContacts = can(context.permissions, 'members.read.phone')
 
       return {
         rows: rows.map((r) => ({ ...r, phoneE164: canSeeContacts ? r.phoneE164 : null })),

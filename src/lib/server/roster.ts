@@ -2,7 +2,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, count, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '@/db'
 import { groups, members, mergeCandidates } from '@/db/schema'
-import { requireCapability } from './middleware'
+import { requirePermission } from './middleware'
 /*
  * `notMerged` and `liveMember` live in ./roster-filters, and the React Query
  * options in src/lib/queries/roster.ts: this module must export server
@@ -44,7 +44,7 @@ export type RosterHealth = {
  * maintains is what turns an attendance report into fiction.
  */
 export const fetchRosterHealth = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('report:read:group')])
+  .middleware([requirePermission('reports.read')])
   .handler(async (): Promise<RosterHealth> => {
     const currentMonth = new Date().getMonth() + 1
 

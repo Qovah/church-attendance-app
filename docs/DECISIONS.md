@@ -150,6 +150,62 @@ Notes that follow:
 - `members.email` is deliberately **not unique** — families share addresses.
   Uniqueness lives on `user.email`, where it belongs.
 
+## 5. Roles are data, not code — built
+
+Decided 2026-10-30. Replaces ARCHITECTURE.md §5's four hardcoded roles.
+
+| Question                 | Decision                                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| Granularity              | **Full CRUD matrix per feature** — 47 permissions as `feature.action` across 14 features |
+| Own cell vs whole church | **A scope setting on the role**, not paired permission names                             |
+| The four existing roles  | **Seeded, fully editable, nothing protected** — including Administrator                  |
+| Roles per login          | **Several, and permissions combine** as a union; scope takes the widest                  |
+
+Notes that follow:
+
+- `roles.update` is effectively full control of the app: anybody holding it
+  can grant themselves anything, including on a role they already hold. That
+  is inherent to letting administrators define roles, so the roles screen says
+  so next to the checkbox rather than pretending otherwise.
+- Nothing is protected, by explicit choice. An administrator can remove their
+  own access and the app will then correctly refuse to let them restore it.
+  Recovery is `pnpm tsx scripts/grant-role.ts --phone … --restore-admin`,
+  which needs database credentials — the right bar for that operation. The
+  screen warns about this before it happens.
+- A permission is a **plain string**, not a foreign key. The set is defined by
+  the code that enforces it, not by rows an administrator can add, so a grant
+  naming a permission the code no longer has is ignored rather than dangling.
+- There is **no granted/denied tri-state**. Roles combine as a union, so a
+  deny on one role would have no coherent meaning against a grant on another.
+- Scope is the **widest** across roles held: adding a role must never take
+  access away.
+- Role assignment and role editing both send the **complete set**, not a
+  delta, so two administrators editing at once cannot interleave into a
+  combination neither of them chose.
+- Deleting a role that people hold is **refused**, with a count. Cascading the
+  assignments away would silently reduce what its holders can do, which on a
+  Sunday morning reads as the app breaking rather than as a setting change.
+- `user.role` survives as a denormalised label because Better Auth declares it
+  and years of audit rows name it. It authorises nothing.
+
+### What the translation got wrong, and how it was caught
+
+Translating four hardcoded roles into 47 permissions was the risky part, and
+two mistakes made it past review into migration 0012. Both were caught by the
+check suites, which is the argument for having them:
+
+- The Cell Leader role lost the ability to **open a gathering**. `openService`
+  used to be gated on `attendance:record`, which every role held, so a leader
+  arriving first on a Sunday could start the morning. Fixed in 0013.
+- `service:manage` covered **all** service and service-type operations, but
+  only the read/create/update half was carried onto Pastor and Secretary, and
+  the Cell Leader wrongly gained the ability to list kinds of gathering. Fixed
+  in 0014.
+
+Migrations are append-only here, which is why there are three rather than one
+tidy file: 0012 had already run, and editing a migration that has run makes
+the local, preview and production databases drift apart.
+
 ---
 
 ## Still unanswered
@@ -158,5 +214,7 @@ Notes that follow:
 - What happens to people whose birth date is never collected. They currently
   appear on the month report and never receive a greeting.
 - What should schedule `POST /api/birthdays/run`, and at what hour in Accra.
+- Whether any custom role beyond the seeded four is actually wanted yet, and
+  what it should be allowed to do.
 - Whether a member's email should also be used for anything other than
   delivering a first password. Nothing else sends email today.

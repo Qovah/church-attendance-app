@@ -1,10 +1,9 @@
 import { createServerFn } from '@tanstack/react-start'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { members, user as userTable } from '@/db/schema'
+import { members, roles, user as userTable, userRoles } from '@/db/schema'
 import { auth, syntheticEmailForPhone } from '@/lib/auth'
-import { ROLES, type Role } from '@/lib/permissions'
 import { MIN_PASSWORD_LENGTH } from '@/lib/passwords'
 import { parseGhanaPhone } from '@/lib/phone'
 import {
@@ -18,7 +17,7 @@ import { emailProviderStatus, getEmailProvider } from '@/lib/email'
 import { getSmsProvider, smsProviderStatus } from '@/lib/sms'
 import { recordAudit } from './audit'
 import { readSetting, writeSetting } from './settings'
-import { authedMiddleware, requireCapability } from './middleware'
+import { authedMiddleware, requirePermission } from './middleware'
 
 /**
  * Set (or replace) an account's password.
@@ -67,7 +66,12 @@ async function provisionUser(input: {
    * identifier and nobody can sign in to it.
    */
   phone?: string | undefined
-  role: Role
+  /**
+   * The roles to assign. Ids, not names: roles are editable rows now, so a
+   * caller naming "group_leader" would be asserting something about a slug
+   * that an administrator is free to change.
+   */
+  roleIds: readonly string[]
   email?: string | undefined
   password: string
 }): Promise<{ id: string; phoneE164: string | null; email: string }> {
@@ -113,7 +117,8 @@ async function provisionUser(input: {
       name: input.name,
       email: accountEmail,
       emailVerified: false,
-      role: input.role,
+      /* Denormalised label only; `user_roles` below is what authorises. */
+      role: 'none',
       phoneNumber: phoneE164,
       /*
        * Vouched for by the administrator who typed it, because there is no
@@ -129,6 +134,24 @@ async function provisionUser(input: {
   )
 
   await writePassword(created.id, input.password)
+
+  const assigned =
+    input.roleIds.length > 0
+      ? await db
+          .select({ id: roles.id, slug: roles.slug })
+          .from(roles)
+          .where(inArray(roles.id, [...input.roleIds]))
+      : []
+  if (assigned.length !== input.roleIds.length) {
+    throw new Error('One of those roles no longer exists. Reload and try again.')
+  }
+  if (assigned.length > 0) {
+    await db.insert(userRoles).values(assigned.map((r) => ({ userId: created.id, roleId: r.id })))
+    await db
+      .update(userTable)
+      .set({ role: assigned[0]?.slug ?? 'none' })
+      .where(eq(userTable.id, created.id))
+  }
 
   return { id: created.id, phoneE164, email: accountEmail }
 }
@@ -151,14 +174,13 @@ function generatePassword(): string {
 }
 
 export const fetchUsers = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('user:manage')])
+  .middleware([requirePermission('users.read')])
   .handler(async () => {
     const rows = await db
       .select({
         id: userTable.id,
         name: userTable.name,
         email: userTable.email,
-        role: userTable.role,
         phoneNumber: userTable.phoneNumber,
         phoneNumberVerified: userTable.phoneNumberVerified,
         mustChangePassword: userTable.mustChangePassword,
@@ -168,13 +190,31 @@ export const fetchUsers = createServerFn({ method: 'GET' })
       .from(userTable)
       .orderBy(asc(userTable.name))
 
-    return rows
+    /*
+     * Roles come back as a list per user, not a string. One query for all of
+     * them rather than one per row: this screen shows every login the church
+     * has, and the roles are the point of it.
+     */
+    const assignments = await db
+      .select({ userId: userRoles.userId, roleId: roles.id, name: roles.name })
+      .from(userRoles)
+      .innerJoin(roles, eq(roles.id, userRoles.roleId))
+
+    const byUser = new Map<string, { id: string; name: string }[]>()
+    for (const a of assignments) {
+      const list = byUser.get(a.userId) ?? []
+      list.push({ id: a.roleId, name: a.name })
+      byUser.set(a.userId, list)
+    }
+
+    return rows.map((r) => ({ ...r, roles: byUser.get(r.id) ?? [] }))
   })
 
 const createUserInput = z.object({
   name: z.string().trim().min(2, 'Enter the full name.'),
   phone: z.string().trim().min(9, 'Enter a phone number.'),
-  role: z.enum(ROLES),
+  /** At least one role, or the account can sign in and do nothing at all. */
+  roleIds: z.array(z.string().uuid()).min(1, 'Pick at least one role.').max(20),
   /** Optional: only for staff who actually have an email address. */
   email: z.string().trim().email().optional().or(z.literal('')),
   /**
@@ -201,13 +241,13 @@ const createUserInput = z.object({
  * knowing a credential that keeps working.
  */
 export const createUser = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('user:manage')])
+  .middleware([requirePermission('users.create')])
   .validator((data: unknown) => createUserInput.parse(data))
   .handler(async ({ data, context }) => {
     const created = await provisionUser({
       name: data.name,
       phone: data.phone,
-      role: data.role,
+      roleIds: data.roleIds,
       email: data.email || undefined,
       password: data.password,
     })
@@ -217,7 +257,7 @@ export const createUser = createServerFn({ method: 'POST' })
       action: 'user.created',
       entityType: 'user',
       entityId: created.id,
-      after: { name: data.name, role: data.role, phoneNumber: created.phoneE164 },
+      after: { name: data.name, roles: data.roleIds.length, phoneNumber: created.phoneE164 },
     })
 
     /* The validator requires a phone here, so provisioning always returns one. */
@@ -225,36 +265,85 @@ export const createUser = createServerFn({ method: 'POST' })
       id: created.id,
       name: data.name,
       phoneE164: created.phoneE164 ?? data.phone,
-      role: data.role,
     }
   })
 
-const setRoleInput = z.object({
+const setRolesInput = z.object({
   userId: z.string().min(1),
-  role: z.enum(ROLES),
+  /** The complete set after the change, not a delta. */
+  roleIds: z.array(z.string().uuid()).max(20),
 })
 
-export const setUserRole = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('user:manage')])
-  .validator((data: unknown) => setRoleInput.parse(data))
+/**
+ * Replace the roles a login holds.
+ *
+ * Sent as the whole set rather than add/remove operations, so two
+ * administrators editing the same person cannot interleave into a state
+ * neither chose — the last write is a complete, intentional picture.
+ *
+ * No self-protection, by explicit decision (DECISIONS.md §5): an
+ * administrator may remove their own roles, including the one that let them
+ * get here. The old code refused that. Recovery is
+ * `pnpm tsx scripts/grant-role.ts` with direct database access, which is
+ * documented in the README, because the alternative — a role nobody can edit
+ * — makes "custom roles" partly untrue.
+ */
+export const setUserRoles = createServerFn({ method: 'POST' })
+  .middleware([requirePermission('users.update')])
+  .validator((data: unknown) => setRolesInput.parse(data))
   .handler(async ({ data, context }) => {
     const target = await db.query.user.findFirst({ where: eq(userTable.id, data.userId) })
     if (!target) throw new Error('That user no longer exists.')
 
-    // Guard against an admin removing their own last escape hatch.
-    if (target.id === context.user.id && data.role !== 'admin') {
-      throw new Error('You cannot remove your own administrator role.')
+    const wanted =
+      data.roleIds.length > 0
+        ? await db
+            .select({ id: roles.id, slug: roles.slug, name: roles.name })
+            .from(roles)
+            .where(inArray(roles.id, data.roleIds))
+        : []
+    if (wanted.length !== data.roleIds.length) {
+      throw new Error('One of those roles no longer exists. Reload and try again.')
     }
 
-    await db.update(userTable).set({ role: data.role }).where(eq(userTable.id, data.userId))
+    const before = await db
+      .select({ slug: roles.slug })
+      .from(userRoles)
+      .innerJoin(roles, eq(roles.id, userRoles.roleId))
+      .where(eq(userRoles.userId, data.userId))
+
+    await db.transaction(async (tx) => {
+      await tx.delete(userRoles).where(eq(userRoles.userId, data.userId))
+      if (wanted.length > 0) {
+        await tx.insert(userRoles).values(
+          wanted.map((r) => ({
+            userId: data.userId,
+            roleId: r.id,
+            assignedBy: context.user.id,
+          })),
+        )
+      }
+
+      /*
+       * `user.role` is kept in step as a denormalised label only. Better Auth
+       * declares the column and its admin plugin reads it, and the audit log
+       * has years of rows naming it — but it is no longer what authorises
+       * anything. The first role alphabetically is an arbitrary choice for a
+       * field that now means "one of the roles they hold".
+       */
+      await tx
+        .update(userTable)
+        .set({ role: wanted[0]?.slug ?? 'none' })
+        .where(eq(userTable.id, data.userId))
+    })
 
     await recordAudit({
       actorUserId: context.user.id,
       action: 'user.role_changed',
       entityType: 'user',
       entityId: data.userId,
-      before: { role: target.role },
-      after: { role: data.role },
+      before: { roles: before.map((r) => r.slug) },
+      after: { roles: wanted.map((r) => r.slug) },
     })
 
     return { ok: true as const }
@@ -265,9 +354,8 @@ const setBannedInput = z.object({
   banned: z.boolean(),
 })
 
-/** Deactivate or restore a login. `banned` is our single source of truth. */
 export const setUserBanned = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('user:manage')])
+  .middleware([requirePermission('users.update')])
   .validator((data: unknown) => setBannedInput.parse(data))
   .handler(async ({ data, context }) => {
     if (data.userId === context.user.id) {
@@ -317,7 +405,7 @@ const resetPasswordInput = z.object({
  *    control of another person's account and should never be invisible.
  */
 export const resetUserPassword = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('user:manage')])
+  .middleware([requirePermission('users.update')])
   .validator((data: unknown) => resetPasswordInput.parse(data))
   .handler(async ({ data, context }) => {
     const target = await db.query.user.findFirst({ where: eq(userTable.id, data.userId) })
@@ -409,6 +497,13 @@ const grantAccessInput = z.object({
    * defaulted to a channel here: a default spelled in two places drifts.
    */
   channel: z.enum(DELIVERY_CHANNELS).nullable().default(null),
+  /**
+   * Which roles the new login gets. Empty means "the Cell Leader role", which
+   * is what granting a member access used to hardcode — but that role is now
+   * editable and deletable, so if it is gone the caller is told to choose
+   * rather than silently getting an account that can do nothing.
+   */
+  roleIds: z.array(z.string().uuid()).max(20).default([]),
 })
 
 /**
@@ -475,7 +570,7 @@ function resolveDelivery(args: {
  * that access was granted and how the password travelled, not what it was.
  */
 export const grantMemberAccess = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('user:manage')])
+  .middleware([requirePermission('users.create')])
   .validator((data: unknown) => grantAccessInput.parse(data))
   .handler(async ({ data, context }) => {
     const member = await db.query.members.findFirst({
@@ -521,12 +616,23 @@ export const grantMemberAccess = createServerFn({ method: 'POST' })
       hasEmail: memberEmail !== null,
     })
 
+    let roleIds = data.roleIds
+    if (roleIds.length === 0) {
+      const fallback = await db.query.roles.findFirst({ where: eq(roles.slug, 'group_leader') })
+      if (!fallback) {
+        throw new Error(
+          'Pick a role for this login. The Cell Leader role this used to default to no longer exists.',
+        )
+      }
+      roleIds = [fallback.id]
+    }
+
     const password = generatePassword()
     const created = await provisionUser({
       name: member.displayName,
       phone: member.phoneE164 ?? undefined,
       email: memberEmail ?? undefined,
-      role: 'group_leader',
+      roleIds,
       password,
     })
 
@@ -588,7 +694,7 @@ export const grantMemberAccess = createServerFn({ method: 'POST' })
       entityId: created.id,
       after: {
         name: member.displayName,
-        role: 'group_leader',
+        roles: roleIds.length,
         phoneNumber: created.phoneE164,
         memberId: member.id,
         // How it travelled, and why if it did not. Never the password itself.
@@ -623,7 +729,7 @@ export const grantMemberAccess = createServerFn({ method: 'POST' })
  * choice that silently does nothing, and the UI has to be able to say so.
  */
 export const fetchDeliverySetting = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('user:manage')])
+  .middleware([requirePermission('settings.read')])
   .handler(async () => {
     const saved = await readSetting<DeliveryChannel>(DELIVERY_SETTING_KEY, DELIVERY_DEFAULT)
     const sms = smsProviderStatus()
@@ -638,7 +744,7 @@ export const fetchDeliverySetting = createServerFn({ method: 'GET' })
   })
 
 export const setDeliverySetting = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('user:manage')])
+  .middleware([requirePermission('settings.update')])
   .validator((data: unknown) => z.object({ channel: z.enum(DELIVERY_CHANNELS) }).parse(data))
   .handler(async ({ data, context }) => {
     const before = await readSetting<DeliveryChannel>(DELIVERY_SETTING_KEY, DELIVERY_DEFAULT)

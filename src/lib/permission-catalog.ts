@@ -500,7 +500,11 @@ export const SEEDED_ROLES: {
       'services.read',
       'services.create',
       'services.update',
+      'services.delete',
       'service_types.read',
+      'service_types.create',
+      'service_types.update',
+      'service_types.delete',
       'attendance.read',
       'attendance.create',
       'attendance.update',
@@ -529,7 +533,14 @@ export const SEEDED_ROLES: {
       'members.read.phone',
       'groups.read',
       'services.read',
-      'service_types.read',
+      /*
+       * Cell leaders can open a gathering. Carried over deliberately: under
+       * the old model this was gated on `attendance:record`, which every role
+       * held, so a leader arriving first on a Sunday could start the morning
+       * without an administrator. Dropping it here would have been a silent
+       * behaviour change dressed up as a migration.
+       */
+      'services.create',
       'attendance.read',
       'attendance.create',
       'attendance.delete',
@@ -551,9 +562,11 @@ export const SEEDED_ROLES: {
       'services.read',
       'services.create',
       'services.update',
+      'services.delete',
       'service_types.read',
       'service_types.create',
       'service_types.update',
+      'service_types.delete',
       'attendance.read',
       'attendance.create',
       'attendance.delete',

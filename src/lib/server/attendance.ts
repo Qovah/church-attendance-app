@@ -40,10 +40,11 @@ import {
 } from '@/db/schema'
 import { auth } from '@/lib/auth'
 import type { ServiceCadence } from '@/lib/dates'
-import { can } from '@/lib/permissions'
+import { can } from '@/lib/permission-catalog'
 import { toE164 } from '@/lib/phone'
 import { recordAudit } from '@/lib/server/audit'
-import { authedMiddleware, requireCapability } from '@/lib/server/middleware'
+import { authedMiddleware, requirePermission } from '@/lib/server/middleware'
+import { resolveAccess } from '@/lib/server/role-resolution'
 import { byName } from '@/lib/server/roster-filters'
 
 /** A member is markable unless they have been merged away or are deceased. */
@@ -112,7 +113,7 @@ export type ServiceListRow = {
  * in phase 2 aggregate properly rather than paging through this.
  */
 export const fetchServices = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('attendance:record')])
+  .middleware([requirePermission('services.read')])
   .handler(
     async (): Promise<{
       services: ServiceListRow[]
@@ -192,7 +193,7 @@ const openServiceInput = z.object({
  * instead of a read-then-write race.
  */
 export const openService = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('attendance:record')])
+  .middleware([requirePermission('services.create')])
   .validator((data: unknown) => openServiceInput.parse(data))
   .handler(async ({ data, context }): Promise<{ id: string; created: boolean }> => {
     const type = await db.query.serviceTypes.findFirst({
@@ -259,7 +260,7 @@ const serviceIdInput = z.object({ serviceId: z.string().uuid() })
  * working while the signal drops in and out.
  */
 export const fetchAttendanceSession = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('attendance:record')])
+  .middleware([requirePermission('attendance.read')])
   .validator((data: unknown) => serviceIdInput.parse(data))
   .handler(async ({ data, context }): Promise<AttendanceSession> => {
     const [service] = await db
@@ -336,8 +337,8 @@ export const fetchAttendanceSession = createServerFn({ method: 'GET' })
       })),
       presentCount: roster.reduce((n, r) => n + (r.presentId === null ? 0 : 1), 0),
       cells: cellRows,
-      canAmend: can(context.user.role, 'attendance:amend'),
-      canApprove: can(context.user.role, 'attendance:approve'),
+      canAmend: can(context.permissions, 'attendance.update'),
+      canApprove: can(context.permissions, 'attendance.approve'),
     }
   })
 
@@ -357,7 +358,7 @@ const markInput = z.object({
  * client never has to trust its own optimistic arithmetic after a retry.
  */
 export const markAttendance = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('attendance:record')])
+  .middleware([requirePermission('attendance.create')])
   .validator((data: unknown) => markInput.parse(data))
   .handler(async ({ data, context }): Promise<{ presentCount: number }> => {
     const service = await db.query.services.findFirst({
@@ -384,7 +385,7 @@ export const markAttendance = createServerFn({ method: 'POST' })
      * follow-up SMS may have gone out against it. So it needs the narrower
      * capability, and the message says how to proceed rather than just "no".
      */
-    if (service.rollClosedAt && !can(context.user.role, 'attendance:amend')) {
+    if (service.rollClosedAt && !can(context.permissions, 'attendance.update')) {
       throw new Error(
         'This attendance has been closed. Ask a pastor or an administrator to reopen it.',
       )
@@ -561,7 +562,7 @@ async function writeClose(args: {
  * because only the person at the door knows it.
  */
 export const submitForApproval = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('attendance:record')])
+  .middleware([requirePermission('attendance.create')])
   .validator((data: unknown) => closeInput.parse(data))
   .handler(async ({ data, context }): Promise<{ presentCount: number }> => {
     const service = await db.query.services.findFirst({
@@ -617,7 +618,7 @@ const withdrawInput = z.object({
  * trap.
  */
 export const withdrawClosureRequest = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('attendance:record')])
+  .middleware([requirePermission('attendance.create')])
   .validator((data: unknown) => withdrawInput.parse(data))
   .handler(async ({ data, context }): Promise<{ ok: true }> => {
     const service = await db.query.services.findFirst({
@@ -639,7 +640,7 @@ export const withdrawClosureRequest = createServerFn({ method: 'POST' })
     }
 
     const isSubmitter = service.closureRequestedBy === context.user.id
-    const isApprover = can(context.user.role, 'attendance:approve')
+    const isApprover = can(context.permissions, 'attendance.approve')
     if (!isSubmitter && !isApprover) {
       throw new Error(
         'Only the person who submitted this, or an approver, can take it out of the queue.',
@@ -680,7 +681,7 @@ export const withdrawClosureRequest = createServerFn({ method: 'POST' })
  * the submitted headcount unless the approver supplies their own.
  */
 export const closeService = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('attendance:approve')])
+  .middleware([requirePermission('attendance.approve')])
   .validator((data: unknown) => closeInput.parse(data))
   .handler(async ({ data, context }): Promise<{ presentCount: number; rosterSize: number }> => {
     const service = await db.query.services.findFirst({
@@ -739,7 +740,7 @@ const APPROVAL_ATTEMPT_WINDOW_MS = 15 * 60 * 1000
  * proves whose phone it is, and that is exactly the wrong question.
  */
 export const approveClosureInPerson = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('attendance:record')])
+  .middleware([requirePermission('attendance.create')])
   .validator((data: unknown) => approveInPersonInput.parse(data))
   .handler(
     async ({
@@ -808,7 +809,16 @@ export const approveClosureInPerson = createServerFn({ method: 'POST' })
       }
 
       if (!approver || approver.banned) return refuse('no-such-account')
-      if (!can(approver.role, 'attendance:approve')) return refuse('not-an-approver')
+      /*
+       * The approver's own permissions, resolved from the database — not the
+       * caller's. Roles are data now, so "may this person approve?" cannot be
+       * answered from a string on their row; it is a question about the roles
+       * they currently hold.
+       */
+      const approverAccess = await resolveAccess(approver.id)
+      if (!can(approverAccess.permissions, 'attendance.approve')) {
+        return refuse('not-an-approver')
+      }
 
       /*
        * Approving your own submission is not approval. Blocked even for an
@@ -846,7 +856,7 @@ export const approveClosureInPerson = createServerFn({ method: 'POST' })
  * because absences for this service are already public by now.
  */
 export const reopenService = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('attendance:amend')])
+  .middleware([requirePermission('attendance.update')])
   .validator((data: unknown) => serviceIdInput.parse(data))
   .handler(async ({ data, context }): Promise<{ ok: true }> => {
     const service = await db.query.services.findFirst({
@@ -908,7 +918,7 @@ export type PendingApprovalRow = {
 export const fetchPendingApprovals = createServerFn({ method: 'GET' })
   .middleware([authedMiddleware])
   .handler(async ({ context }): Promise<PendingApprovalRow[]> => {
-    const isApprover = can(context.user.role, 'attendance:approve')
+    const isApprover = can(context.permissions, 'attendance.approve')
 
     const rows = await db
       .select({

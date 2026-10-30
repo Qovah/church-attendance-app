@@ -22,6 +22,7 @@ import fs from 'node:fs'
 import { and, eq, inArray, isNotNull, like, notInArray } from 'drizzle-orm'
 import { fromCrossJSON, toJSON } from 'seroval'
 import { db, pool } from '../src/db'
+import { assignRoleBySlug } from './harness-roles'
 import {
   attendance,
   auditLog,
@@ -35,7 +36,7 @@ import { auth, syntheticEmailForPhone } from '../src/lib/auth'
 
 const BASE = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'
 
-const ADMIN_PHONE = '+233240000094'
+const ADMIN_PHONE = '+233240000086'
 const TYPE_SUNDAY = 'zzrep-Sunday'
 const TYPE_MIDWEEK = 'zzrep-Midweek'
 const NAME_PREFIX = 'ZZReport'
@@ -205,7 +206,8 @@ async function signInAdmin() {
     .update(userTable)
     .set({ mustChangePassword: false, phoneNumberVerified: true })
     .where(eq(userTable.id, account.id))
-
+  /* Roles are rows now: the slug above is only a label until it is assigned. */
+  await assignRoleBySlug(account.id, 'admin')
   const signedIn = await fetch(`${BASE}/api/auth/sign-in/phone-number`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

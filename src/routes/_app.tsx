@@ -27,8 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { authClient } from '@/lib/auth-client'
-import type { Capability } from '@/lib/permissions'
-import { ROLE_LABELS, isRole } from '@/lib/permissions'
+import type { Permission } from '@/lib/permission-catalog'
 import { sessionQueryOptions } from '@/lib/queries/session'
 
 export const Route = createFileRoute('/_app')({
@@ -83,7 +82,7 @@ type NavItem = {
   label: string
   short: string
   icon: typeof LayoutDashboard
-  capability: Capability
+  permission: Permission
 }
 
 const NAV: NavItem[] = [
@@ -92,7 +91,7 @@ const NAV: NavItem[] = [
     label: 'Dashboard',
     short: 'Home',
     icon: LayoutDashboard,
-    capability: 'report:read:group',
+    permission: 'reports.read',
   },
   {
     to: '/attendance',
@@ -102,63 +101,70 @@ const NAV: NavItem[] = [
        costs more than the space it saves. */
     short: 'Attendance',
     icon: ClipboardCheck,
-    capability: 'attendance:record',
+    permission: 'attendance.create',
   },
   {
     to: '/members',
     label: 'Members',
     short: 'Members',
     icon: Users,
-    capability: 'member:read:roster',
+    permission: 'members.read',
   },
   {
     to: '/reports',
     label: 'Reports',
     short: 'Reports',
     icon: BarChart3,
-    capability: 'report:read:all',
+    permission: 'reports.read',
   },
   {
     to: '/groups',
     label: 'Cells & Ministries',
     short: 'Groups',
     icon: Network,
-    capability: 'group:manage',
+    permission: 'groups.update',
   },
   {
     to: '/sms',
     label: 'SMS',
     short: 'SMS',
     icon: MessageSquare,
-    capability: 'sms:draft',
+    permission: 'sms.create',
   },
   {
     to: '/duplicates',
     label: 'Duplicates',
     short: 'Duplicates',
     icon: GitMerge,
-    capability: 'member:write',
+    permission: 'members.update',
   },
   {
     to: '/services',
     label: 'Services',
     short: 'Services',
     icon: CalendarCog,
-    capability: 'service:manage',
+    permission: 'services.create',
+  },
+  {
+    to: '/roles',
+    label: 'Roles',
+    short: 'Roles',
+    icon: KeyRound,
+    permission: 'roles.read',
   },
   {
     to: '/users',
     label: 'Users',
     short: 'Users',
     icon: CircleUserRound,
-    capability: 'user:manage',
+    permission: 'users.update',
   },
   {
     to: '/audit',
     label: 'Activity log',
     short: 'Log',
     icon: ScrollText,
-    capability: 'audit:read',
+    permission: 'audit.read',
   },
 ]
 
@@ -167,7 +173,7 @@ function AppLayout() {
   const router = useRouter()
 
   const allowed = NAV.filter((item) =>
-    (session.capabilities as Capability[]).includes(item.capability),
+    (session.permissions as Permission[]).includes(item.permission),
   )
 
   /*
@@ -190,7 +196,12 @@ function AppLayout() {
     router.navigate({ to: '/login' })
   }
 
-  const roleLabel = isRole(session.user?.role) ? ROLE_LABELS[session.user.role] : 'Staff'
+  /*
+   * Roles are data now and a login may hold several, so this is a list of
+   * names rather than a lookup. "Staff" when somebody holds none — which is
+   * a real state, and one that grants nothing.
+   */
+  const roleLabel = session.roles.length > 0 ? session.roles.map((r) => r.name).join(', ') : 'Staff'
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[17rem_1fr]">

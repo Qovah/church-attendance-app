@@ -22,7 +22,7 @@ import { groupMembers, groups, members } from '@/db/schema'
 import { GROUP_TYPES, GROUP_TYPE_LABELS } from '@/lib/groups'
 import type { GroupType } from '@/lib/groups'
 import { recordAudit } from './audit'
-import { requireCapability } from './middleware'
+import { requirePermission } from './middleware'
 import { notMerged } from './roster-filters'
 
 /*
@@ -84,7 +84,7 @@ export type GroupsPayload = {
 }
 
 export const fetchGroups = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('group:manage')])
+  .middleware([requirePermission('groups.read')])
   .handler(async (): Promise<GroupsPayload> => {
     /*
      * Two different notions of "member count", because the two kinds of group
@@ -174,7 +174,7 @@ const createGroupInput = z.object({
 })
 
 export const createGroup = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('group:manage')])
+  .middleware([requirePermission('groups.create')])
   .validator((data: unknown) => createGroupInput.parse(data))
   .handler(async ({ data, context }) => {
     // `groups_name_type_unique` would catch this, but a Postgres constraint
@@ -228,7 +228,7 @@ const updateGroupInput = z.object({
  * create the right kind of group and reassign instead.
  */
 export const updateGroup = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('group:manage')])
+  .middleware([requirePermission('groups.update')])
   .validator((data: unknown) => updateGroupInput.parse(data))
   .handler(async ({ data, context }) => {
     const existing = await db.query.groups.findFirst({ where: eq(groups.id, data.id) })
@@ -294,7 +294,7 @@ const setActiveInput = z.object({
  * stays intact.
  */
 export const setGroupActive = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('group:manage')])
+  .middleware([requirePermission('groups.update')])
   .validator((data: unknown) => setActiveInput.parse(data))
   .handler(async ({ data, context }) => {
     const existing = await db.query.groups.findFirst({ where: eq(groups.id, data.id) })
@@ -349,7 +349,7 @@ const deleteGroupInput = z.object({ id: z.string().uuid() })
  * actually wants; this exists for the group created by a typo.
  */
 export const deleteGroup = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('group:manage')])
+  .middleware([requirePermission('groups.delete')])
   .validator((data: unknown) => deleteGroupInput.parse(data))
   .handler(async ({ data, context }) => {
     const existing = await db.query.groups.findFirst({ where: eq(groups.id, data.id) })
@@ -412,7 +412,7 @@ const reassignInput = z.object({
  * the reason those operations can safely refuse instead of cascading.
  */
 export const reassignCellMembers = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('group:manage')])
+  .middleware([requirePermission('groups.update')])
   .validator((data: unknown) => reassignInput.parse(data))
   .handler(async ({ data, context }) => {
     if (data.fromGroupId === data.toGroupId) {

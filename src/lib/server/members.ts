@@ -29,10 +29,10 @@ import {
   type EmploymentStatus,
   followUpFor,
 } from '@/lib/employment'
-import { can, canAny } from '@/lib/permissions'
+import { can } from '@/lib/permission-catalog'
 import { parseGhanaPhone } from '@/lib/phone'
 import { recordAudit } from './audit'
-import { authedMiddleware, requireCapability } from './middleware'
+import { requirePermission } from './middleware'
 import { notMerged, byName } from './roster-filters'
 
 export type MemberListRow = {
@@ -63,17 +63,16 @@ export type MembersPayload = {
 }
 
 export const fetchMembers = createServerFn({ method: 'GET' })
-  .middleware([authedMiddleware])
+  /*
+   * Whether you may open the list is now a single permission, enforced in
+   * middleware rather than by a hand-written check in the handler. Which
+   * FIELDS come back is still a separate question, answered by the two flags
+   * below — someone can be allowed to see the roll and not the phone numbers.
+   */
+  .middleware([requirePermission('members.read')])
   .handler(async ({ context }): Promise<MembersPayload> => {
-    const canSeeContacts = can(context.user.role, 'member:read:phone')
-    const canSeeAddress = can(context.user.role, 'member:read:all')
-    /* Whether you may open the list at all is a separate question from which
-       FIELDS you get back; the two flags above answer the second. */
-    if (
-      !canAny(context.user.role, ['member:read:all', 'member:read:roster', 'member:read:group'])
-    ) {
-      throw new Error('You do not have permission to view the member list.')
-    }
+    const canSeeContacts = can(context.permissions, 'members.read.phone')
+    const canSeeAddress = can(context.permissions, 'members.read.address')
 
     const rows = await db
       .select({
@@ -138,7 +137,7 @@ const assignCellInput = z.object({
  * realistic afternoon.
  */
 export const assignMembersToCell = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('member:write')])
+  .middleware([requirePermission('members.update')])
   .validator((data: unknown) => assignCellInput.parse(data))
   .handler(async ({ data, context }) => {
     const cell = await db.query.groups.findFirst({ where: eq(groups.id, data.cellId) })
@@ -199,18 +198,11 @@ export type MemberDetail = MemberListRow & {
 const memberIdInput = z.object({ id: z.string().uuid() })
 
 export const fetchMember = createServerFn({ method: 'GET' })
-  .middleware([authedMiddleware])
+  .middleware([requirePermission('members.read')])
   .validator((data: unknown) => memberIdInput.parse(data))
   .handler(async ({ data, context }): Promise<MemberDetail> => {
-    const canSeeContacts = can(context.user.role, 'member:read:phone')
-    const canSeeAddress = can(context.user.role, 'member:read:all')
-    /* Whether you may open the list at all is a separate question from which
-       FIELDS you get back; the two flags above answer the second. */
-    if (
-      !canAny(context.user.role, ['member:read:all', 'member:read:roster', 'member:read:group'])
-    ) {
-      throw new Error('You do not have permission to view member records.')
-    }
+    const canSeeContacts = can(context.permissions, 'members.read.phone')
+    const canSeeAddress = can(context.permissions, 'members.read.address')
 
     const [row] = await db
       .select({
@@ -429,7 +421,7 @@ function clearFollowUps<
 }
 
 export const updateMember = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('member:write')])
+  .middleware([requirePermission('members.update')])
   .validator((data: unknown) => updateMemberInput.parse(data))
   .handler(async ({ data, context }) => {
     const existing = await db.query.members.findFirst({ where: eq(members.id, data.id) })
@@ -538,7 +530,7 @@ export const updateMember = createServerFn({ method: 'POST' })
 const createMemberInput = updateMemberInput.omit({ id: true })
 
 export const createMember = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('member:write')])
+  .middleware([requirePermission('members.create')])
   .validator((data: unknown) => createMemberInput.parse(data))
   .handler(async ({ data, context }) => {
     let phoneE164: string | null = null

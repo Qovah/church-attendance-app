@@ -18,16 +18,17 @@ import 'dotenv/config'
 import { eq, like } from 'drizzle-orm'
 import { toJSON } from 'seroval'
 import { db, pool } from '../src/db'
+import { assignRoleBySlug } from './harness-roles'
 import { appSettings, auditLog, members, user as userTable, verification } from '../src/db/schema'
 import { auth, syntheticEmailForPhone } from '../src/lib/auth'
 import { DELIVERY_DEFAULT, DELIVERY_SETTING_KEY } from '../src/lib/delivery'
 
 const BASE = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'
 
-const ADMIN_PHONE = '+233240000095'
+const ADMIN_PHONE = '+233240000089'
 /* Prefixed so cleanup can find them and nothing real can match. */
 const MEMBER_PREFIX = 'zzcheck-access'
-const MEMBER_PHONE = '+233240000094'
+const MEMBER_PHONE = '+233240000088'
 const MEMBER_EMAIL = 'zzcheck-access@example.invalid'
 const HARNESS_PASSWORD = 'harness-password-not-a-secret'
 
@@ -133,7 +134,8 @@ async function signIn(phone: string, role: string, name: string) {
     .update(userTable)
     .set({ mustChangePassword: false, phoneNumberVerified: true })
     .where(eq(userTable.id, account.id))
-
+  /* Roles are rows now: the slug above is only a label until it is assigned. */
+  await assignRoleBySlug(account.id, role)
   const signedIn = await fetch(`${BASE}/api/auth/sign-in/phone-number`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

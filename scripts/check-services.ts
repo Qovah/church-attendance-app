@@ -21,6 +21,7 @@ import 'dotenv/config'
 import { and, eq, inArray, like } from 'drizzle-orm'
 import { fromCrossJSON, toJSON } from 'seroval'
 import { db, pool } from '../src/db'
+import { assignRoleBySlug } from './harness-roles'
 import { auditLog, serviceTypes, services, user as userTable, verification } from '../src/db/schema'
 import { auth, syntheticEmailForPhone } from '../src/lib/auth'
 /* `import type` is erased, so this never pulls the server module into the script. */
@@ -31,8 +32,8 @@ import { describeSchedule, mostRecentOccurrence } from '../src/lib/dates'
 const BASE = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'
 
 /** Phones and names chosen so cleanup cannot match anything real. */
-const ADMIN_PHONE = '+233240000095'
-const LEADER_PHONE = '+233240000094'
+const ADMIN_PHONE = '+233240000085'
+const LEADER_PHONE = '+233240000084'
 const TYPE_PREFIX = 'zzcheck-'
 const TEST_TYPE = `${TYPE_PREFIX}Vigil`
 const RENAMED_TYPE = `${TYPE_PREFIX}Vigil Renamed`
@@ -157,7 +158,8 @@ async function signIn(phone: string, role: string, name: string) {
     .update(userTable)
     .set({ mustChangePassword: false, phoneNumberVerified: true })
     .where(eq(userTable.id, account.id))
-
+  /* Roles are rows now: the slug above is only a label until it is assigned. */
+  await assignRoleBySlug(account.id, role)
   const signedIn = await fetch(`${BASE}/api/auth/sign-in/phone-number`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
