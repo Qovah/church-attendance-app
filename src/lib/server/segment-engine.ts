@@ -42,7 +42,7 @@ import { db } from '@/db'
 import { groupMembers, members } from '@/db/schema'
 import { MONTH_NAMES } from '@/lib/dates'
 import { watchlistData } from '@/lib/server/absence'
-import { notMerged } from '@/lib/server/roster'
+import { notMerged } from '@/lib/server/roster-filters'
 
 /* ------------------------------------------------------------------ */
 /* Definition                                                          */

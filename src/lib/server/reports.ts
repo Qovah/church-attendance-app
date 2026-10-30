@@ -40,7 +40,7 @@ import { formatPhoneForDisplay } from '@/lib/phone'
 import { watchlistData } from '@/lib/server/absence'
 import type { WatchlistPayload, WatchlistRow } from '@/lib/server/absence'
 import { requireCapability } from '@/lib/server/middleware'
-import { notMerged } from '@/lib/server/roster'
+import { notMerged } from '@/lib/server/roster-filters'
 
 /**
  * Was this person on the roll on this date?
@@ -630,44 +630,12 @@ export const fetchBirthdays = createServerFn({ method: 'GET' })
     },
   )
 
-/* ------------------------------------------------------------------ */
-/* Query options                                                       */
-/* ------------------------------------------------------------------ */
-
-export const serviceSummaryQueryOptions = (serviceId: string) => ({
-  queryKey: ['report', 'service-summary', serviceId] as const,
-  queryFn: () => fetchServiceSummary({ data: { serviceId } }),
-})
-
-export const absenteesQueryOptions = (serviceId: string) => ({
-  queryKey: ['report', 'absentees', serviceId] as const,
-  queryFn: () => fetchAbsentees({ data: { serviceId } }),
-})
-
-export const watchlistQueryOptions = (threshold: number | null) => ({
-  queryKey: ['report', 'watchlist', threshold] as const,
-  queryFn: () => fetchWatchlist({ data: { threshold } }),
-})
-
-export const trendQueryOptions = (serviceTypeId: string | null, limit = 26) => ({
-  queryKey: ['report', 'trend', serviceTypeId, limit] as const,
-  queryFn: () => fetchAttendanceTrend({ data: { serviceTypeId, limit } }),
-})
-
-export const memberHistoryQueryOptions = (memberId: string) => ({
-  queryKey: ['report', 'member-history', memberId] as const,
-  queryFn: () => fetchMemberHistory({ data: { memberId } }),
-})
-
-export const groupComparisonQueryOptions = (lastNServices = 8) => ({
-  queryKey: ['report', 'group-comparison', lastNServices] as const,
-  queryFn: () => fetchGroupComparison({ data: { lastNServices } }),
-})
-
-export const birthdaysQueryOptions = (month: number | null) => ({
-  queryKey: ['report', 'birthdays', month] as const,
-  queryFn: () => fetchBirthdays({ data: { month } }),
-})
+/*
+ * The matching React Query options are in src/lib/queries/reports.ts, not
+ * here: this module must export server functions and types only, or a route
+ * importing one would evaluate the whole file — schema, pdfkit and all — in
+ * the browser (CLAUDE.md §1).
+ */
 
 /* ------------------------------------------------------------------ */
 /* PDF export                                                          */

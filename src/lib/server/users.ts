@@ -5,17 +5,9 @@ import { db } from '@/db'
 import { auditLog, user as userTable } from '@/db/schema'
 import { auth, syntheticEmailForPhone } from '@/lib/auth'
 import { ROLES } from '@/lib/permissions'
+import { MIN_PASSWORD_LENGTH } from '@/lib/passwords'
 import { parseGhanaPhone } from '@/lib/phone'
 import { authedMiddleware, requireCapability } from './middleware'
-
-/**
- * The minimum a password may be, mirrored from `emailAndPassword` in auth.ts.
- *
- * Duplicated deliberately so the server function rejects a short password with
- * a sentence a human can act on, rather than letting Better Auth throw its own
- * generic error from two layers down.
- */
-export const MIN_PASSWORD_LENGTH = 10
 
 /**
  * Set (or replace) an account's password.
@@ -321,8 +313,3 @@ export const changeOwnPassword = createServerFn({ method: 'POST' })
 
     return { ok: true as const }
   })
-
-export const usersQueryOptions = {
-  queryKey: ['users'] as const,
-  queryFn: () => fetchUsers(),
-}

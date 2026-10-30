@@ -516,13 +516,3 @@ export const fetchOpenServices = createServerFn({ method: 'GET' })
       .limit(10)
     return rows
   })
-
-export const servicesQueryOptions = {
-  queryKey: ['services'],
-  queryFn: () => fetchServices(),
-}
-
-export const attendanceSessionQueryOptions = (serviceId: string) => ({
-  queryKey: ['attendance', serviceId],
-  queryFn: () => fetchAttendanceSession({ data: { serviceId } }),
-})

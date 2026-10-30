@@ -14,7 +14,7 @@ import { MonthColumns } from '@/components/charts'
 import { Button } from '@/components/ui/button'
 import { MONTHS } from '@/components/member-form'
 import { formatPhoneForDisplay } from '@/lib/phone'
-import { birthdaysQueryOptions } from '@/lib/server/reports'
+import { birthdaysQueryOptions } from '@/lib/queries/reports'
 
 const searchSchema = z.object({ month: z.coerce.number().int().min(1).max(12).optional() })
 

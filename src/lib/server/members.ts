@@ -25,7 +25,7 @@ import { auditLog, groupMembers, groups, members } from '@/db/schema'
 import { can, canAny } from '@/lib/permissions'
 import { parseGhanaPhone } from '@/lib/phone'
 import { authedMiddleware, requireCapability } from './middleware'
-import { notMerged } from './roster'
+import { notMerged } from './roster-filters'
 
 export type MemberListRow = {
   id: string
@@ -478,13 +478,3 @@ export const createMember = createServerFn({ method: 'POST' })
       possibleDuplicateOf: possibleDuplicate?.displayName ?? null,
     }
   })
-
-export const membersQueryOptions = {
-  queryKey: ['members'] as const,
-  queryFn: () => fetchMembers(),
-}
-
-export const memberQueryOptions = (id: string) => ({
-  queryKey: ['member', id] as const,
-  queryFn: () => fetchMember({ data: { id } }),
-})

@@ -39,9 +39,9 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { formatServiceDate } from '@/lib/dates'
+import { attendanceSessionQueryOptions } from '@/lib/queries/attendance'
 import {
   type AttendanceRosterRow,
-  attendanceSessionQueryOptions,
   closeService,
   markAttendance,
   reopenService,

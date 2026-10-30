@@ -9,7 +9,7 @@ import {
   UserRoundSearch,
 } from 'lucide-react'
 import type { RosterHealth } from '@/lib/server/roster'
-import { rosterHealthQueryOptions } from '@/lib/server/roster'
+import { rosterHealthQueryOptions } from '@/lib/queries/roster'
 
 export const Route = createFileRoute('/_app/dashboard')({
   loader: ({ context }) => context.queryClient.query(rosterHealthQueryOptions),

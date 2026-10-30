@@ -33,9 +33,11 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { createCampaign, sendCampaign, smsStatusQueryOptions } from '@/lib/server/campaigns'
+import { smsStatusQueryOptions } from '@/lib/queries/campaigns'
+import { createCampaign, sendCampaign } from '@/lib/server/campaigns'
 import { describeBlockedSend } from '@/lib/sms/display'
-import { previewSegment, segmentOptionsQueryOptions } from '@/lib/server/segments'
+import { segmentOptionsQueryOptions } from '@/lib/queries/segments'
+import { previewSegment } from '@/lib/server/segments'
 import type { SegmentDefinition } from '@/lib/server/segments'
 import { estimateUnits } from '@/lib/sms/types'
 

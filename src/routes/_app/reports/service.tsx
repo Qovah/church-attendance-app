@@ -21,13 +21,10 @@ import {
 } from '@/components/ui/select'
 import { formatServiceDate } from '@/lib/dates'
 import { formatPhoneForDisplay } from '@/lib/phone'
-import { servicesQueryOptions } from '@/lib/server/attendance'
+import { servicesQueryOptions } from '@/lib/queries/attendance'
 import { saveBase64File } from '@/lib/download'
-import {
-  absenteesQueryOptions,
-  downloadAbsenteesPdf,
-  serviceSummaryQueryOptions,
-} from '@/lib/server/reports'
+import { absenteesQueryOptions, serviceSummaryQueryOptions } from '@/lib/queries/reports'
+import { downloadAbsenteesPdf } from '@/lib/server/reports'
 import { useState } from 'react'
 import { z } from 'zod'
 

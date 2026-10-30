@@ -31,7 +31,7 @@ import {
   user as userTable,
 } from '@/db/schema'
 import { can } from '@/lib/permissions'
-import { notMerged } from '@/lib/server/roster'
+import { notMerged } from '@/lib/server/roster-filters'
 
 /** Services that may contribute absences: closed, and of a counting type. */
 const closedServices = isNotNull(services.rollClosedAt)

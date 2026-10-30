@@ -76,7 +76,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { formatPhoneForDisplay } from '@/lib/phone'
-import { type MemberListRow, assignMembersToCell, membersQueryOptions } from '@/lib/server/members'
+import { membersQueryOptions } from '@/lib/queries/members'
+import { type MemberListRow, assignMembersToCell } from '@/lib/server/members'
 
 export const Route = createFileRoute('/_app/members/')({
   loader: ({ context }) => context.queryClient.query(membersQueryOptions),

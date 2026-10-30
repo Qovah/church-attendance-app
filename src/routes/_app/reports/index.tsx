@@ -16,8 +16,8 @@ import {
   Network,
   UserMinus,
 } from 'lucide-react'
-import { servicesQueryOptions } from '@/lib/server/attendance'
-import { watchlistQueryOptions } from '@/lib/server/reports'
+import { servicesQueryOptions } from '@/lib/queries/attendance'
+import { watchlistQueryOptions } from '@/lib/queries/reports'
 
 export const Route = createFileRoute('/_app/reports/')({
   loader: async ({ context }) => {

@@ -757,24 +757,10 @@ export const fetchCampaign = createServerFn({ method: 'GET' })
     }
   })
 
-export const smsStatusQueryOptions = {
-  queryKey: ['sms-status'] as const,
-  queryFn: () => fetchSmsStatus(),
-}
-
-export const campaignsQueryOptions = {
-  queryKey: ['sms-campaigns'] as const,
-  queryFn: () => fetchCampaigns(),
-}
-
-export const campaignQueryOptions = (id: string) => ({
-  queryKey: ['sms-campaign', id] as const,
-  queryFn: () => fetchCampaign({ data: { id } }),
-})
-
 /*
- * Presentation helpers (status labels, `describeBlockedSend`) deliberately do
- * NOT live here: see src/lib/sms/display.ts. A plain value exported from this
- * module and imported by a component forces the browser to evaluate this file,
- * which imports `db` and breaks hydration app-wide.
+ * Query options and presentation helpers (status labels,
+ * `describeBlockedSend`) deliberately do NOT live here: see
+ * src/lib/queries/campaigns.ts and src/lib/sms/display.ts. A plain value
+ * exported from this module and imported by a component forces the browser to
+ * evaluate this file, which imports `db` and breaks hydration app-wide.
  */

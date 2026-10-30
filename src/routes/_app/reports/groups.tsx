@@ -22,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { groupComparisonQueryOptions } from '@/lib/server/reports'
+import { groupComparisonQueryOptions } from '@/lib/queries/reports'
 
 const searchSchema = z.object({ services: z.coerce.number().int().min(1).max(26).optional() })
 

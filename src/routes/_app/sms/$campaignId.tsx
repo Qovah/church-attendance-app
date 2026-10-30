@@ -27,7 +27,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { campaignQueryOptions, reconcileCampaigns, sendCampaign } from '@/lib/server/campaigns'
+import { campaignQueryOptions } from '@/lib/queries/campaigns'
+import { reconcileCampaigns, sendCampaign } from '@/lib/server/campaigns'
 import { CAMPAIGN_STATUS_LABELS, RESUMABLE_STATUSES } from '@/lib/sms/display'
 
 const PAGE_SIZE = 25

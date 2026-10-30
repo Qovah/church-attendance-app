@@ -8,8 +8,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { formatServiceDate } from '@/lib/dates'
-import { memberQueryOptions, membersQueryOptions, updateMember } from '@/lib/server/members'
-import { memberHistoryQueryOptions } from '@/lib/server/reports'
+import { memberQueryOptions, membersQueryOptions } from '@/lib/queries/members'
+import { memberHistoryQueryOptions } from '@/lib/queries/reports'
+import { updateMember } from '@/lib/server/members'
 
 export const Route = createFileRoute('/_app/members/$memberId')({
   loader: async ({ context, params }) => {

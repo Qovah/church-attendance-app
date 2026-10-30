@@ -48,7 +48,7 @@ import type {
   SegmentRecipient,
   SegmentResolution,
 } from '@/lib/server/segment-engine'
-import { notMerged } from '@/lib/server/roster'
+import { notMerged } from '@/lib/server/roster-filters'
 
 /*
  * Re-exported as *types* so components can keep importing them from here.
@@ -229,13 +229,3 @@ export const deleteSegment = createServerFn({ method: 'POST' })
     await db.delete(savedSegments).where(eq(savedSegments.id, data.id))
     return { deleted: true }
   })
-
-export const segmentOptionsQueryOptions = {
-  queryKey: ['segment-options'] as const,
-  queryFn: () => fetchSegmentOptions(),
-}
-
-export const savedSegmentsQueryOptions = {
-  queryKey: ['saved-segments'] as const,
-  queryFn: () => fetchSavedSegments(),
-}

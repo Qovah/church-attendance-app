@@ -26,7 +26,8 @@ import {
 import { formatServiceDate } from '@/lib/dates'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { saveBase64File } from '@/lib/download'
-import { downloadWatchlistPdf, watchlistQueryOptions } from '@/lib/server/reports'
+import { watchlistQueryOptions } from '@/lib/queries/reports'
+import { downloadWatchlistPdf } from '@/lib/server/reports'
 import { z } from 'zod'
 
 const searchSchema = z.object({

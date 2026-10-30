@@ -525,8 +525,3 @@ export const reorderServiceType = createServerFn({ method: 'POST' })
 
     return { ok: true as const, moved: true }
   })
-
-export const serviceTypesQueryOptions = {
-  queryKey: ['service-types'] as const,
-  queryFn: () => fetchServiceTypes(),
-}

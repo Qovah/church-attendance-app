@@ -20,7 +20,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { formatServiceDate } from '@/lib/dates'
-import { trendQueryOptions } from '@/lib/server/reports'
+import { trendQueryOptions } from '@/lib/queries/reports'
 
 const ALL = '__all__'
 

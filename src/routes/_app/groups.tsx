@@ -34,15 +34,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { GROUP_TYPES, GROUP_TYPE_LABELS, GROUP_TYPE_PLURALS, type GroupType } from '@/lib/groups'
+import { groupsQueryOptions } from '@/lib/queries/groups'
 import {
-  GROUP_TYPES,
-  GROUP_TYPE_LABELS,
-  GROUP_TYPE_PLURALS,
   type GroupRow,
-  type GroupType,
   createGroup,
   deleteGroup,
-  groupsQueryOptions,
   reassignCellMembers,
   setGroupActive,
   updateGroup,

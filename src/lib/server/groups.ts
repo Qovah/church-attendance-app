@@ -18,21 +18,10 @@ import { and, asc, count, eq, isNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { auditLog, groupMembers, groups, members, user as userTable } from '@/db/schema'
+import { GROUP_TYPES, GROUP_TYPE_LABELS } from '@/lib/groups'
+import type { GroupType } from '@/lib/groups'
 import { requireCapability } from './middleware'
-import { notMerged } from './roster'
-
-export const GROUP_TYPES = ['cell', 'ministry'] as const
-export type GroupType = (typeof GROUP_TYPES)[number]
-
-export const GROUP_TYPE_LABELS: Record<GroupType, string> = {
-  cell: 'Cell',
-  ministry: 'Ministry',
-}
-
-export const GROUP_TYPE_PLURALS: Record<GroupType, string> = {
-  cell: 'Cells',
-  ministry: 'Ministries',
-}
+import { notMerged } from './roster-filters'
 
 export type GroupRow = {
   id: string
@@ -415,8 +404,3 @@ export const reassignCellMembers = createServerFn({ method: 'POST' })
 
     return { ok: true as const, moved: moved.length, toName: to.name }
   })
-
-export const groupsQueryOptions = {
-  queryKey: ['groups'] as const,
-  queryFn: () => fetchGroups(),
-}
