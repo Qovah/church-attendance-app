@@ -21,15 +21,7 @@
  */
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from '@/db'
-import {
-  appSettings,
-  attendance,
-  groups,
-  members,
-  serviceTypes,
-  services,
-  user as userTable,
-} from '@/db/schema'
+import { appSettings, attendance, groups, members, serviceTypes, services } from '@/db/schema'
 import { can } from '@/lib/permissions'
 import { notMerged } from '@/lib/server/roster-filters'
 
@@ -129,13 +121,13 @@ export async function watchlistData(
           id: members.id,
           displayName: members.displayName,
           cellName: groups.name,
-          leaderName: sql<string | null>`leader.name`,
+          leaderName: sql<string | null>`leader.display_name`,
           phoneE164: members.phoneE164,
           onRollFrom: sql<string>`coalesce(${members.joinedAt}, ${members.createdAt}::date)`,
         })
         .from(members)
         .leftJoin(groups, eq(groups.id, members.primaryCellId))
-        .leftJoin(sql`${userTable} as leader`, sql`leader.id = ${groups.leaderUserId}`)
+        .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
         .where(and(notMerged, eq(members.status, 'active'))),
 
       db

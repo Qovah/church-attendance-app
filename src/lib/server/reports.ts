@@ -271,13 +271,13 @@ async function absenteeData(role: string, data: { serviceId: string }): Promise<
         id: members.id,
         displayName: members.displayName,
         cellName: groups.name,
-        leaderName: sql<string | null>`leader.name`,
+        leaderName: sql<string | null>`leader.display_name`,
         phoneE164: members.phoneE164,
         membershipStage: members.membershipStage,
       })
       .from(members)
       .leftJoin(groups, eq(groups.id, members.primaryCellId))
-      .leftJoin(sql`${userTable} as leader`, sql`leader.id = ${groups.leaderUserId}`)
+      .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
       .where(
         and(
           notMerged,
@@ -506,14 +506,14 @@ export const fetchGroupComparison = createServerFn({ method: 'GET' })
         .select({
           cellId: members.primaryCellId,
           cellName: groups.name,
-          leaderName: sql<string | null>`leader.name`,
+          leaderName: sql<string | null>`leader.display_name`,
           rosterSize: count(),
         })
         .from(members)
         .leftJoin(groups, eq(groups.id, members.primaryCellId))
-        .leftJoin(sql`${userTable} as leader`, sql`leader.id = ${groups.leaderUserId}`)
+        .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
         .where(and(notMerged, eq(members.status, 'active')))
-        .groupBy(members.primaryCellId, groups.name, sql`leader.name`)
+        .groupBy(members.primaryCellId, groups.name, sql`leader.display_name`)
 
       if (serviceIds.length === 0) {
         return {

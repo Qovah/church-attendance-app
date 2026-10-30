@@ -34,10 +34,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { MemberCombobox } from '@/components/member-combobox'
 import { GROUP_TYPES, GROUP_TYPE_LABELS, GROUP_TYPE_PLURALS, type GroupType } from '@/lib/groups'
 import { groupsQueryOptions } from '@/lib/queries/groups'
 import {
   type GroupRow,
+  type LeaderOption,
   createGroup,
   deleteGroup,
   reassignCellMembers,
@@ -49,9 +51,6 @@ export const Route = createFileRoute('/_app/groups')({
   loader: ({ context }) => context.queryClient.query(groupsQueryOptions),
   component: GroupsPage,
 })
-
-/** `null` = the picker's "nobody" option. Select cannot hold an empty value. */
-const NO_LEADER = '__none__'
 
 function GroupsPage() {
   const { data } = useSuspenseQuery(groupsQueryOptions)
@@ -301,34 +300,6 @@ function Section({
   )
 }
 
-type LeaderOption = { id: string; name: string; role: string }
-
-function LeaderPicker({
-  value,
-  onChange,
-  options,
-}: {
-  value: string
-  onChange: (v: string) => void
-  options: LeaderOption[]
-}) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger id="leader" className="w-full">
-        <SelectValue placeholder="Nobody yet" />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={NO_LEADER}>Nobody yet</SelectItem>
-        {options.map((u) => (
-          <SelectItem key={u.id} value={u.id}>
-            {u.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
-
 function CreateDialog({
   type,
   leaderOptions,
@@ -341,7 +312,7 @@ function CreateDialog({
   onDone: () => Promise<unknown>
 }) {
   const [name, setName] = useState('')
-  const [leader, setLeader] = useState(NO_LEADER)
+  const [leader, setLeader] = useState<string | null>(null)
   const [description, setDescription] = useState('')
 
   const mutation = useMutation({
@@ -350,7 +321,7 @@ function CreateDialog({
         data: {
           name,
           type,
-          leaderUserId: leader === NO_LEADER ? null : leader,
+          leaderMemberId: leader,
           description: description.trim() || null,
         },
       }),
@@ -397,10 +368,15 @@ function CreateDialog({
 
             <div className="space-y-2">
               <Label htmlFor="leader">Leader</Label>
-              <LeaderPicker value={leader} onChange={setLeader} options={leaderOptions} />
+              <MemberCombobox
+                id="leader"
+                value={leader}
+                onChange={setLeader}
+                options={leaderOptions}
+              />
               <p className="text-xs text-muted-foreground">
                 {type === 'cell'
-                  ? 'Only the leader (and an administrator) can mark this cell’s roll. You can set this later.'
+                  ? 'Anyone on the roll can lead a cell. Naming them here does not give them a login — use “Give access” on their member record for that.'
                   : 'Optional.'}
               </p>
             </div>
@@ -442,7 +418,7 @@ function EditDialog({
   onDone: () => Promise<unknown>
 }) {
   const [name, setName] = useState(group.name)
-  const [leader, setLeader] = useState(group.leaderUserId ?? NO_LEADER)
+  const [leader, setLeader] = useState<string | null>(group.leaderMemberId)
   const [description, setDescription] = useState(group.description ?? '')
 
   const mutation = useMutation({
@@ -451,7 +427,7 @@ function EditDialog({
         data: {
           id: group.id,
           name,
-          leaderUserId: leader === NO_LEADER ? null : leader,
+          leaderMemberId: leader,
           description: description.trim() || null,
         },
       }),
@@ -500,7 +476,16 @@ function EditDialog({
 
             <div className="space-y-2">
               <Label htmlFor="leader">Leader</Label>
-              <LeaderPicker value={leader} onChange={setLeader} options={leaderOptions} />
+              <MemberCombobox
+                id="leader"
+                value={leader}
+                onChange={setLeader}
+                options={leaderOptions}
+              />
+              <p className="text-xs text-muted-foreground">
+                Naming a leader does not give them a login. “Give access” on their member record
+                does that.
+              </p>
             </div>
 
             <div className="space-y-2">

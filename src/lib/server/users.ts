@@ -1,12 +1,13 @@
 import { createServerFn } from '@tanstack/react-start'
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { user as userTable } from '@/db/schema'
+import { members, user as userTable } from '@/db/schema'
 import { auth, syntheticEmailForPhone } from '@/lib/auth'
-import { ROLES } from '@/lib/permissions'
+import { ROLES, type Role } from '@/lib/permissions'
 import { MIN_PASSWORD_LENGTH } from '@/lib/passwords'
 import { parseGhanaPhone } from '@/lib/phone'
+import { getSmsProvider, smsProviderStatus } from '@/lib/sms'
 import { recordAudit } from './audit'
 import { authedMiddleware, requireCapability } from './middleware'
 
@@ -35,6 +36,86 @@ async function writePassword(userId: string, plain: string): Promise<void> {
       password: hashed,
     })
   }
+}
+
+/**
+ * Create the account row and its credential. The single provisioning path.
+ *
+ * Extracted from `createUser` rather than duplicated so that "give a member
+ * access" cannot drift from "add a user" — two routes to an account is two
+ * places to forget `mustChangePassword`, and an account missing that flag
+ * hands out a password that keeps working forever.
+ *
+ * Not exported: `src/lib/server/` modules export server functions and nothing
+ * else (CLAUDE.md §1), and a plain export here would ship `@/db/schema` and
+ * `@/lib/auth` to the browser.
+ */
+async function provisionUser(input: {
+  name: string
+  phone: string
+  role: Role
+  email?: string | undefined
+  password: string
+}): Promise<{ id: string; phoneE164: string }> {
+  const phone = parseGhanaPhone(input.phone)
+  if (!phone.ok) {
+    throw new Error(
+      `"${input.phone}" is not a valid Ghana phone number. They sign in with this, so it has to be right.`,
+    )
+  }
+
+  const existingPhone = await db.query.user.findFirst({
+    where: eq(userTable.phoneNumber, phone.e164),
+  })
+  if (existingPhone) {
+    throw new Error(`${existingPhone.name} already uses that phone number.`)
+  }
+
+  const email = input.email ? input.email : syntheticEmailForPhone(phone.e164)
+  const existingEmail = await db.query.user.findFirst({ where: eq(userTable.email, email) })
+  if (existingEmail) throw new Error('A user with that email already exists.')
+
+  const ctx = await auth.$context
+  const created = await ctx.internalAdapter.createUser(
+    {
+      name: input.name,
+      email,
+      emailVerified: false,
+      role: input.role,
+      phoneNumber: phone.e164,
+      /*
+       * Vouched for by the administrator who typed it, because there is no
+       * OTP round-trip any more. This must be true or `requireVerification`
+       * would have to be re-enabled to make phone sign-in work at all.
+       */
+      phoneNumberVerified: true,
+      mustChangePassword: true,
+      banned: false,
+    },
+    // Provisioning source — required, and what the admin plugin itself passes.
+    { method: 'admin' },
+  )
+
+  await writePassword(created.id, input.password)
+
+  return { id: created.id, phoneE164: phone.e164 }
+}
+
+/**
+ * A first password nobody chose and nobody needs to remember.
+ *
+ * Read aloud or sent by SMS and then replaced on first sign-in, so it is built
+ * to survive being spoken: no characters that sound or look alike (0/O, 1/l/I)
+ * and grouped in fours. `crypto.getRandomValues`, not `Math.random`, because
+ * this is a credential — and the groups are generated, never a fixed stem, so
+ * two accounts created in the same minute do not get related passwords.
+ */
+function generatePassword(): string {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789'
+  const bytes = new Uint32Array(12)
+  crypto.getRandomValues(bytes)
+  const chars = [...bytes].map((n) => alphabet[n % alphabet.length])
+  return `${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}-${chars.slice(8, 12).join('')}`
 }
 
 export const fetchUsers = createServerFn({ method: 'GET' })
@@ -91,56 +172,23 @@ export const createUser = createServerFn({ method: 'POST' })
   .middleware([requireCapability('user:manage')])
   .validator((data: unknown) => createUserInput.parse(data))
   .handler(async ({ data, context }) => {
-    const phone = parseGhanaPhone(data.phone)
-    if (!phone.ok) {
-      throw new Error(
-        `"${data.phone}" is not a valid Ghana phone number. They sign in with this, so it has to be right.`,
-      )
-    }
-
-    const existingPhone = await db.query.user.findFirst({
-      where: eq(userTable.phoneNumber, phone.e164),
+    const created = await provisionUser({
+      name: data.name,
+      phone: data.phone,
+      role: data.role,
+      email: data.email || undefined,
+      password: data.password,
     })
-    if (existingPhone) {
-      throw new Error(`${existingPhone.name} already uses that phone number.`)
-    }
-
-    const email = data.email ? data.email : syntheticEmailForPhone(phone.e164)
-    const existingEmail = await db.query.user.findFirst({ where: eq(userTable.email, email) })
-    if (existingEmail) throw new Error('A user with that email already exists.')
-
-    const ctx = await auth.$context
-    const created = await ctx.internalAdapter.createUser(
-      {
-        name: data.name,
-        email,
-        emailVerified: false,
-        role: data.role,
-        phoneNumber: phone.e164,
-        /*
-         * Vouched for by the administrator who typed it, because there is no
-         * OTP round-trip any more. This must be true or `requireVerification`
-         * would have to be re-enabled to make phone sign-in work at all.
-         */
-        phoneNumberVerified: true,
-        mustChangePassword: true,
-        banned: false,
-      },
-      // Provisioning source — required, and what the admin plugin itself passes.
-      { method: 'admin' },
-    )
-
-    await writePassword(created.id, data.password)
 
     await recordAudit({
       actorUserId: context.user.id,
       action: 'user.created',
       entityType: 'user',
       entityId: created.id,
-      after: { name: data.name, role: data.role, phoneNumber: phone.e164 },
+      after: { name: data.name, role: data.role, phoneNumber: created.phoneE164 },
     })
 
-    return { id: created.id, name: data.name, phoneE164: phone.e164, role: data.role }
+    return { id: created.id, name: data.name, phoneE164: created.phoneE164, role: data.role }
   })
 
 const setRoleInput = z.object({
@@ -313,4 +361,133 @@ export const changeOwnPassword = createServerFn({ method: 'POST' })
     })
 
     return { ok: true as const }
+  })
+
+const grantAccessInput = z.object({ memberId: z.string().uuid() })
+
+/**
+ * Give one member a login.
+ *
+ * Deliberately a separate, explicit action rather than a side effect of being
+ * named a cell leader (DECISIONS.md §2). The rejected design was to create an
+ * account for every leader automatically; app access reaches member data
+ * including roughly 302 minors, home addresses and phone numbers, so it is
+ * granted one person at a time by someone who holds `user:manage` — not by a
+ * dropdown on a cell form.
+ *
+ * Password delivery is the subtle part. The password is texted **only** when
+ * the provider reports itself configured; otherwise it comes back in this
+ * payload to be shown on screen once and never again. There is deliberately no
+ * fall-through to the dry-run provider: dry-run writes the whole message body
+ * to the Worker log, which would deposit a live credential in the logs of a
+ * system holding a thousand people's contact details.
+ *
+ * The plaintext therefore exists in exactly two places and no others — this
+ * function's locals, and the one response that carries it to the screen. It is
+ * never stored, never logged, and never in the audit row: the audit records
+ * that access was granted and how the password travelled, not what it was.
+ */
+export const grantMemberAccess = createServerFn({ method: 'POST' })
+  .middleware([requireCapability('user:manage')])
+  .validator((data: unknown) => grantAccessInput.parse(data))
+  .handler(async ({ data, context }) => {
+    const member = await db.query.members.findFirst({
+      where: and(eq(members.id, data.memberId), isNull(members.mergedIntoId)),
+    })
+    if (!member) throw new Error('That member no longer exists.')
+
+    /*
+     * Refuse rather than provision a second account. Two logins for one person
+     * is how somebody ends up locked out of the one that has their history
+     * while the other quietly keeps working.
+     */
+    if (member.userId) {
+      const existing = await db.query.user.findFirst({
+        where: eq(userTable.id, member.userId),
+      })
+      throw new Error(
+        existing?.banned
+          ? `${member.displayName} already has a login, but it is deactivated. Reactivate it on the Users screen instead of creating a second one.`
+          : `${member.displayName} already has a login. If they cannot get in, reset the password on the Users screen.`,
+      )
+    }
+
+    /*
+     * Sign-in is phone-and-password, so an account without a phone number is
+     * an account nobody can use. About 70 members have no number on record;
+     * they can lead a cell perfectly well, they just cannot be given a login
+     * until somebody collects one.
+     */
+    if (!member.phoneE164) {
+      throw new Error(
+        `${member.displayName} has no phone number on record, and that is what people sign in with. Add one to their member record first.`,
+      )
+    }
+
+    const password = generatePassword()
+    const created = await provisionUser({
+      name: member.displayName,
+      phone: member.phoneE164,
+      role: 'group_leader',
+      password,
+    })
+
+    // Link immediately, so the "already has a login" check above sees it.
+    await db
+      .update(members)
+      .set({ userId: created.id, updatedAt: new Date() })
+      .where(eq(members.id, member.id))
+
+    /*
+     * Only a configured provider is ever asked to send. `getSmsProvider()` is
+     * not even called otherwise — calling it would return the dry-run provider,
+     * and dry-run logs the message body.
+     */
+    let delivery: 'sms' | 'screen' = 'screen'
+    let smsError: string | null = null
+    if (smsProviderStatus().configured) {
+      const sent = await getSmsProvider().send({
+        recipients: [{ phoneE164: member.phoneE164, firstname: member.givenName ?? undefined }],
+        message:
+          `GHLC Attendance: you have been given access. Sign in at the church app with this phone number and the one-time password ${password} — ` +
+          'you will be asked to choose your own straight away.',
+      })
+      if (sent.ok) {
+        delivery = 'sms'
+      } else {
+        /*
+         * Fall back to the screen, not to failure. The account already exists
+         * at this point, so a failed text must not leave behind a login whose
+         * password nobody alive knows — that would need an immediate reset to
+         * recover from. The error is surfaced so it is clear the text did not
+         * arrive and the password has to be read out instead.
+         */
+        smsError = sent.error
+      }
+    }
+
+    await recordAudit({
+      actorUserId: context.user.id,
+      action: 'user.created',
+      entityType: 'user',
+      entityId: created.id,
+      after: {
+        name: member.displayName,
+        role: 'group_leader',
+        phoneNumber: created.phoneE164,
+        memberId: member.id,
+        // How it travelled. Never the password itself.
+        delivery,
+      },
+    })
+
+    return {
+      ok: true as const,
+      name: member.displayName,
+      phoneE164: created.phoneE164,
+      delivery,
+      smsError,
+      /** Present only when it has to be read off the screen. Shown once. */
+      password: delivery === 'sms' ? null : password,
+    }
   })

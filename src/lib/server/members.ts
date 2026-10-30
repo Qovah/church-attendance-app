@@ -172,6 +172,12 @@ export type MemberDetail = MemberListRow & {
   source: string
   joinedAt: string | null
   photoUrl: string | null
+  /**
+   * Whether this member can sign in. A boolean rather than the `user.id`
+   * itself: the detail page only needs to know not to offer "Give access"
+   * twice, and the id is of no use to it.
+   */
+  hasLogin: boolean
 }
 
 const memberIdInput = z.object({ id: z.string().uuid() })
@@ -213,6 +219,7 @@ export const fetchMember = createServerFn({ method: 'GET' })
         source: members.source,
         joinedAt: members.joinedAt,
         photoUrl: members.photoUrl,
+        userId: members.userId,
         mergedIntoId: members.mergedIntoId,
       })
       .from(members)
@@ -232,9 +239,10 @@ export const fetchMember = createServerFn({ method: 'GET' })
       .where(and(eq(groupMembers.memberId, data.id), eq(groups.type, 'ministry')))
       .orderBy(asc(groups.name))
 
-    const { mergedIntoId: _ignored, ...rest } = row
+    const { mergedIntoId: _ignored, userId, ...rest } = row
     return {
       ...rest,
+      hasLogin: userId !== null,
       ministries: ministryRows,
       gender: rest.gender as 'male' | 'female' | null,
       phoneE164: canSeeContacts ? rest.phoneE164 : null,

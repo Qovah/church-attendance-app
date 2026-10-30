@@ -16,7 +16,7 @@
  */
 import 'dotenv/config'
 import { toJSON } from 'seroval'
-import { and, eq, isNull, like } from 'drizzle-orm'
+import { and, count as countFn, desc, eq, isNull, like, ne } from 'drizzle-orm'
 import { db, pool } from '../src/db'
 import {
   auditLog,
@@ -63,7 +63,7 @@ function serverFnUrl(exportName: string, file = 'groups'): string {
   return `${BASE}/_serverFn/${id}`
 }
 
-type CallResult = { ok: true; value: unknown } | { ok: false; error: string }
+type CallResult = { ok: true; value: string } | { ok: false; error: string }
 
 /**
  * Server functions speak seroval, not plain JSON — posting raw JSON gets you a
@@ -87,6 +87,23 @@ async function call(exportName: string, data: unknown, file = 'groups'): Promise
   }
   // A thrown Error still comes back 200 with an error payload.
   if (text.includes('$TSR/Error')) return { ok: false, error: extractMessage(text) }
+  return { ok: true, value: text }
+}
+
+/**
+ * `fetchGroups` is a GET server function, and a GET one answers
+ * `expected GET method. Got POST` (README "Things that will bite you" #12).
+ * The payload rides in a query param, not the body.
+ */
+async function callGet(exportName: string, data: unknown, file = 'groups'): Promise<CallResult> {
+  const payload = encodeURIComponent(JSON.stringify(toJSON({ data })))
+  const response = await fetch(`${serverFnUrl(exportName, file)}?payload=${payload}`, {
+    method: 'GET',
+    headers: { 'x-tsr-serverFn': 'true', Origin: BASE, Cookie: cookie },
+  })
+  const text = await response.text()
+  if (text.includes('$TSR/Error')) return { ok: false, error: extractMessage(text) }
+  if (!response.ok) return { ok: false, error: extractMessage(text) }
   return { ok: true, value: text }
 }
 
@@ -233,10 +250,99 @@ async function main() {
   const renamed = `${PREFIX}cell-a-renamed`
   check(
     'renames a cell',
-    (await call('updateGroup', { id: cellId, name: renamed, leaderUserId: null, description: 'x' }))
-      .ok,
+    (
+      await call('updateGroup', {
+        id: cellId,
+        name: renamed,
+        leaderMemberId: null,
+        description: 'x',
+      })
+    ).ok,
   )
   check('rename persisted', (await groupIdByName(renamed)) === cellId)
+
+  /*
+   * --- a leader is a MEMBER, not a user (DECISIONS.md §2) ----------------
+   *
+   * The point of the change: any of the ~910 members can lead a cell, not just
+   * the handful who happen to have logins. So the positive case is "an
+   * ordinary member with no account can be made leader", and the negative case
+   * is "a user id is not accepted in that field".
+   */
+  const [candidate] = await db
+    .select({ id: members.id, name: members.displayName })
+    .from(members)
+    .where(and(isNull(members.mergedIntoId), isNull(members.userId)))
+    .limit(1)
+  if (!candidate) throw new Error('No member without a login to test leadership with.')
+
+  const named = await call('updateGroup', {
+    id: cellId,
+    name: renamed,
+    leaderMemberId: candidate.id,
+    description: 'x',
+  })
+  check('a member with no login can be made a cell leader', named.ok, named.ok ? '' : named.error)
+
+  const led = await db.query.groups.findFirst({ where: eq(groups.id, cellId) })
+  check(
+    'the leader is stored as a member id',
+    led?.leaderMemberId === candidate.id,
+    `stored ${led?.leaderMemberId ?? 'null'}, expected ${candidate.id}`,
+  )
+
+  const listed = await callGet('fetchGroups', undefined)
+  check(
+    "the named member is shown as the cell's leader",
+    listed.ok && listed.value.includes(candidate.name),
+    listed.ok ? 'the leader name was not in the payload' : listed.error,
+  )
+  /*
+   * The picker must offer the whole roster. Two options would mean it is still
+   * listing users; this roster has ~910 members, so anything under 100 says
+   * the query went back to `user`.
+   */
+  const optionCount = await db
+    .select({ value: countFn() })
+    .from(members)
+    .where(and(isNull(members.mergedIntoId), ne(members.status, 'deceased')))
+  const expectedOptions = Number(optionCount[0]?.value ?? 0)
+  const sampled = await db
+    .select({ name: members.displayName })
+    .from(members)
+    .where(and(isNull(members.mergedIntoId), ne(members.status, 'deceased')))
+    .orderBy(desc(members.displayName))
+    .limit(1)
+  check(
+    `the leader picker offers members, not just the users with logins (${expectedOptions} on the roll)`,
+    expectedOptions > 100 && listed.ok && listed.value.includes(sampled[0]?.name ?? '\u0000'),
+    'the last member alphabetically was missing from leaderOptions',
+  )
+
+  /*
+   * A Better Auth user id is a nanoid, not a uuid, so this is both the "wrong
+   * table" case and the "malformed id" case at once. It must be refused rather
+   * than written.
+   */
+  const asUser = await call('updateGroup', {
+    id: cellId,
+    name: renamed,
+    leaderMemberId: 'ZrLg2B3eqXJl84Sgf8g7Uo1wwObJQzyF',
+    description: 'x',
+  })
+  check(
+    'refuses a user id in the leader field',
+    !asUser.ok,
+    asUser.ok ? 'a user id was accepted as a member leader' : '',
+  )
+
+  // Put it back to nobody, so the rest of the guard-rail tests start clean.
+  await call('updateGroup', {
+    id: cellId,
+    name: renamed,
+    leaderMemberId: null,
+    description: 'x',
+  })
 
   // --- the guard rails ---------------------------------------------------
   const bucket = await db.query.groups.findFirst({
@@ -260,7 +366,7 @@ async function main() {
     const renameBucket = await call('updateGroup', {
       id: bucket.id,
       name: `${PREFIX}renamed-bucket`,
-      leaderUserId: null,
+      leaderMemberId: null,
       description: null,
     })
     check(
@@ -361,13 +467,13 @@ async function main() {
   const ministryA = await call('createGroup', {
     name: `${PREFIX}Choir`,
     type: 'ministry',
-    leaderUserId: null,
+    leaderMemberId: null,
     description: null,
   })
   const ministryB = await call('createGroup', {
     name: `${PREFIX}Ushers`,
     type: 'ministry',
-    leaderUserId: null,
+    leaderMemberId: null,
     description: null,
   })
   check('two test ministries were created', ministryA.ok && ministryB.ok)
@@ -383,7 +489,7 @@ async function main() {
   const cellGroup = await call('createGroup', {
     name: `${PREFIX}ClobberCell`,
     type: 'cell',
-    leaderUserId: null,
+    leaderMemberId: null,
     description: null,
   })
   check('a non-ministry group was created for the clobber test', cellGroup.ok)

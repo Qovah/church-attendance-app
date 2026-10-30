@@ -57,6 +57,13 @@
       "when": 1793354912375,
       "tag": "0007_short_sally_floyd",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1793366247392,
+      "tag": "0008_pretty_lionheart",
+      "breakpoints": true
     }
   ]
 }

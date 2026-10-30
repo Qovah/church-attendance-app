@@ -158,7 +158,8 @@ households                     -- solves the 69 shared-phone rows
 
 groups
   id, name, type enum(cell, ministry)   -- two types, because there are two behaviours
-  parent_id uuid fk null, leader_user_id uuid fk null
+  parent_id uuid fk null
+  leader_member_id uuid fk -> members null   -- a MEMBER, not a user: see §4.3
   is_active bool
 
 group_members
@@ -239,6 +240,7 @@ GHLC runs **both cells and ministries**, so the two serve different purposes and
 - **Ministries are for segmentation.** `group_members` allows unlimited overlapping membership of choir, ushers, media, protocol. A ministry leader never marks a roll — otherwise the same person gets marked twice by two leaders.
 - A seeded **"Unassigned"** cell catches every member without one, owned explicitly by an admin. This makes the gap _visible_ on the roster-health report instead of silently rendering someone absent every week forever.
 - `unique (service_id, member_id)` is the backstop: even if two people mark someone, they count once.
+- **A cell's leader is a member, not a user.** `groups.leader_member_id` references `members.id`. It pointed at `user.id` originally, which meant the leader picker could only offer the two people who happened to have logins while the other ~908 cell leaders were unnameable. Leading a cell is a fact about the church; having an account is a fact about the app. Being named here grants **no** app access — that is a separate explicit action, see §5.
 
 **Youth are mixed into the regular cells** — there is no separate youth structure, so no special-casing in the model. Youth-specific reporting still works off `birth_date` / `age_group_reported`, and segments can target the 13–19 band without a dedicated group.
 
@@ -294,6 +296,7 @@ Deliberate choices:
 - **Everyone can read a phone number; not everyone can read a home address.** A leader who can see that someone has missed three Sundays but cannot ring them has been handed a problem and no way to act on it, so `member:read:phone` is universal. Home and digital addresses stay behind `member:read:all`: a number is what you need to follow someone up, an address is what you need to turn up at their door, and roughly a third of the roster are minors. Redaction is server-side in both cases, so a narrower role never receives the data at all — it is not merely hidden by the UI.
 - **The secretary holds `service:manage`** so the role is self-sufficient: create today's gathering, mark the roll, close it, without needing an admin to unlock the morning.
 - `sms:send` is split from `sms:draft` because sending spends real credits.
+- **A login is never a side effect.** Naming someone a cell leader (§4.3) does not create an account. A distinct "Give access" action on the member record, behind `user:manage`, provisions one: role `group_leader`, a generated password, `must_change_password` set. The rejected alternative was auto-creating an account per leader — app access reaches member data including roughly 302 minors, so it is granted one person at a time rather than by a dropdown. The generated password is texted only when the SMS provider is actually configured, and otherwise shown on screen once; it is never logged, stored in readable form, or written to the audit log, because the dry-run provider writes message bodies to the Worker log.
 
 ---
 

@@ -18,6 +18,12 @@ import {
   memberStatusEnum,
   membershipStageEnum,
 } from './enums'
+/*
+ * The other half of the mutual foreign key described in ./groups.ts: a member
+ * points at their primary cell, a cell points at the member who leads it.
+ * Lazy on both sides via drizzle's `AnyPgColumn` thunk, so inert at runtime.
+ */
+// oxlint-disable-next-line import/no-cycle
 import { groups } from './groups'
 
 /**

@@ -1,18 +1,28 @@
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, notFound } from '@tanstack/react-router'
-import { ChevronLeft, Pencil } from 'lucide-react'
+import { ChevronLeft, KeyRound, Pencil, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { MONTHS, type MemberFormValues, MemberForm } from '@/components/member-form'
 import { RouteNotFound } from '@/components/route-states'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { isRecordGone } from '@/lib/errors'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { formatServiceDate } from '@/lib/dates'
 import { memberQueryOptions, membersQueryOptions } from '@/lib/queries/members'
 import { memberHistoryQueryOptions } from '@/lib/queries/reports'
+import { sessionQueryOptions } from '@/lib/queries/session'
 import { updateMember } from '@/lib/server/members'
+import { grantMemberAccess } from '@/lib/server/users'
 
 export const Route = createFileRoute('/_app/members/$memberId')({
   loader: async ({ context, params }) => {
@@ -150,8 +160,186 @@ function MemberDetailPage() {
         </dl>
       )}
 
-      {!editing ? <AttendanceHistory memberId={memberId} /> : null}
+      {!editing ? (
+        <>
+          <AppAccess
+            memberId={memberId}
+            name={member.displayName}
+            hasLogin={member.hasLogin}
+            hasPhone={member.phoneE164 !== null}
+          />
+          <AttendanceHistory memberId={memberId} />
+        </>
+      ) : null}
     </div>
+  )
+}
+
+/**
+ * "Give access" — create a login for this member.
+ *
+ * Separate from being named a cell leader, on purpose and by decision
+ * (DECISIONS.md §2): a leader is a fact about the church, an account is a fact
+ * about the app, and an account can read member data including minors. So it
+ * is one deliberate act per person, behind `user:manage`.
+ *
+ * The capability check here only decides whether to draw the button. The
+ * server function re-checks it, because every server function is a publicly
+ * POST-able endpoint and a route guard is UX (CLAUDE.md §2).
+ */
+function AppAccess({
+  memberId,
+  name,
+  hasLogin,
+  hasPhone,
+}: {
+  memberId: string
+  name: string
+  hasLogin: boolean
+  hasPhone: boolean
+}) {
+  const { data: session } = useSuspenseQuery(sessionQueryOptions)
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
+  const [granted, setGranted] = useState<{
+    delivery: 'sms' | 'screen'
+    password: string | null
+    smsError: string | null
+    phoneE164: string
+  } | null>(null)
+
+  const grant = useMutation({
+    mutationFn: () => grantMemberAccess({ data: { memberId } }),
+    onSuccess: async (result) => {
+      setConfirming(false)
+      setGranted({
+        delivery: result.delivery,
+        password: result.password,
+        smsError: result.smsError,
+        phoneE164: result.phoneE164,
+      })
+      await queryClient.invalidateQueries({ queryKey: ['member', memberId] })
+      await queryClient.invalidateQueries({ queryKey: ['users'] })
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  if (!session.capabilities.includes('user:manage')) return null
+
+  return (
+    <section className="mt-10">
+      <h2 className="font-display text-2xl font-light">App access</h2>
+
+      {hasLogin ? (
+        <div className="mt-3 flex items-start gap-3 rounded-xl border bg-card px-4 py-3.5 text-sm">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
+          <p>
+            {name} can sign in to the app. Change their role, deactivate the account or reset the
+            password from{' '}
+            <Link to="/users" className="underline underline-offset-4">
+              Users
+            </Link>
+            .
+          </p>
+        </div>
+      ) : (
+        <div className="mt-3 rounded-xl border bg-card px-4 py-3.5">
+          <p className="text-sm text-muted-foreground">
+            {name} has no login and cannot open the app. Leading a cell does not need one — give
+            access only if they should see member records themselves.
+          </p>
+          {!hasPhone ? (
+            <p className="mt-2 flex items-start gap-2 text-sm text-destructive">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+              No phone number on record, and that is what people sign in with. Add one first.
+            </p>
+          ) : null}
+          <Button
+            className="mt-3"
+            variant="outline"
+            disabled={!hasPhone}
+            onClick={() => setConfirming(true)}
+          >
+            <KeyRound className="size-4" />
+            Give access
+          </Button>
+        </div>
+      )}
+
+      {confirming ? (
+        <Dialog open onOpenChange={(open) => !open && setConfirming(false)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Give {name} access to the app?</DialogTitle>
+              <DialogDescription>
+                They get a cell leader account: they will be able to take attendance, see their own
+                cell and read members&rsquo; phone numbers. Not home addresses. You can change the
+                role or switch the account off afterwards from Users.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>
+                Cancel
+              </Button>
+              <Button disabled={grant.isPending} onClick={() => grant.mutate()}>
+                {grant.isPending ? 'Creating the account…' : 'Give access'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+
+      {granted ? (
+        <Dialog open onOpenChange={(open) => !open && setGranted(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{name} can now sign in</DialogTitle>
+              <DialogDescription>
+                They sign in with {formatPhoneForDisplay(granted.phoneE164)} and must choose their
+                own password the first time.
+              </DialogDescription>
+            </DialogHeader>
+
+            {granted.password ? (
+              <div className="space-y-3 py-2">
+                {/*
+                 * Shown once and never recoverable — it is not stored in
+                 * readable form anywhere. If it is lost the way back is a
+                 * password reset on the Users screen, not a lookup.
+                 */}
+                <p className="text-sm">
+                  Read this out to them now. It is not saved anywhere and cannot be shown again.
+                </p>
+                <p className="rounded-lg border bg-muted/50 px-4 py-3 text-center font-mono text-lg tracking-wide select-all">
+                  {granted.password}
+                </p>
+                {granted.smsError ? (
+                  <p className="flex items-start gap-2 text-sm text-destructive">
+                    <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                    The text did not send ({granted.smsError}), so nothing has reached their phone.
+                    Read the password out instead.
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    SMS is not configured yet, so nothing was texted.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="py-2 text-sm">
+                Their password has been texted to {formatPhoneForDisplay(granted.phoneE164)}. It is
+                not shown here, and it is not stored anywhere readable — if it goes missing, reset
+                it from Users.
+              </p>
+            )}
+
+            <DialogFooter>
+              <Button onClick={() => setGranted(null)}>Done</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </section>
   )
 }
 

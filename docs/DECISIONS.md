@@ -47,7 +47,7 @@ As built, with two things decided during implementation rather than before it:
   phone that by assumption is not the approver's, so it must not become an
   oracle for who can approve.
 
-## 2. Cell leaders are members, not logins — pending
+## 2. Cell leaders are members, not logins — built
 
 Today `groups.leader_user_id` points at `user.id`, so the leader dropdown can
 only offer the two people who have logins.
@@ -67,7 +67,8 @@ only offer the two people who have logins.
 - The existing Dansoman leader is a user with no linked member record, so the
   migration clears it and Nana re-picks the member. One cell.
 - The picker must be **searchable**. A 910-row `<Select>` is unusable on a
-  phone.
+  phone. As built it is a type-to-filter listbox drawing at most 40 matches
+  with a count of the rest.
 
 ## 3. Birthday messages — pending
 

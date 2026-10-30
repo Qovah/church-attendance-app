@@ -15,14 +15,24 @@
  */
 import { createServerFn } from '@tanstack/react-start'
 import { and, asc, count, eq, isNull, ne, or, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { z } from 'zod'
 import { db } from '@/db'
-import { groupMembers, groups, members, user as userTable } from '@/db/schema'
+import { groupMembers, groups, members } from '@/db/schema'
 import { GROUP_TYPES, GROUP_TYPE_LABELS } from '@/lib/groups'
 import type { GroupType } from '@/lib/groups'
 import { recordAudit } from './audit'
 import { requireCapability } from './middleware'
 import { notMerged } from './roster-filters'
+
+/*
+ * Aliases, because both of these tables appear twice in one statement now that
+ * a leader is a member: `members` is joined once as the group's leader and
+ * once as the people the group holds, and `groups` is joined as a member's own
+ * primary cell while `groups` is also the row being selected.
+ */
+const leaderMember = alias(members, 'leader_member')
+const leaderCell = alias(groups, 'leader_cell')
 
 export type GroupRow = {
   id: string
@@ -31,16 +41,37 @@ export type GroupRow = {
   description: string | null
   isActive: boolean
   isUnassignedBucket: boolean
-  leaderUserId: string | null
+  /** A member, not a user — see the column comment on `groups.leaderMemberId`. */
+  leaderMemberId: string | null
   leaderName: string | null
   /** For cells: members who belong to it. For others: segmentation members. */
   memberCount: number
 }
 
+/**
+ * One row of the leader picker.
+ *
+ * `cellName` and `membershipStage` are carried for disambiguation, not
+ * decoration: this roster has real duplicate names, so a bare list of 910
+ * names cannot be chosen from correctly. Deliberately no phone number — about
+ * 70 members have none and must still be selectable, so a phone can never be
+ * what identifies a row.
+ */
+export type LeaderOption = {
+  id: string
+  name: string
+  cellName: string | null
+  membershipStage: string
+}
+
 export type GroupsPayload = {
   groups: GroupRow[]
-  /** Everyone who could lead a group, for the leader picker. */
-  leaderOptions: { id: string; name: string; role: string }[]
+  /**
+   * Every member who could lead a group — all ~910 of them, not the two with
+   * logins. Leading a cell is a fact about the church; having an account is a
+   * fact about the app (DECISIONS.md §2).
+   */
+  leaderOptions: LeaderOption[]
   /**
    * Members nobody is responsible for marking — the gap that makes people
    * invisible. Counts both a null `primaryCellId` and the "Unassigned" bucket,
@@ -82,20 +113,32 @@ export const fetchGroups = createServerFn({ method: 'GET' })
         description: groups.description,
         isActive: groups.isActive,
         isUnassignedBucket: groups.isUnassignedBucket,
-        leaderUserId: groups.leaderUserId,
-        leaderName: userTable.name,
+        leaderMemberId: groups.leaderMemberId,
+        leaderName: leaderMember.displayName,
         memberCount: sql<number>`case when ${groups.type} = 'cell' then ${cellCount} else ${segmentCount} end`,
       })
       .from(groups)
-      .leftJoin(userTable, eq(userTable.id, groups.leaderUserId))
+      .leftJoin(leaderMember, eq(leaderMember.id, groups.leaderMemberId))
       .orderBy(asc(groups.type), asc(groups.name))
 
     const [leaderOptions, unassigned] = [
+      /*
+       * Every live member, ordered by name. Not filtered to those with a
+       * phone number: ~70 have none and a cell leader without a mobile is an
+       * ordinary thing here, so filtering on one would quietly make those
+       * people unleadable.
+       */
       await db
-        .select({ id: userTable.id, name: userTable.name, role: userTable.role })
-        .from(userTable)
-        .where(eq(userTable.banned, false))
-        .orderBy(asc(userTable.name)),
+        .select({
+          id: members.id,
+          name: members.displayName,
+          cellName: leaderCell.name,
+          membershipStage: members.membershipStage,
+        })
+        .from(members)
+        .leftJoin(leaderCell, eq(leaderCell.id, members.primaryCellId))
+        .where(and(notMerged, ne(members.status, 'deceased')))
+        .orderBy(asc(members.displayName)),
 
       await db
         .select({ value: count() })
@@ -112,7 +155,7 @@ export const fetchGroups = createServerFn({ method: 'GET' })
         type: r.type as GroupType,
         memberCount: Number(r.memberCount),
       })),
-      leaderOptions: leaderOptions.map((u) => ({ ...u, role: u.role ?? 'group_leader' })),
+      leaderOptions,
       unassignedCount: Number(unassigned[0]?.value ?? 0),
     }
   })
@@ -126,7 +169,7 @@ const nameSchema = z
 const createGroupInput = z.object({
   name: nameSchema,
   type: z.enum(GROUP_TYPES),
-  leaderUserId: z.string().trim().min(1).nullable().optional(),
+  leaderMemberId: z.string().uuid().nullable().optional(),
   description: z.string().trim().max(500).nullable().optional(),
 })
 
@@ -150,7 +193,7 @@ export const createGroup = createServerFn({ method: 'POST' })
       .values({
         name: data.name,
         type: data.type,
-        leaderUserId: data.leaderUserId ?? null,
+        leaderMemberId: data.leaderMemberId ?? null,
         description: data.description ?? null,
       })
       .returning({ id: groups.id })
@@ -162,7 +205,7 @@ export const createGroup = createServerFn({ method: 'POST' })
       action: 'group.created',
       entityType: 'group',
       entityId: created.id,
-      after: { name: data.name, type: data.type, leaderUserId: data.leaderUserId ?? null },
+      after: { name: data.name, type: data.type, leaderMemberId: data.leaderMemberId ?? null },
     })
 
     return { id: created.id, name: data.name, type: data.type }
@@ -171,7 +214,7 @@ export const createGroup = createServerFn({ method: 'POST' })
 const updateGroupInput = z.object({
   id: z.string().uuid(),
   name: nameSchema,
-  leaderUserId: z.string().trim().min(1).nullable(),
+  leaderMemberId: z.string().uuid().nullable(),
   description: z.string().trim().max(500).nullable(),
 })
 
@@ -214,7 +257,7 @@ export const updateGroup = createServerFn({ method: 'POST' })
       .update(groups)
       .set({
         name: data.name,
-        leaderUserId: data.leaderUserId,
+        leaderMemberId: data.leaderMemberId,
         description: data.description,
         updatedAt: new Date(),
       })
@@ -227,12 +270,12 @@ export const updateGroup = createServerFn({ method: 'POST' })
       entityId: data.id,
       before: {
         name: existing.name,
-        leaderUserId: existing.leaderUserId,
+        leaderMemberId: existing.leaderMemberId,
         description: existing.description,
       },
       after: {
         name: data.name,
-        leaderUserId: data.leaderUserId,
+        leaderMemberId: data.leaderMemberId,
         description: data.description,
       },
     })
