@@ -63,6 +63,45 @@
   "find_additional_modules": true,
   "rules": [{ "type": "ESModule", "globs": ["**/*.mjs", "**/*.js"] }],
 
+  /*
+   * Non-secret configuration. Deliberately here rather than as Worker secrets:
+   * these are endpoints and switches, not credentials, and having them in the
+   * diff means a change to how the app behaves in production is reviewable.
+   *
+   * The actual secrets — DATABASE_URL, BETTER_AUTH_SECRET,
+   * SIMPLYSEND_WEBHOOK_SECRET — are set with `wrangler secret put` and are
+   * never in this repo. List them with:
+   *   npx wrangler secret list --name ghlc-attendance
+   */
+  "vars": {
+    /*
+     * Better Auth builds callback and cookie URLs from this, so it must match
+     * the origin the browser actually used or login silently fails. Change it
+     * in the same commit as any custom domain, and redeploy — unlike a secret,
+     * a var only takes effect on deploy.
+     */
+    "BETTER_AUTH_URL": "https://ghlc-attendance.qovah.workers.dev",
+
+    /* SimplySend's API host. Public endpoint; the key is the secret. */
+    "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
+
+    /*
+     * No SMS leaves the Worker while this is "true" — OTP codes are written to
+     * the log instead (`pnpm cf:tail`).
+     *
+     * It is "true" deliberately, not by omission: SIMPLYSEND_API_KEY,
+     * SIMPLYSEND_ANON_KEY and SIMPLYSEND_SENDER_ID are all still empty, and the
+     * Sender ID is not yet approved by SimplySend. With real credentials absent
+     * the code falls back to dry-run anyway, so this only makes the intent
+     * explicit — and makes it impossible to start texting ~1,000 real people
+     * the moment a key is added, without someone also flipping this.
+     *
+     * Flip to "false" only once `smsProviderStatus()` reports configured, which
+     * the admin UI shows. Then test with ONE phone you own before any campaign.
+     */
+    "SMS_DRY_RUN": "true",
+  },
+
   "observability": {
     "enabled": true,
   },
