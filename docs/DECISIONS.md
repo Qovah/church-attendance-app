@@ -1,0 +1,77 @@
+# Decisions taken, not yet all built
+
+Design calls made by Nana on 2026-10-30, recorded so they are not re-litigated
+or forgotten. Each says what was chosen and, where it matters, what was
+rejected — the rejected option is usually the one someone will suggest again.
+
+Status: **pending** means agreed but not built.
+
+---
+
+## 1. Approval before closing a roll — pending
+
+Closing a roll currently needs only `attendance:record`. It will need approval.
+
+| Question | Decision |
+| --- | --- |
+| The roll while it waits | **Locks as "submitted"**, but the submitter can **withdraw** it to keep editing, which cancels the request |
+| Who may approve | **admin, pastor, secretary** |
+| How an approver hears about it | **In-app queue on the dashboard**, like the existing "gatherings are still open" banner. No SMS |
+| Admin standing next to you | **Re-enters their own password** in a dialog on the marker's phone, approving on the spot |
+
+Notes that follow from this:
+
+- Locking is what makes approval mean anything: the approver must be approving
+  the numbers they were shown. Withdrawal is the escape hatch for "someone
+  arrived late", and it cancels rather than silently mutating a pending request.
+- In-person approval must be attributed to the **approver** in the audit log,
+  not to whoever is holding the phone. Re-entering the password is what proves
+  it was really them — this is the only reason to ask for a password again.
+- No SMS, deliberately: the Sender ID is still unapproved and the queue costs
+  nothing.
+
+## 2. Cell leaders are members, not logins — pending
+
+Today `groups.leader_user_id` points at `user.id`, so the leader dropdown can
+only offer the two people who have logins.
+
+- The leader becomes a **member** reference. Any of the ~910 can lead a cell,
+  including the 70 with no phone number.
+- Being a leader does **not** create a login. A separate, explicit **"Give
+  access"** action creates one when you actually want that person in the app.
+  Rejected: auto-creating a login per leader — it would hand app access to
+  every cell leader, and app access means member data including minors.
+- A granted account gets `group_leader`, a generated password and
+  `mustChangePassword`.
+- Password delivery: **by SMS**, once SimplySend is live. Until then the app
+  must **show it once on screen** and must NOT fall back to the dry-run
+  provider, which writes the message body to the Worker log — that would put a
+  credential in the logs.
+- The existing Dansoman leader is a user with no linked member record, so the
+  migration clears it and Nana re-picks the member. One cell.
+- The picker must be **searchable**. A 910-row `<Select>` is unusable on a
+  phone.
+
+## 3. Birthday messages — pending
+
+Nobody on the roll has an exact date: 0 of 910 have `birth_date`, 905 have only
+`birth_month`. The column already exists; the old Google Form never asked.
+
+- Collect dates **two ways**: a date field on the **member edit form**, and a
+  **"missing birthdays" worklist** filterable by cell so a leader can be handed
+  their own list.
+- Sending is **automatic, with a kill switch** — a daily job sends them, a
+  setting pauses it, and a daily cap limits the blast radius.
+  Rejected: a draft queue for approval. Also rejected: unbounded automatic
+  sending.
+- Consequences to build for, not discover: a cron that retries must not text
+  anybody twice, so sends need an idempotency record per member per year. The
+  kill switch has to be reachable by someone who is not a developer. The cap
+  needs a defined behaviour when it is hit — it should report, not fail quietly.
+
+---
+
+## Still unanswered
+
+- Whether any role other than admin/pastor may draft an SMS campaign.
+- What happens to people whose birth date is never collected.
