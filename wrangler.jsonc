@@ -1,0 +1,57 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ghlc-attendance",
+
+  /*
+   * Deliberately minimal. Nitro's `cloudflare-module` preset reads this file
+   * at build time, merges it, and writes the real config to
+   * `.output/server/wrangler.json` — filling in `main` and the `assets`
+   * directory from its own output paths. Setting either of those here does
+   * not work: Nitro overrides them and logs "is overridden and will be
+   * ignored". So this file is for identity, compatibility and bindings only.
+   *
+   * compatibility_date must stay >= 2025-04-01 for
+   * `nodejs_compat_populate_process_env`, which is what lets
+   * `process.env.BETTER_AUTH_SECRET` and friends resolve from Worker secrets
+   * instead of being undefined. Nitro's preset would otherwise default this to
+   * 2024-09-19, which is too old. Don't lower it.
+   *
+   * `nodejs_compat` is implied at this date, but is listed explicitly because
+   * `pg` needs node:net / node:tls / node:crypto, and that should be obvious to
+   * anyone reading this file before changing the flag.
+   */
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  /*
+   * Do not let Wrangler re-bundle. Nitro has already produced a complete ESM
+   * bundle; running it through Wrangler's esbuild pass a second time is not
+   * merely redundant, it breaks the app.
+   *
+   * That second pass applies esbuild's `keepNames`, rewriting every function as
+   * `__name(fn, "originalName")` and defining `__name` inside the Worker's own
+   * module scope. Seroval serialises the SSR stream to the browser by
+   * *stringifying* its functions, so that wrapper text gets copied verbatim
+   * into the HTML — where `__name` does not exist. The inline payload script
+   * throws `ReferenceError: __name is not defined`, the router manifest is
+   * never assigned, and React removes the server-rendered markup it had just
+   * been given.
+   *
+   * The symptom is nasty: correct HTML on the wire, HTTP 200, nothing in the
+   * server logs, and a blank white page. Verify with
+   *   curl -s localhost:3000/login | grep -c __name     # expect 0
+   * Nitro's own output contains no `__name` at all, which is how we know the
+   * second pass is responsible.
+   *
+   * `find_additional_modules` + `rules` are what make this work: with bundling
+   * off, Wrangler must be told to upload Nitro's chunks/ files as ES modules
+   * rather than only the entry point.
+   */
+  "no_bundle": true,
+  "find_additional_modules": true,
+  "rules": [{ "type": "ESModule", "globs": ["**/*.mjs", "**/*.js"] }],
+
+  "observability": {
+    "enabled": true,
+  },
+}

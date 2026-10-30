@@ -29,6 +29,36 @@ import fs from 'node:fs'
 import path from 'node:path'
 import pdfmake from 'pdfmake'
 import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces'
+/*
+ * pdfkit really does export this — pdfmake's own browser entry calls
+ * `require('pdfkit').registerStdFonts(...)`. It is simply absent from the
+ * typings, and because `pdfkit` already resolves to a typed module we cannot
+ * add it by declaration merging. Scoped to this one import deliberately.
+ */
+// @ts-expect-error -- untyped export, see above
+import { registerStdFonts } from 'pdfkit'
+import Helvetica from 'pdfkit/standard-fonts/Helvetica'
+import HelveticaBold from 'pdfkit/standard-fonts/HelveticaBold'
+import HelveticaBoldOblique from 'pdfkit/standard-fonts/HelveticaBoldOblique'
+import HelveticaOblique from 'pdfkit/standard-fonts/HelveticaOblique'
+
+/*
+ * Register the base-14 metrics explicitly, rather than letting pdfkit find
+ * them.
+ *
+ * On Node, pdfkit loads these AFM metrics off its own disk the first time a
+ * standard font is used. A Cloudflare Worker has no filesystem, so that lookup
+ * never happens and every export dies with
+ * `Standard font "Helvetica-Bold" is not registered. Call registerStdFonts()`.
+ *
+ * Importing the metrics as modules bundles them (a few KB each) instead, which
+ * works in both runtimes. Only the four Helvetica faces are registered,
+ * matching ALLOWED_FONT_NAMES below — Courier, Times, Symbol and ZapfDingbats
+ * are never referenced and would be dead weight in the Worker bundle.
+ *
+ * Calling this on Node is harmless; registration is idempotent.
+ */
+registerStdFonts(Helvetica, HelveticaBold, HelveticaOblique, HelveticaBoldOblique)
 
 /*
  * The access policies are a PROCESS-WIDE singleton, so they are set here at

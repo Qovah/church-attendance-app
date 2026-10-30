@@ -11,6 +11,15 @@ build/
 .env.*
 !.env.example
 
+# Cloudflare. `.dev.vars` is the Workers runtime's version of `.env` and holds
+# the same live SimplySend key — it is a separate filename, so the rules above
+# do NOT cover it. `.wrangler/` is local workerd state; the generated
+# `worker-configuration.d.ts` comes from `wrangler types` and is reproducible.
+.dev.vars
+.dev.vars.*
+.wrangler/
+worker-configuration.d.ts
+
 # Generated route tree
 src/routeTree.gen.ts
 

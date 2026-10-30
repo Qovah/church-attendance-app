@@ -102,6 +102,27 @@ export const auth = betterAuth({
     max: 20,
   },
 
+  advanced: {
+    /*
+     * Where the caller's IP comes from behind Cloudflare.
+     *
+     * Without this the Worker warns "Rate limiting could not determine a
+     * client IP and is falling back to a single shared per-path bucket" — i.e.
+     * the 20-per-minute limit above becomes global rather than per-person. One
+     * leader mistyping their password on a Sunday morning would then lock out
+     * every other leader trying to sign in, which is precisely when the app is
+     * under load.
+     *
+     * `cf-connecting-ip` is set by Cloudflare itself and cannot be spoofed by
+     * the client: the edge overwrites any inbound copy. Do not add
+     * `x-forwarded-for` alongside it — that one IS caller-supplied, so anyone
+     * could evade the limit by varying it.
+     */
+    ipAddress: {
+      ipAddressHeaders: ['cf-connecting-ip'],
+    },
+  },
+
   plugins: [
     /*
      * Kept ONLY so a phone number can be used as a sign-in identifier
