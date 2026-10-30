@@ -50,6 +50,13 @@
       "when": 1793308506290,
       "tag": "0006_purple_flatman",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1793354912375,
+      "tag": "0007_short_sally_floyd",
+      "breakpoints": true
     }
   ]
 }

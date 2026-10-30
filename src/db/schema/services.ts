@@ -102,6 +102,37 @@ export const services = pgTable(
     rollClosedBy: text('roll_closed_by').references(() => user.id, { onDelete: 'set null' }),
 
     /**
+     * Submitted for approval, and not yet approved. The middle state.
+     *
+     * A roll now has three states, not two, and they are distinguished by
+     * these columns rather than by a status enum so that every existing query
+     * for "is it closed?" keeps meaning what it meant:
+     *
+     *   open       closureRequestedAt null, rollClosedAt null
+     *   submitted  closureRequestedAt set,  rollClosedAt null   <- locked
+     *   closed     rollClosedAt set
+     *
+     * While submitted the roll is LOCKED: marking is refused. That is the
+     * whole point of approval — the approver has to be approving the figures
+     * they were shown, not whatever the roll drifted to while they read it.
+     * The submitter can withdraw, which clears these three columns and
+     * reopens marking; anyone else must approve or send it back.
+     */
+    closureRequestedAt: timestamp('closure_requested_at', { withTimezone: true }),
+    closureRequestedBy: text('closure_requested_by').references(() => user.id, {
+      onDelete: 'set null',
+    }),
+
+    /**
+     * The door headcount as submitted, held separately from `doorHeadcount`.
+     *
+     * It moves to `doorHeadcount` on approval and is dropped on withdrawal. A
+     * number the approver never agreed to must not be able to reach a report
+     * by way of a rejected or abandoned request.
+     */
+    closureRequestedHeadcount: integer('closure_requested_headcount'),
+
+    /**
      * How many members were active when the roll closed, so a historical
      * attendance rate stays honest as the roster grows.
      */
@@ -115,6 +146,8 @@ export const services = pgTable(
     uniqueIndex('services_type_date_unique').on(t.serviceTypeId, t.serviceDate),
     index('services_date_idx').on(t.serviceDate),
     index('services_roll_closed_idx').on(t.rollClosedAt),
+    /* The dashboard's pending-approval queue reads this on every load. */
+    index('services_closure_requested_idx').on(t.closureRequestedAt),
   ],
 )
 

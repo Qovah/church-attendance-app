@@ -66,6 +66,19 @@ export const AUDIT_ACTIONS = [
   'group.members_reassigned',
 
   'service.opened',
+
+  /*
+   * Closing now has a request half and an approval half. `attendance.closed`
+   * keeps its name and meaning — the roll became closed — because the check
+   * harnesses and the rows already in the database spell it that way; what is
+   * new is the payload, which records who submitted it and whether the
+   * approver was standing there in person.
+   */
+  'attendance.closure_requested',
+  'attendance.closure_withdrawn',
+  'attendance.closure_rejected',
+  'attendance.closure_approval_failed',
+
   'attendance.closed',
   'attendance.reopened',
   'attendance.amended.marked',
@@ -126,6 +139,10 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'group.members_reassigned': 'Cell members moved',
 
   'service.opened': 'Gathering opened',
+  'attendance.closure_requested': 'Sent for approval',
+  'attendance.closure_withdrawn': 'Approval request withdrawn',
+  'attendance.closure_rejected': 'Sent back for corrections',
+  'attendance.closure_approval_failed': 'Wrong password at approval',
   'attendance.closed': 'Roll closed',
   'attendance.reopened': 'Roll reopened',
   'attendance.amended.marked': 'Closed roll: marked present',
@@ -233,6 +250,11 @@ const FIELD_LABELS: Record<string, string> = {
   presentCount: 'Present',
   rosterSize: 'Active roster',
   doorHeadcount: 'Door headcount',
+  closureRequestedHeadcount: 'Door headcount submitted',
+  requestedBy: 'Submitted by',
+  approvedInPerson: 'Approved in person',
+  identifier: 'Phone or email tried',
+  note: 'Note',
   serviceTypeId: 'Kind of service',
   serviceDate: 'Date',
   memberIds: 'Members',

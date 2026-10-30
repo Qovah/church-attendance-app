@@ -42,6 +42,15 @@ export const CAPABILITIES = [
   'attendance:record',
   /** Reopen or edit a roll that has already been closed. */
   'attendance:amend',
+  /**
+   * Approve a roll somebody has submitted for closing.
+   *
+   * Separate from `attendance:record` precisely so that the person who marks
+   * is not usually the person who signs it off. Anyone may mark and submit;
+   * closing is the moment the figures become the ones reports quote, and it
+   * gets a second pair of eyes.
+   */
+  'attendance:approve',
 
   'report:read:all',
   'report:read:group',
@@ -102,6 +111,11 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
  *    create today's gathering, mark the roll, close it. Without it the person
  *    actually taking attendance would need an admin to unlock the morning.
  *  - sms:send is split from sms:draft because sending costs money.
+ *  - `attendance:approve` is held by admin, pastor and secretary, NOT by
+ *    group_leader. A cell leader marks and submits; somebody else signs it
+ *    off. Secretary has it because on an ordinary Sunday the secretary is the
+ *    person in the office, and an approval nobody present can give is an
+ *    approval that gets worked around.
  */
 const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   admin: CAPABILITIES,
@@ -113,6 +127,7 @@ const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'member:read:group',
     'attendance:record',
     'attendance:amend',
+    'attendance:approve',
     'report:read:all',
     'report:read:group',
     'sms:draft',
@@ -136,6 +151,7 @@ const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
     'member:read:group',
     'member:write',
     'attendance:record',
+    'attendance:approve',
     'service:manage',
   ],
 }

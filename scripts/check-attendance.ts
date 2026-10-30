@@ -347,23 +347,190 @@ async function main() {
     'a cell leader was allowed to reopen a roll',
   )
 
-  const closed = await call('closeService', { serviceId, doorHeadcount: 7 })
-  check('a cell leader can close the roll they took', closed.ok, closed.ok ? '' : closed.error)
+  /*
+   * Closing now takes two people. A cell leader submits; somebody with
+   * `attendance:approve` signs it off. Everything from here to the closed-row
+   * assertions is that contract.
+   */
+  const leaderClose = await call('closeService', { serviceId, doorHeadcount: 7 })
+  check(
+    'a cell leader cannot close directly (needs attendance:approve)',
+    !leaderClose.ok,
+    'a cell leader closed a roll without approval',
+  )
+
+  const submitted = await call('submitForApproval', { serviceId, doorHeadcount: 7 })
+  check(
+    'a cell leader can submit the roll for approval',
+    submitted.ok,
+    submitted.ok ? '' : submitted.error,
+  )
+
+  const pendingRow = await db.query.services.findFirst({
+    where: eq(services.id, serviceId),
+    columns: { closureRequestedAt: true, closureRequestedHeadcount: true, doorHeadcount: true },
+  })
+  check('the submission was recorded', Boolean(pendingRow?.closureRequestedAt))
+  check(
+    'the door headcount was frozen as submitted, not published',
+    pendingRow?.closureRequestedHeadcount === 7 && pendingRow?.doorHeadcount === null,
+    `requested=${pendingRow?.closureRequestedHeadcount} published=${pendingRow?.doorHeadcount}`,
+  )
+
+  const markWhilePending = await call('markAttendance', {
+    serviceId,
+    memberIds: [ids[0]!],
+    present: true,
+    viaGroupId: null,
+  })
+  check(
+    'a submitted roll is locked against marking',
+    !markWhilePending.ok,
+    'a roll waiting for approval was still editable',
+  )
+
+  const submitTwice = await call('submitForApproval', { serviceId, doorHeadcount: 9 })
+  check('submitting twice is refused', !submitTwice.ok)
+
+  /* The escape hatch: the submitter can take it back and keep marking. */
+  const withdrawn = await call('withdrawClosureRequest', { serviceId, note: null })
+  check('the submitter can withdraw', withdrawn.ok, withdrawn.ok ? '' : withdrawn.error)
+  const afterWithdraw = await db.query.services.findFirst({
+    where: eq(services.id, serviceId),
+    columns: { closureRequestedAt: true, closureRequestedHeadcount: true },
+  })
+  check(
+    'withdrawing cleared the request and its headcount',
+    !afterWithdraw?.closureRequestedAt && afterWithdraw?.closureRequestedHeadcount === null,
+  )
+  const markAfterWithdraw = await call('markAttendance', {
+    serviceId,
+    memberIds: [ids[0]!],
+    present: false,
+    viaGroupId: null,
+  })
+  check(
+    'marking works again after withdrawal',
+    markAfterWithdraw.ok,
+    markAfterWithdraw.ok ? '' : markAfterWithdraw.error,
+  )
+
+  /* Resubmit, then approve in person — the pastor-beside-you case. */
+  await call('submitForApproval', { serviceId, doorHeadcount: 7 })
+
+  /*
+   * The approver has to exist before anyone can type their password, and the
+   * admin account is otherwise not provisioned until the admin section below.
+   * Provision it, then restore the leader's session: the whole point of this
+   * flow is that the *leader* is the one signed in on the device.
+   */
+  const leaderCookie = cookie
+  await signIn(ADMIN_PHONE, 'admin', 'ZZ Check Admin')
+  cookie = leaderCookie
+
+  const selfApprove = await call('approveClosureInPerson', {
+    serviceId,
+    identifier: LEADER_PHONE,
+    password: HARNESS_PASSWORD,
+  })
+  check(
+    'a cell leader cannot approve in person with their own credentials',
+    !selfApprove.ok,
+    'a non-approver approved their own submission',
+  )
+  check(
+    'and the refusal does not say which part was wrong',
+    !selfApprove.ok && !selfApprove.error.toLowerCase().includes('not an approver'),
+    selfApprove.ok ? '' : selfApprove.error,
+  )
+
+  const wrongPassword = await call('approveClosureInPerson', {
+    serviceId,
+    identifier: ADMIN_PHONE,
+    password: 'definitely-not-the-password',
+  })
+  check('a wrong approver password is refused', !wrongPassword.ok)
+
+  const stillPending = await db.query.services.findFirst({
+    where: eq(services.id, serviceId),
+    columns: { rollClosedAt: true },
+  })
+  check('a failed approval did not close the roll', !stillPending?.rollClosedAt)
+
+  const failedAudit = await db
+    .select({ id: auditLog.id })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.entityId, serviceId),
+        eq(auditLog.action, 'attendance.closure_approval_failed'),
+      ),
+    )
+  check(
+    'failed approval attempts are audited',
+    failedAudit.length >= 2,
+    `got ${failedAudit.length}`,
+  )
+
+  const approved = await call('approveClosureInPerson', {
+    serviceId,
+    identifier: ADMIN_PHONE,
+    password: HARNESS_PASSWORD,
+  })
+  check(
+    'an approver can close it in person on the phone that marked the roll',
+    approved.ok,
+    approved.ok ? '' : approved.error,
+  )
 
   const closedRow = await db.query.services.findFirst({
     where: eq(services.id, serviceId),
-    columns: { rollClosedAt: true, rosterSizeAtClose: true, doorHeadcount: true },
+    columns: {
+      rollClosedAt: true,
+      rollClosedBy: true,
+      rosterSizeAtClose: true,
+      doorHeadcount: true,
+      closureRequestedBy: true,
+      closureRequestedHeadcount: true,
+    },
   })
   check('roll_closed_at was set', Boolean(closedRow?.rollClosedAt))
+
+  const adminRow = await db.query.user.findFirst({
+    where: eq(userTable.phoneNumber, ADMIN_PHONE),
+    columns: { id: true },
+  })
+  const leaderRow = await db.query.user.findFirst({
+    where: eq(userTable.phoneNumber, LEADER_PHONE),
+    columns: { id: true },
+  })
+  check(
+    'the close is attributed to the APPROVER, not the device owner',
+    Boolean(adminRow) && closedRow?.rollClosedBy === adminRow?.id,
+    `rollClosedBy=${closedRow?.rollClosedBy} admin=${adminRow?.id}`,
+  )
+  check(
+    'and who submitted it is still on the row',
+    Boolean(leaderRow) && closedRow?.closureRequestedBy === leaderRow?.id,
+    `closureRequestedBy=${closedRow?.closureRequestedBy} leader=${leaderRow?.id}`,
+  )
+  check(
+    'the submitted headcount was published and is no longer pending',
+    closedRow?.doorHeadcount === 7 && closedRow?.closureRequestedHeadcount === null,
+    `published=${closedRow?.doorHeadcount} pending=${closedRow?.closureRequestedHeadcount}`,
+  )
   check(
     'the active roster size was snapshotted',
     (closedRow?.rosterSizeAtClose ?? 0) > 0,
     `got ${closedRow?.rosterSizeAtClose}`,
   )
-  check('the door headcount was stored', closedRow?.doorHeadcount === 7)
 
-  const closeTwice = await call('closeService', { serviceId, doorHeadcount: null })
-  check('closing an already-closed roll is refused', !closeTwice.ok)
+  const approveTwice = await call('approveClosureInPerson', {
+    serviceId,
+    identifier: ADMIN_PHONE,
+    password: HARNESS_PASSWORD,
+  })
+  check('approving an already-closed roll is refused', !approveTwice.ok)
 
   const markAfterClose = await call('markAttendance', {
     serviceId,

@@ -23,7 +23,7 @@
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
-import { Check, ChevronLeft, Loader2, LockOpen, Search, X } from 'lucide-react'
+import { Check, ChevronLeft, Clock, Loader2, LockOpen, Search, Undo2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -42,9 +42,12 @@ import { formatServiceDate } from '@/lib/dates'
 import { attendanceSessionQueryOptions } from '@/lib/queries/attendance'
 import {
   type AttendanceRosterRow,
+  approveClosureInPerson,
   closeService,
   markAttendance,
   reopenService,
+  submitForApproval,
+  withdrawClosureRequest,
 } from '@/lib/server/attendance'
 
 export const Route = createFileRoute('/_app/attendance/$serviceId')({
@@ -75,6 +78,7 @@ function MarkAttendancePage() {
   const [query, setQuery] = useState('')
   const [cellFilter, setCellFilter] = useState<string | null>(null)
   const [closeOpen, setCloseOpen] = useState(false)
+  const [approveOpen, setApproveOpen] = useState(false)
 
   /**
    * Taps not yet acknowledged by the server, kept apart from server state so
@@ -88,7 +92,17 @@ function MarkAttendancePage() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const closed = Boolean(data.service.closedAt)
-  const locked = closed && !data.canAmend
+  /** Submitted and waiting on an approver. */
+  const awaitingApproval = !closed && Boolean(data.service.closureRequestedAt)
+  /*
+   * A roll waiting for approval is frozen for everybody, including an
+   * administrator — the approver has to be approving the figures they were
+   * shown. The way to change it is to withdraw the request, not to edit
+   * underneath it. The server enforces this too; this only keeps the rows from
+   * looking tappable.
+   */
+  const locked = (closed && !data.canAmend) || awaitingApproval
+  const submittedByMe = data.service.closureRequestedByMe
 
   const flush = useCallback(async () => {
     timer.current = null
@@ -222,6 +236,20 @@ function MarkAttendancePage() {
     scrollMargin,
   })
 
+  /**
+   * Everything that changes the roll's state invalidates the same three keys:
+   * this session, the services list, and the dashboard's pending-approval
+   * queue. Forgetting the third is how an approved roll stays in somebody
+   * else's queue until they reload.
+   */
+  const refreshAll = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['attendance', serviceId] }),
+      queryClient.invalidateQueries({ queryKey: ['services'] }),
+      queryClient.invalidateQueries({ queryKey: ['pending-approvals'] }),
+    ])
+  }, [queryClient, serviceId])
+
   const closeMutation = useMutation({
     mutationFn: (doorHeadcount: number | null) =>
       closeService({ data: { serviceId, doorHeadcount } }),
@@ -230,8 +258,42 @@ function MarkAttendancePage() {
       toast.success('Attendance closed', {
         description: `${result.presentCount} present out of ${result.rosterSize} active members.`,
       })
-      await queryClient.invalidateQueries({ queryKey: ['attendance', serviceId] })
-      await queryClient.invalidateQueries({ queryKey: ['services'] })
+      await refreshAll()
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  const submitMutation = useMutation({
+    mutationFn: (doorHeadcount: number | null) =>
+      submitForApproval({ data: { serviceId, doorHeadcount } }),
+    onSuccess: async (result) => {
+      setCloseOpen(false)
+      toast.success('Sent for approval', {
+        description: `${result.presentCount} marked present. The roll is locked until someone approves it, and you can withdraw it if you need to keep marking.`,
+      })
+      await refreshAll()
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  const withdrawMutation = useMutation({
+    mutationFn: () => withdrawClosureRequest({ data: { serviceId, note: null } }),
+    onSuccess: async () => {
+      toast.success('Taken out of the queue. You can keep marking.')
+      await refreshAll()
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  const approveInPersonMutation = useMutation({
+    mutationFn: (input: { identifier: string; password: string }) =>
+      approveClosureInPerson({ data: { serviceId, ...input } }),
+    onSuccess: async (result) => {
+      setApproveOpen(false)
+      toast.success(`Approved by ${result.approverName}`, {
+        description: `${result.presentCount} present out of ${result.rosterSize} active members.`,
+      })
+      await refreshAll()
     },
     onError: (e: Error) => toast.error(e.message),
   })
@@ -240,8 +302,7 @@ function MarkAttendancePage() {
     mutationFn: () => reopenService({ data: { serviceId } }),
     onSuccess: async () => {
       toast.success('Reopened. Changes from here are recorded in the audit log.')
-      await queryClient.invalidateQueries({ queryKey: ['attendance', serviceId] })
-      await queryClient.invalidateQueries({ queryKey: ['services'] })
+      await refreshAll()
     },
     onError: (e: Error) => toast.error(e.message),
   })
@@ -287,13 +348,66 @@ function MarkAttendancePage() {
                 </p>
               </div>
 
-              {!closed ? (
+              {!closed && !awaitingApproval ? (
                 <Button className="h-11" onClick={() => setCloseOpen(true)}>
                   Done
                 </Button>
               ) : null}
             </div>
           </div>
+
+          {awaitingApproval ? (
+            <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5">
+              <div className="flex items-start gap-3">
+                <Clock className="mt-0.5 size-4 shrink-0 text-primary" />
+                <p className="min-w-0 flex-1 text-sm">
+                  Waiting for approval
+                  {data.service.closureRequestedByName
+                    ? `, sent by ${data.service.closureRequestedByName}`
+                    : ''}
+                  . Marking is locked so the approver sees exactly these numbers
+                  {data.service.closureRequestedHeadcount !== null
+                    ? `, with ${data.service.closureRequestedHeadcount} counted at the door`
+                    : ''}
+                  .
+                </p>
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                {/*
+                 * An approver who did not submit it can sign off right here.
+                 * Approving your own submission is refused by the server — one
+                 * person pressing two buttons is not a second pair of eyes —
+                 * so they get the in-person dialog instead, same as everyone.
+                 */}
+                {data.canApprove && !submittedByMe ? (
+                  <Button
+                    size="sm"
+                    disabled={closeMutation.isPending}
+                    onClick={() => closeMutation.mutate(null)}
+                  >
+                    <Check className="size-3.5" />
+                    {closeMutation.isPending ? 'Closing…' : 'Approve and close'}
+                  </Button>
+                ) : (
+                  <Button size="sm" onClick={() => setApproveOpen(true)}>
+                    <Check className="size-3.5" />
+                    An approver is here
+                  </Button>
+                )}
+
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={withdrawMutation.isPending}
+                  onClick={() => withdrawMutation.mutate()}
+                >
+                  <Undo2 className="size-3.5" />
+                  {submittedByMe ? 'Withdraw' : 'Send back'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
 
           {closed ? (
             <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-accent/30 bg-accent/5 px-3 py-2.5">
@@ -408,8 +522,19 @@ function MarkAttendancePage() {
         open={closeOpen}
         onOpenChange={setCloseOpen}
         presentCount={presentCount}
-        pending={closeMutation.isPending}
-        onConfirm={(headcount) => closeMutation.mutate(headcount)}
+        canApprove={data.canApprove}
+        pending={closeMutation.isPending || submitMutation.isPending}
+        onConfirm={(headcount) =>
+          data.canApprove ? closeMutation.mutate(headcount) : submitMutation.mutate(headcount)
+        }
+      />
+
+      <ApproveInPersonDialog
+        open={approveOpen}
+        onOpenChange={setApproveOpen}
+        presentCount={presentCount}
+        pending={approveInPersonMutation.isPending}
+        onConfirm={(input) => approveInPersonMutation.mutate(input)}
       />
     </div>
   )
@@ -491,16 +616,27 @@ function MemberRow({
   )
 }
 
+/**
+ * One dialog for both ways out: an approver closing, and everybody else
+ * sending it to be approved.
+ *
+ * Shared because the thing being decided is identical — these numbers are
+ * final, and here is the door headcount — and because the door headcount has
+ * to be captured here either way: only the person at the door knows it, and
+ * they are not the person who will approve it.
+ */
 function CloseDialog({
   open,
   onOpenChange,
   presentCount,
+  canApprove,
   pending,
   onConfirm,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   presentCount: number
+  canApprove: boolean
   pending: boolean
   onConfirm: (doorHeadcount: number | null) => void
 }) {
@@ -510,12 +646,15 @@ function CloseDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Close this attendance?</DialogTitle>
+          <DialogTitle>
+            {canApprove ? 'Close this attendance?' : 'Send this attendance for approval?'}
+          </DialogTitle>
           <DialogDescription>
             You have marked <strong>{presentCount}</strong>{' '}
-            {presentCount === 1 ? 'person' : 'people'} present. Closing publishes the roll: everyone
-            active and unmarked is counted absent from here on, and that feeds the follow-up list.
-            You can still keep marking until you close.
+            {presentCount === 1 ? 'person' : 'people'} present.{' '}
+            {canApprove
+              ? 'Closing publishes the roll: everyone active and unmarked is counted absent from here on, and that feeds the follow-up list. You can still keep marking until you close.'
+              : 'It then waits for a pastor, the secretary or an administrator to approve it, and marking is locked while it waits. You can withdraw it if somebody arrives late.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -545,7 +684,115 @@ function CloseDialog({
             disabled={pending}
             onClick={() => onConfirm(headcount.trim() === '' ? null : Number(headcount))}
           >
-            {pending ? 'Closing…' : 'Close attendance'}
+            {canApprove
+              ? pending
+                ? 'Closing…'
+                : 'Close attendance'
+              : pending
+                ? 'Sending…'
+                : 'Send for approval'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/**
+ * The approver standing next to the person who marked the roll.
+ *
+ * They type their own phone number and password on somebody else's phone, and
+ * the close is attributed to them. This is the only place in the app that asks
+ * for a password it did not just issue, and it is asked for exactly one
+ * reason: the session proves whose phone this is, which is not the question.
+ *
+ * Autofill is switched off throughout. A browser offering to remember the
+ * pastor's password on a cell leader's phone would quietly undo the point.
+ */
+function ApproveInPersonDialog({
+  open,
+  onOpenChange,
+  presentCount,
+  pending,
+  onConfirm,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  presentCount: number
+  pending: boolean
+  onConfirm: (input: { identifier: string; password: string }) => void
+}) {
+  const [identifier, setIdentifier] = useState('')
+  const [password, setPassword] = useState('')
+
+  /* Nothing typed here is kept once the dialog shuts, successfully or not. */
+  function change(next: boolean) {
+    if (!next) {
+      setIdentifier('')
+      setPassword('')
+    }
+    onOpenChange(next)
+  }
+
+  const ready = identifier.trim() !== '' && password !== '' && !pending
+
+  return (
+    <Dialog open={open} onOpenChange={change}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Approve on this phone</DialogTitle>
+          <DialogDescription>
+            Hand the phone to a pastor, the secretary or an administrator. They sign in here to
+            approve <strong>{presentCount}</strong> present, and the close is recorded under their
+            name — not yours.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form
+          className="space-y-3 py-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (ready) onConfirm({ identifier: identifier.trim(), password })
+          }}
+        >
+          <div className="space-y-2">
+            <Label htmlFor="approver-id">Approver&rsquo;s phone number</Label>
+            <Input
+              id="approver-id"
+              inputMode="tel"
+              autoComplete="off"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              className="h-11"
+              placeholder="0244 000 000"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="approver-password">Approver&rsquo;s password</Label>
+            <Input
+              id="approver-password"
+              type="password"
+              autoComplete="off"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="h-11"
+            />
+          </div>
+
+          {/* Submit lives in the form so the phone keyboard's Go key works. */}
+          <button type="submit" className="hidden" aria-hidden tabIndex={-1} />
+        </form>
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => change(false)}>
+            Cancel
+          </Button>
+          <Button
+            disabled={!ready}
+            onClick={() => onConfirm({ identifier: identifier.trim(), password })}
+          >
+            {pending ? 'Approving…' : 'Approve and close'}
           </Button>
         </DialogFooter>
       </DialogContent>

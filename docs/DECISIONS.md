@@ -8,9 +8,9 @@ Status: **pending** means agreed but not built.
 
 ---
 
-## 1. Approval before closing a roll — pending
+## 1. Approval before closing a roll — built
 
-Closing a roll currently needs only `attendance:record`. It will need approval.
+Closing a roll used to need only `attendance:record`. It now needs approval.
 
 | Question                       | Decision                                                                                                   |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------- |
@@ -29,6 +29,23 @@ Notes that follow from this:
   it was really them — this is the only reason to ask for a password again.
 - No SMS, deliberately: the Sender ID is still unapproved and the queue costs
   nothing.
+
+As built, with two things decided during implementation rather than before it:
+
+- **Approving your own submission is refused.** One person pressing two buttons
+  is not a second pair of eyes. An approver who marked the roll themselves uses
+  the direct close instead, which is honest about being one person's decision.
+- **The in-person dialog is rate-limited, per service, through the audit log.**
+  Five wrong passwords in fifteen minutes and that route shuts until it
+  expires. Better Auth limits its own sign-in endpoints, but this is our own
+  server function, so nothing otherwise stood between a borrowed phone and an
+  offline-speed guess at a pastor's password. The counter lives in the audit
+  log because Workers isolates are discarded between requests, so an
+  in-process counter would reset constantly and protect nothing.
+- Every refusal — no such account, wrong password, deactivated, not an
+  approver, self-approval — returns **one** message. The dialog is typed on a
+  phone that by assumption is not the approver's, so it must not become an
+  oracle for who can approve.
 
 ## 2. Cell leaders are members, not logins — pending
 
