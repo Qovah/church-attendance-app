@@ -81,6 +81,15 @@ const FORBIDDEN_CONTENT: Array<[label: string, needle: string]> = [
   ['the postgres driver', 'pg-cloudflare'],
   ['a live SimplySend key', 'ss_live_'],
   ['the SMS provider config', 'SIMPLYSEND_API_KEY'],
+  /*
+   * The email channel delivers a credential, so its own credential must not
+   * ship. The Cloudflare token is read in `src/lib/email/index.ts`, which is
+   * reached only from `src/lib/server/users.ts` — a module whose every export
+   * is a server function, and therefore stubbed. If that ever stops being
+   * true, this is what says so.
+   */
+  ['the Cloudflare email token', 'CLOUDFLARE_EMAIL_TOKEN'],
+  ['the email sending endpoint', 'email/sending/send'],
 ]
 
 /**

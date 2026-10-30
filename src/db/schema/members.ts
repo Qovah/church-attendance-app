@@ -12,12 +12,20 @@ import {
 } from 'drizzle-orm/pg-core'
 import { user } from './auth'
 import {
+  educationLevelEnum,
+  employmentStatusEnum,
   genderEnum,
   maritalStatusEnum,
   memberSourceEnum,
   memberStatusEnum,
   membershipStageEnum,
 } from './enums'
+/*
+ * The other half of the mutual foreign key described in ./groups.ts: a member
+ * points at their primary cell, a cell points at the member who leads it.
+ * Lazy on both sides via drizzle's `AnyPgColumn` thunk, so inert at runtime.
+ */
+// oxlint-disable-next-line import/no-cycle
 import { groups } from './groups'
 
 /**
@@ -70,6 +78,33 @@ export const members = pgTable(
     maritalStatus: maritalStatusEnum('marital_status'),
 
     /**
+     * Employment and education — the registration form's second section,
+     * which never made it into the app, so every one of these is empty for
+     * the ~1,000 imported records.
+     *
+     * The three free-text fields are branch-specific in the form: a job title
+     * and industry are asked of the employed, a business description of the
+     * self-employed, and skills of the unemployed. They are kept as separate
+     * columns rather than one "occupation" blob because they answer different
+     * questions — "who works in healthcare" and "who can do plumbing" are
+     * both things a church gets asked, and one merged field answers neither.
+     *
+     * Free text, not enums: the form's own examples ("Construction, car
+     * repairs, sewing, fashion, civil engineering, banking") are not a list
+     * anybody could finish, and a wrong-but-tidy dropdown would lose the
+     * detail that makes the answer useful.
+     */
+    employmentStatus: employmentStatusEnum('employment_status'),
+    educationLevel: educationLevelEnum('education_level'),
+    /** Employed: their role, and the industry they work in. */
+    jobTitle: text('job_title'),
+    industry: text('industry'),
+    /** Self-employed: the business or service they run. */
+    businessType: text('business_type'),
+    /** Unemployed: what they can do, and would like to work with. */
+    skills: text('skills'),
+
+    /**
      * The age bracket as reported at signup, stored verbatim (e.g. '13 to 19').
      * Never compute age from this: the brackets overlap across form versions
      * ('16 to 21' alongside '13 to 19') and a bracket rots as someone ages.
@@ -82,6 +117,18 @@ export const members = pgTable(
     /** The original string, kept so a bad normalisation is always recoverable. */
     phoneRaw: text('phone_raw'),
     whatsappE164: text('whatsapp_e164'),
+
+    /**
+     * Email address. Nullable, and empty for the entire imported roster: the
+     * old registration form never asked, so this starts at 0 of ~910.
+     *
+     * Not unique on purpose. Families share an address, and a uniqueness error
+     * on a spouse's email would block saving a member record for a reason that
+     * has nothing to do with the person being added. Where it has to be unique
+     * — as the email on a login — that constraint lives on `user.email`, which
+     * is where it belongs.
+     */
+    email: text('email'),
 
     residentialAddress: text('residential_address'),
     /** GhanaPost digital address. Only ~7% of source rows had one. */

@@ -1,18 +1,31 @@
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, notFound } from '@tanstack/react-router'
-import { ChevronLeft, Pencil } from 'lucide-react'
+import { ChevronLeft, KeyRound, Pencil, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { MONTHS, type MemberFormValues, MemberForm } from '@/components/member-form'
 import { RouteNotFound } from '@/components/route-states'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { DELIVERY_DESCRIPTIONS, DELIVERY_LABELS, type DeliveryChannel } from '@/lib/delivery'
+import { educationLabel, employmentLabel } from '@/lib/employment'
 import { isRecordGone } from '@/lib/errors'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { formatServiceDate } from '@/lib/dates'
 import { memberQueryOptions, membersQueryOptions } from '@/lib/queries/members'
 import { memberHistoryQueryOptions } from '@/lib/queries/reports'
+import { sessionQueryOptions } from '@/lib/queries/session'
+import { deliverySettingQueryOptions } from '@/lib/queries/users'
 import { updateMember } from '@/lib/server/members'
+import { grantMemberAccess } from '@/lib/server/users'
 
 export const Route = createFileRoute('/_app/members/$memberId')({
   loader: async ({ context, params }) => {
@@ -69,9 +82,17 @@ function MemberDetailPage() {
     membershipStage: member.membershipStage as MemberFormValues['membershipStage'],
     status: member.status as MemberFormValues['status'],
     birthMonth: member.birthMonth,
+    birthDate: member.birthDate,
     cellId: member.cellId,
     ministryIds: member.ministries.map((m) => m.id),
     phone: member.phoneE164,
+    email: member.email,
+    employmentStatus: member.employmentStatus as MemberFormValues['employmentStatus'],
+    educationLevel: member.educationLevel as MemberFormValues['educationLevel'],
+    jobTitle: member.jobTitle,
+    industry: member.industry,
+    businessType: member.businessType,
+    skills: member.skills,
     residentialAddress: member.residentialAddress,
     notes: member.notes,
   }
@@ -128,15 +149,28 @@ function MemberDetailPage() {
           <Row label="Gender" value={member.gender} />
           <Row label="Marital status" value={member.maritalStatus} />
           <Row
+            label="Date of birth"
+            value={member.birthDate ? formatServiceDate(member.birthDate) : null}
+          />
+          <Row
             label="Birth month"
             value={member.birthMonth ? (MONTHS[member.birthMonth - 1] ?? null) : null}
           />
           {/*
            * The age bracket is shown exactly as it was reported and never
            * turned into an age: the brackets overlap between form versions,
-           * and a bracket rots as the person ages.
+           * and a bracket rots as the person ages. Kept visible but no longer
+           * collected — a date of birth answers the same question properly —
+           * so it is only here for the ~1,000 records that have one.
            */}
           <Row label="Age group (as reported)" value={member.ageGroupReported} />
+
+          <Row label="Employment" value={employmentLabel(member.employmentStatus)} />
+          <Row label="Level of education" value={educationLabel(member.educationLevel)} />
+          <Row label="Job title" value={member.jobTitle} />
+          <Row label="Industry" value={member.industry} />
+          <Row label="Business or services" value={member.businessType} />
+          <Row label="Skills" value={member.skills} />
           {list.canSeeContacts ? (
             <Row
               label="Phone"
@@ -150,8 +184,261 @@ function MemberDetailPage() {
         </dl>
       )}
 
-      {!editing ? <AttendanceHistory memberId={memberId} /> : null}
+      {!editing ? (
+        <>
+          <AppAccess
+            memberId={memberId}
+            name={member.displayName}
+            hasLogin={member.hasLogin}
+            hasPhone={member.phoneE164 !== null}
+            hasEmail={member.email !== null}
+          />
+          <AttendanceHistory memberId={memberId} />
+        </>
+      ) : null}
     </div>
+  )
+}
+
+/**
+ * "Give access" — create a login for this member.
+ *
+ * Separate from being named a cell leader, on purpose and by decision
+ * (DECISIONS.md §2): a leader is a fact about the church, an account is a fact
+ * about the app, and an account can read member data including minors. So it
+ * is one deliberate act per person, behind `user:manage`.
+ *
+ * The capability check here only decides whether to draw the button. The
+ * server function re-checks it, because every server function is a publicly
+ * POST-able endpoint and a route guard is UX (CLAUDE.md §2).
+ */
+function AppAccess({
+  memberId,
+  name,
+  hasLogin,
+  hasPhone,
+  hasEmail,
+}: {
+  memberId: string
+  name: string
+  hasLogin: boolean
+  hasPhone: boolean
+  hasEmail: boolean
+}) {
+  const { data: session } = useSuspenseQuery(sessionQueryOptions)
+  const { data: defaults } = useQuery(deliverySettingQueryOptions)
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
+  /*
+   * Null until the dialog opens, then the saved default — which is why the
+   * dialog cannot be rendered before the setting has loaded. Picking a channel
+   * here only overrides it for this one grant.
+   */
+  const [channel, setChannel] = useState<DeliveryChannel | null>(null)
+  const [granted, setGranted] = useState<{
+    delivery: DeliveryChannel
+    password: string | null
+    sendError: string | null
+    fallbackReason: string | null
+    identifier: string
+  } | null>(null)
+
+  const grant = useMutation({
+    mutationFn: () => grantMemberAccess({ data: { memberId, channel } }),
+    onSuccess: async (result) => {
+      setConfirming(false)
+      setGranted({
+        delivery: result.delivery,
+        password: result.password,
+        sendError: result.sendError,
+        fallbackReason: result.fallbackReason,
+        identifier: result.identifier,
+      })
+      await queryClient.invalidateQueries({ queryKey: ['member', memberId] })
+      await queryClient.invalidateQueries({ queryKey: ['users'] })
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  if (!session.capabilities.includes('user:manage')) return null
+
+  return (
+    <section className="mt-10">
+      <h2 className="font-display text-2xl font-light">App access</h2>
+
+      {hasLogin ? (
+        <div className="mt-3 flex items-start gap-3 rounded-xl border bg-card px-4 py-3.5 text-sm">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
+          <p>
+            {name} can sign in to the app. Change their role, deactivate the account or reset the
+            password from{' '}
+            <Link to="/users" className="underline underline-offset-4">
+              Users
+            </Link>
+            .
+          </p>
+        </div>
+      ) : (
+        <div className="mt-3 rounded-xl border bg-card px-4 py-3.5">
+          <p className="text-sm text-muted-foreground">
+            {name} has no login and cannot open the app. Leading a cell does not need one — give
+            access only if they should see member records themselves.
+          </p>
+          {!hasPhone && !hasEmail ? (
+            <p className="mt-2 flex items-start gap-2 text-sm text-destructive">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+              No phone number and no email address on record, and one of those is what they would
+              sign in with. Add one first.
+            </p>
+          ) : null}
+          <Button
+            className="mt-3"
+            variant="outline"
+            disabled={!hasPhone && !hasEmail}
+            onClick={() => {
+              setChannel(defaults?.channel ?? null)
+              setConfirming(true)
+            }}
+          >
+            <KeyRound className="size-4" />
+            Give access
+          </Button>
+        </div>
+      )}
+
+      {confirming ? (
+        <Dialog open onOpenChange={(open) => !open && setConfirming(false)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Give {name} access to the app?</DialogTitle>
+              <DialogDescription>
+                They get a cell leader account: they will be able to take attendance, see their own
+                cell and read members&rsquo; phone numbers. Not home addresses. You can change the
+                role or switch the account off afterwards from Users.
+              </DialogDescription>
+            </DialogHeader>
+
+            {/*
+             * The channel, defaulted from the saved setting and overridable
+             * here. Only channels this member can actually receive on are
+             * offered — an "email" option for somebody with no address is a
+             * button whose only effect is a fallback message.
+             */}
+            <fieldset className="space-y-2 py-1">
+              <legend className="text-sm font-medium">Send their password by</legend>
+              {(['sms', 'email', 'screen'] as const).map((option) => {
+                const unavailable =
+                  (option === 'sms' && !hasPhone) || (option === 'email' && !hasEmail)
+                const unconfigured =
+                  (option === 'sms' && defaults?.smsConfigured === false) ||
+                  (option === 'email' && defaults?.emailConfigured === false)
+                if (unavailable) return null
+                return (
+                  <label
+                    key={option}
+                    aria-label={DELIVERY_LABELS[option]}
+                    className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm has-checked:border-primary has-checked:bg-primary/5"
+                  >
+                    <input
+                      type="radio"
+                      name="delivery"
+                      className="mt-0.5"
+                      checked={channel === option}
+                      onChange={() => setChannel(option)}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">{DELIVERY_LABELS[option]}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {unconfigured
+                          ? 'Not configured yet, so it would be shown on screen instead.'
+                          : DELIVERY_DESCRIPTIONS[option]}
+                      </span>
+                    </span>
+                  </label>
+                )
+              })}
+              <p className="text-xs text-muted-foreground">
+                Default for everyone is set on the{' '}
+                <Link to="/users" className="underline underline-offset-4">
+                  Users
+                </Link>{' '}
+                screen.
+              </p>
+            </fieldset>
+
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>
+                Cancel
+              </Button>
+              <Button disabled={grant.isPending} onClick={() => grant.mutate()}>
+                {grant.isPending ? 'Creating the account…' : 'Give access'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+
+      {granted ? (
+        <Dialog open onOpenChange={(open) => !open && setGranted(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{name} can now sign in</DialogTitle>
+              <DialogDescription>
+                They sign in with{' '}
+                {granted.identifier.startsWith('+')
+                  ? formatPhoneForDisplay(granted.identifier)
+                  : granted.identifier}{' '}
+                and must choose their own password the first time.
+              </DialogDescription>
+            </DialogHeader>
+
+            {granted.password ? (
+              <div className="space-y-3 py-2">
+                {/*
+                 * Shown once and never recoverable — it is not stored in
+                 * readable form anywhere. If it is lost the way back is a
+                 * password reset on the Users screen, not a lookup.
+                 */}
+                <p className="text-sm">
+                  Read this out to them now. It is not saved anywhere and cannot be shown again.
+                </p>
+                <p className="rounded-lg border bg-muted/50 px-4 py-3 text-center font-mono text-lg tracking-wide select-all">
+                  {granted.password}
+                </p>
+                {/*
+                 * Three different reasons the password is on screen, and they
+                 * are not interchangeable: a send was tried and failed, a send
+                 * was never possible, or nothing was meant to be sent. Only the
+                 * first means somebody should go and check why.
+                 */}
+                {granted.sendError ? (
+                  <p className="flex items-start gap-2 text-sm text-destructive">
+                    <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                    Sending failed ({granted.sendError}), so nothing reached them. Read the password
+                    out instead.
+                  </p>
+                ) : granted.fallbackReason ? (
+                  <p className="text-xs text-muted-foreground">
+                    Nothing was sent: {granted.fallbackReason}.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <p className="py-2 text-sm">
+                Their password was{' '}
+                {granted.delivery === 'sms' ? 'texted to them' : `emailed to ${granted.identifier}`}
+                . It is not shown here and is not stored anywhere readable — if it goes missing,
+                reset it from Users.
+              </p>
+            )}
+
+            <DialogFooter>
+              <Button onClick={() => setGranted(null)}>Done</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </section>
   )
 }
 

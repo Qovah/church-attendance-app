@@ -13,6 +13,7 @@
  */
 import {
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -167,6 +168,49 @@ export const webhookEvents = pgTable(
   ],
 )
 
+/**
+ * One birthday greeting, sent once, ever.
+ *
+ * This table exists to make the daily job safe to retry. A cron that fires
+ * twice, a deploy mid-run, a timeout after the provider accepted the message —
+ * all of them would otherwise text the same person twice on their birthday,
+ * which is the one failure a birthday feature cannot be allowed to have.
+ *
+ * The primary key IS the idempotency: `(member_id, year)`. The row is written
+ * in the same transaction as the send attempt, so a retry collides on insert
+ * instead of sending again. Keyed on year rather than on the full date so that
+ * a 29 February birthday greeted on the 28th in a non-leap year still counts
+ * as greeted for that year.
+ *
+ * `status` records what happened. A failed attempt keeps its row — on purpose.
+ * Deleting it to allow a retry would mean a provider timeout (where the text
+ * may well have arrived) becomes a second text; a failure that needs chasing
+ * is visible here and can be re-sent by hand.
+ */
+export const birthdayGreetings = pgTable(
+  'birthday_greetings',
+  {
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    /** Calendar year of the greeting, e.g. 2026. */
+    year: integer('year').notNull(),
+    /** The date it was sent for, which may differ from `sentAt` on a late run. */
+    birthdayOn: date('birthday_on').notNull(),
+    phoneE164: text('phone_e164'),
+    renderedMessage: text('rendered_message'),
+    /** 'sent' | 'failed' | 'skipped' — skipped covers no phone number. */
+    status: text('status').notNull().default('sent'),
+    error: text('error'),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.memberId, t.year] }),
+    index('birthday_greetings_year_idx').on(t.year, t.sentAt),
+  ],
+)
+
 export type SavedSegment = typeof savedSegments.$inferSelect
+export type BirthdayGreeting = typeof birthdayGreetings.$inferSelect
 export type SmsCampaign = typeof smsCampaigns.$inferSelect
 export type SmsBatch = typeof smsBatches.$inferSelect

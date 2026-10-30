@@ -160,6 +160,27 @@
      * the admin UI shows. Then test with ONE phone you own before any campaign.
      */
     "SMS_DRY_RUN": "true",
+
+    /*
+     * Cloudflare Email Sending. The account id and From address are not
+     * secrets; CLOUDFLARE_EMAIL_TOKEN is, and lives in Worker secrets
+     * (`npx wrangler secret put CLOUDFLARE_EMAIL_TOKEN`).
+     *
+     * EMAIL_DRY_RUN is "false" here: qovah.com is live under Email Service and
+     * the token was verified against the send endpoint before this was
+     * flipped. Unlike SMS this stays live, because the blast radius is one
+     * person at a time — email here only ever carries one new account's first
+     * password, never a campaign. Previews stay "true" regardless.
+     *
+     * If sending ever starts failing, the symptom is NOT an error on screen:
+     * a failed send falls back to showing the password, which is the correct
+     * behaviour and looks almost identical to success. Check the audit row's
+     * `delivery` field, which records what actually happened.
+     */
+    "CLOUDFLARE_ACCOUNT_ID": "86ca482ea79df400f44531881f6326e3",
+    "EMAIL_FROM": "attendance@qovah.com",
+    "EMAIL_FROM_NAME": "GHLC Attendance",
+    "EMAIL_DRY_RUN": "false",
   },
 
   "observability": {
@@ -205,6 +226,8 @@
       "BETTER_AUTH_URL": "",
       "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
       "SMS_DRY_RUN": "true",
+      /* A preview must never be able to email a real person. */
+      "EMAIL_DRY_RUN": "true",
     },
     "hyperdrive": [
       {

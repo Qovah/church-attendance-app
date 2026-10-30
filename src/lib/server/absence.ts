@@ -21,17 +21,10 @@
  */
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from '@/db'
-import {
-  appSettings,
-  attendance,
-  groups,
-  members,
-  serviceTypes,
-  services,
-  user as userTable,
-} from '@/db/schema'
+import { attendance, groups, members, serviceTypes, services } from '@/db/schema'
 import { can } from '@/lib/permissions'
 import { notMerged } from '@/lib/server/roster-filters'
+import { readSetting } from '@/lib/server/settings'
 
 /** Services that may contribute absences: closed, and of a counting type. */
 const closedServices = isNotNull(services.rollClosedAt)
@@ -46,11 +39,6 @@ export type WatchlistRow = {
   /** Null when we have no record of them ever attending. */
   lastSeenDate: string | null
   lastSeenLabel: string | null
-}
-
-async function readSetting<T>(key: string, fallback: T): Promise<T> {
-  const row = await db.query.appSettings.findFirst({ where: eq(appSettings.key, key) })
-  return (row?.value as T | undefined) ?? fallback
 }
 
 /**
@@ -129,13 +117,13 @@ export async function watchlistData(
           id: members.id,
           displayName: members.displayName,
           cellName: groups.name,
-          leaderName: sql<string | null>`leader.name`,
+          leaderName: sql<string | null>`leader.display_name`,
           phoneE164: members.phoneE164,
           onRollFrom: sql<string>`coalesce(${members.joinedAt}, ${members.createdAt}::date)`,
         })
         .from(members)
         .leftJoin(groups, eq(groups.id, members.primaryCellId))
-        .leftJoin(sql`${userTable} as leader`, sql`leader.id = ${groups.leaderUserId}`)
+        .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
         .where(and(notMerged, eq(members.status, 'active'))),
 
       db

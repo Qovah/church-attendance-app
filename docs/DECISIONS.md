@@ -8,9 +8,9 @@ Status: **pending** means agreed but not built.
 
 ---
 
-## 1. Approval before closing a roll — pending
+## 1. Approval before closing a roll — built
 
-Closing a roll currently needs only `attendance:record`. It will need approval.
+Closing a roll used to need only `attendance:record`. It now needs approval.
 
 | Question                       | Decision                                                                                                   |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------- |
@@ -30,7 +30,24 @@ Notes that follow from this:
 - No SMS, deliberately: the Sender ID is still unapproved and the queue costs
   nothing.
 
-## 2. Cell leaders are members, not logins — pending
+As built, with two things decided during implementation rather than before it:
+
+- **Approving your own submission is refused.** One person pressing two buttons
+  is not a second pair of eyes. An approver who marked the roll themselves uses
+  the direct close instead, which is honest about being one person's decision.
+- **The in-person dialog is rate-limited, per service, through the audit log.**
+  Five wrong passwords in fifteen minutes and that route shuts until it
+  expires. Better Auth limits its own sign-in endpoints, but this is our own
+  server function, so nothing otherwise stood between a borrowed phone and an
+  offline-speed guess at a pastor's password. The counter lives in the audit
+  log because Workers isolates are discarded between requests, so an
+  in-process counter would reset constantly and protect nothing.
+- Every refusal — no such account, wrong password, deactivated, not an
+  approver, self-approval — returns **one** message. The dialog is typed on a
+  phone that by assumption is not the approver's, so it must not become an
+  oracle for who can approve.
+
+## 2. Cell leaders are members, not logins — built
 
 Today `groups.leader_user_id` points at `user.id`, so the leader dropdown can
 only offer the two people who have logins.
@@ -50,9 +67,10 @@ only offer the two people who have logins.
 - The existing Dansoman leader is a user with no linked member record, so the
   migration clears it and Nana re-picks the member. One cell.
 - The picker must be **searchable**. A 910-row `<Select>` is unusable on a
-  phone.
+  phone. As built it is a type-to-filter listbox drawing at most 40 matches
+  with a count of the rest.
 
-## 3. Birthday messages — pending
+## 3. Birthday messages — built
 
 Nobody on the roll has an exact date: 0 of 910 have `birth_date`, 905 have only
 `birth_month`. The column already exists; the old Google Form never asked.
@@ -69,9 +87,76 @@ Nobody on the roll has an exact date: 0 of 910 have `birth_date`, 905 have only
   kill switch has to be reachable by someone who is not a developer. The cap
   needs a defined behaviour when it is hit — it should report, not fail quietly.
 
+As built, with the decisions taken during implementation:
+
+- **Idempotency is the `birthday_greetings` primary key**, `(member_id, year)`,
+  claimed by an insert _before_ the provider is called. A crash mid-send
+  therefore leaves a row claiming more than happened — accepted deliberately: a
+  greeting nobody received can be re-sent by hand, two greetings cannot be
+  un-sent. Keyed on year, not date, so a 29 February birthday greeted on the
+  28th still counts as greeted.
+- **A failed send keeps its row.** Clearing it to allow a retry would turn a
+  provider timeout — where the text may well have arrived — into a second text.
+- **The switch defaults to off**, and lives on `/sms/birthdays` as the first
+  control on the screen. The daily cap defaults to 25: a normal day here is one
+  or two birthdays, so anything near it means the dates are wrong rather than
+  the day being remarkable. Anybody over the cap is reported, never dropped.
+- **A dry-run provider reports "sent nothing" and writes no rows.** It does not
+  log a pretend success — the job's whole output is a count somebody will
+  trust, and an unreachable person must still be reachable by the next real run.
+- **The trigger is an HTTP endpoint**, `POST /api/birthdays/run` with a shared
+  secret, not a Workers Cron Trigger: a cron trigger needs a `scheduled`
+  export and Nitro owns the Worker entry. A missing secret returns 503 rather
+  than running unauthenticated — the opposite trade from the SMS webhook, which
+  must answer 200 because SimplySend never retries. **Still to wire up: the
+  scheduler that calls it.** Until then the switch is cosmetic and greetings go
+  out only via "Send now".
+- Exact dates are collected two ways as agreed: a date field on the member form
+  (which fills in the birth month and locks the picker, so the two columns
+  cannot disagree) and the `/reports/missing-birthdays` worklist, filterable by
+  cell and ordered month-known-first, because somebody with a month needs one
+  question and somebody with nothing needs a conversation.
+
+## 4. Password delivery: SMS or email — built
+
+Decided 2026-10-30, after §2 shipped with SMS-or-screen only.
+
+| Question                      | Decision                                                                                                          |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Email provider                | **Cloudflare Email Sending**, on a `qovah.com` sender, via its REST API                                           |
+| Where an address comes from   | **A new optional field on the member form**. Not a worklist — unlike birthdays, nobody needs chasing for an email |
+| Default when both are present | **Prefer SMS, fall back to email**, saved in `app_settings` and overridable per grant                             |
+| Email as a sign-in identifier | **Yes** — phone or email both work                                                                                |
+
+Notes that follow:
+
+- The REST API, not the `env.EMAIL` binding. The binding is neater and needs no
+  token, but it exists only inside workerd, so the one thing that matters —
+  does a new leader actually receive their password — would be untestable under
+  `pnpm dev` until it reached production. CLAUDE.md §4 exists for that.
+- `EMAIL_DRY_RUN` stays `true` until `qovah.com` is onboarded under Email
+  Service with SPF/DKIM live. An unverified sender does not fail loudly, it
+  just never arrives — and this password cannot be looked up afterwards.
+- The email dry-run provider **never prints the message body**, unlike the SMS
+  one. Same rule as §2: a credential in a log is a credential leak. It still
+  delivers nothing, so password delivery falls back to the screen either way.
+- A real address becomes the login's `user.email` instead of the synthetic
+  `@ghlc.invalid` placeholder, which is what makes email sign-in work. The
+  login page already accepted either identifier; until now no account had a
+  real address for it to match.
+- Consequence accepted: an account can now exist with **no phone number**, for
+  a member who has only an email. Previously impossible, and it is why
+  `provisionUser` takes both as optional and refuses only when both are absent.
+- `members.email` is deliberately **not unique** — families share addresses.
+  Uniqueness lives on `user.email`, where it belongs.
+
 ---
 
 ## Still unanswered
 
 - Whether any role other than admin/pastor may draft an SMS campaign.
-- What happens to people whose birth date is never collected.
+- What happens to people whose birth date is never collected. They currently
+  appear on the month report and never receive a greeting.
+- What should schedule `POST /api/birthdays/run`, and at what hour in Accra.
+- Whether a member's email should also be used for anything other than
+  delivering a first password. Nothing else sends email today.

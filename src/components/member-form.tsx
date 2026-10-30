@@ -11,12 +11,24 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  EDUCATION_LEVELS,
+  EDUCATION_LEVEL_LABELS,
+  EMPLOYMENT_STATUSES,
+  EMPLOYMENT_STATUS_LABELS,
+  type EducationLevel,
+  type EmploymentStatus,
+  followUpFor,
+} from '@/lib/employment'
+import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+
+/** Today, ISO. Caps the date picker: nobody on this roll is born tomorrow. */
+const TODAY = new Date().toISOString().slice(0, 10)
 
 export const MONTHS = [
   'January',
@@ -64,9 +76,18 @@ export type MemberFormValues = {
   membershipStage: 'first_timer' | 'visitor' | 'regular' | 'member'
   status: 'active' | 'inactive' | 'relocated' | 'deceased'
   birthMonth: number | null
+  /** ISO YYYY-MM-DD, or null. Supersedes birthMonth when both are known. */
+  birthDate: string | null
   cellId: string | null
   ministryIds: string[]
   phone: string | null
+  email: string | null
+  employmentStatus: EmploymentStatus | null
+  educationLevel: EducationLevel | null
+  jobTitle: string | null
+  industry: string | null
+  businessType: string | null
+  skills: string | null
   residentialAddress: string | null
   notes: string | null
 }
@@ -78,9 +99,17 @@ export const EMPTY_MEMBER: MemberFormValues = {
   membershipStage: 'first_timer',
   status: 'active',
   birthMonth: null,
+  birthDate: null,
   cellId: null,
   ministryIds: [],
   phone: null,
+  email: null,
+  employmentStatus: null,
+  educationLevel: null,
+  jobTitle: null,
+  industry: null,
+  businessType: null,
+  skills: null,
   residentialAddress: null,
   notes: null,
 }
@@ -156,16 +185,51 @@ export function MemberForm({
           />
         </Field>
 
+        {/*
+         * Two fields for one fact, because the data really is two different
+         * facts. Everyone imported has a month and nobody has a day, so the
+         * month picker cannot be retired — but a date is what a birthday
+         * message needs. Entering a date fills the month in and locks the
+         * picker, so the two can never disagree.
+         */}
+        <Field
+          label="Date of birth"
+          htmlFor="birthDate"
+          hint="The exact day, if you know it. This is what birthday messages use."
+        >
+          <Input
+            id="birthDate"
+            type="date"
+            value={values.birthDate ?? ''}
+            max={TODAY}
+            onChange={(e) => {
+              const next = e.target.value || null
+              set('birthDate', next)
+              /* Keep the month in step rather than leaving a stale one behind. */
+              if (next) {
+                const month = Number(next.slice(5, 7))
+                if (month >= 1 && month <= 12) set('birthMonth', month)
+              }
+            }}
+            className="h-11"
+          />
+        </Field>
+
         <Field
           label="Birth month"
           htmlFor="birthMonth"
-          hint="Month only — it is all the old records have, so it is what the birthday list can use for everyone."
+          hint={
+            values.birthDate
+              ? 'Taken from the date of birth.'
+              : 'Month only — all the old records have. Fine on its own, but a birthday message needs the day.'
+          }
         >
           <Picker
             id="birthMonth"
             value={values.birthMonth ? String(values.birthMonth) : NONE}
             onChange={(v) => set('birthMonth', v === NONE ? null : Number(v))}
             placeholder="Not recorded"
+            disabled={values.birthDate !== null}
             options={MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))}
           />
         </Field>
@@ -274,6 +338,25 @@ export function MemberForm({
             </Field>
           ) : null}
 
+          {canSeeContacts ? (
+            <Field
+              label="Email"
+              htmlFor="email"
+              hint="Almost nobody has one on record. Only needed if they should get their sign-in details by email."
+            >
+              <Input
+                id="email"
+                type="email"
+                inputMode="email"
+                autoComplete="off"
+                value={values.email ?? ''}
+                onChange={(e) => set('email', e.target.value || null)}
+                className="h-11"
+                placeholder="name@example.com"
+              />
+            </Field>
+          ) : null}
+
           {canSeeAddress ? (
             <Field label="Address" htmlFor="address">
               <Input
@@ -287,6 +370,119 @@ export function MemberForm({
           ) : null}
         </div>
       ) : null}
+
+      {/*
+       * Employment and education, branching exactly as the old registration
+       * form did: one status, then the follow-up that status actually implies.
+       * Showing all four follow-ups at once would ask a student about their
+       * industry and an employee about the skills they would like to work
+       * with, which is how a form teaches people to ignore it.
+       */}
+      <div className="grid gap-5 sm:grid-cols-2">
+        <Field
+          label="Employment or academic status"
+          htmlFor="employmentStatus"
+          hint="Empty for everyone imported — the old form asked, the app never stored it."
+        >
+          <Picker
+            id="employmentStatus"
+            value={values.employmentStatus ?? NONE}
+            onChange={(v) => {
+              const next = v === NONE ? null : (v as EmploymentStatus)
+              set('employmentStatus', next)
+              /*
+               * Clear the follow-ups that no longer apply. Without this,
+               * changing "employed" to "student" leaves a job title attached
+               * to somebody the record now says is at school — invisible on
+               * the form, and wrong in every report that reads it.
+               */
+              const keep = followUpFor(next)
+              if (!keep.education) set('educationLevel', null)
+              if (!keep.job) {
+                set('jobTitle', null)
+                set('industry', null)
+              }
+              if (!keep.business) set('businessType', null)
+              if (!keep.skills) set('skills', null)
+            }}
+            placeholder="Not recorded"
+            options={EMPLOYMENT_STATUSES.map((v) => ({
+              value: v,
+              label: EMPLOYMENT_STATUS_LABELS[v],
+            }))}
+          />
+        </Field>
+
+        {followUpFor(values.employmentStatus).education ? (
+          <Field label="Level of education" htmlFor="educationLevel">
+            <Picker
+              id="educationLevel"
+              value={values.educationLevel ?? NONE}
+              onChange={(v) => set('educationLevel', v === NONE ? null : (v as EducationLevel))}
+              placeholder="Not recorded"
+              options={EDUCATION_LEVELS.map((v) => ({
+                value: v,
+                label: EDUCATION_LEVEL_LABELS[v],
+              }))}
+            />
+          </Field>
+        ) : null}
+
+        {followUpFor(values.employmentStatus).job ? (
+          <>
+            <Field label="Job title or role" htmlFor="jobTitle">
+              <Input
+                id="jobTitle"
+                value={values.jobTitle ?? ''}
+                onChange={(e) => set('jobTitle', e.target.value || null)}
+                className="h-11"
+                placeholder="e.g. Nurse"
+              />
+            </Field>
+            <Field
+              label="Industry"
+              htmlFor="industry"
+              hint="Education, healthcare, banking, manufacturing, agriculture, construction…"
+            >
+              <Input
+                id="industry"
+                value={values.industry ?? ''}
+                onChange={(e) => set('industry', e.target.value || null)}
+                className="h-11"
+                placeholder="e.g. Healthcare"
+              />
+            </Field>
+          </>
+        ) : null}
+
+        {followUpFor(values.employmentStatus).business ? (
+          <Field label="Business or services provided" htmlFor="businessType">
+            <Input
+              id="businessType"
+              value={values.businessType ?? ''}
+              onChange={(e) => set('businessType', e.target.value || null)}
+              className="h-11"
+              placeholder="e.g. Tailoring"
+            />
+          </Field>
+        ) : null}
+
+        {followUpFor(values.employmentStatus).skills ? (
+          <Field
+            label="Skills they could work with"
+            htmlFor="skills"
+            hint="Construction, car repairs, sewing, fashion, civil engineering, banking…"
+          >
+            <Input
+              id="skills"
+              value={values.skills ?? ''}
+              onChange={(e) => set('skills', e.target.value || null)}
+              className="h-11"
+              placeholder="What they can do"
+            />
+          </Field>
+        ) : null}
+      </div>
 
       <Field label="Notes" htmlFor="notes">
         <Input
@@ -338,15 +534,17 @@ function Picker({
   onChange,
   options,
   placeholder,
+  disabled,
 }: {
   id: string
   value: string
   onChange: (value: string) => void
   options: { value: string; label: string }[]
   placeholder?: string
+  disabled?: boolean
 }) {
   return (
-    <Select value={value} onValueChange={onChange}>
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger id={id} className="h-11 w-full">
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>

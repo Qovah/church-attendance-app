@@ -7,6 +7,7 @@
  * Presentation helpers for the same area live in `src/lib/sms/display.ts` for
  * exactly the same reason.
  */
+import { fetchBirthdayAutomation } from '@/lib/server/birthdays'
 import { fetchCampaign, fetchCampaigns, fetchSmsStatus } from '@/lib/server/campaigns'
 
 export const smsStatusQueryOptions = {
@@ -23,3 +24,12 @@ export const campaignQueryOptions = (id: string) => ({
   queryKey: ['sms-campaign', id] as const,
   queryFn: () => fetchCampaign({ data: { id } }),
 })
+
+/**
+ * The birthday automation's settings and today's list. Separate query from
+ * the campaign history because the two screens refresh for different reasons.
+ */
+export const birthdayAutomationQueryOptions = {
+  queryKey: ['birthday-automation'],
+  queryFn: () => fetchBirthdayAutomation(),
+}

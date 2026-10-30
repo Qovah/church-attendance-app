@@ -3,16 +3,24 @@ import { Link, createFileRoute } from '@tanstack/react-router'
 import {
   ArrowRight,
   CakeSlice,
+  ClipboardCheck,
   PhoneOff,
   SignpostBig,
   TriangleAlert,
   UserRoundSearch,
 } from 'lucide-react'
+import { formatServiceDate } from '@/lib/dates'
+import type { PendingApprovalRow } from '@/lib/server/attendance'
 import type { RosterHealth } from '@/lib/server/roster'
+import { pendingApprovalsQueryOptions } from '@/lib/queries/attendance'
 import { rosterHealthQueryOptions } from '@/lib/queries/roster'
 
 export const Route = createFileRoute('/_app/dashboard')({
-  loader: ({ context }) => context.queryClient.query(rosterHealthQueryOptions),
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.query(rosterHealthQueryOptions),
+      context.queryClient.query(pendingApprovalsQueryOptions),
+    ]),
   component: Dashboard,
 })
 
@@ -34,6 +42,7 @@ const MONTH_NAMES = [
 
 function Dashboard() {
   const { data } = useSuspenseQuery(rosterHealthQueryOptions)
+  const { data: pending } = useSuspenseQuery(pendingApprovalsQueryOptions)
   // Month comes from the server with the count, so the two can never disagree.
   const thisMonth = MONTH_NAMES[data.birthdayMonth] ?? ''
 
@@ -53,6 +62,14 @@ function Dashboard() {
           relocated or merged.
         </p>
       </header>
+
+      {/*
+       * Above the roster to-do list on purpose: a roll waiting for approval is
+       * frozen, so somebody is standing still until this is cleared. The
+       * duplicates and missing phone numbers have waited months and can wait
+       * another hour.
+       */}
+      <ApprovalQueue rows={pending} />
 
       {/* What needs a human. Deliberately the first thing on the page. */}
       <TodoSection issues={data.issues} />
@@ -106,6 +123,59 @@ function Dashboard() {
         </article>
       </section>
     </div>
+  )
+}
+
+/**
+ * Rolls waiting to be signed off.
+ *
+ * Renders nothing when the list is empty, which is the normal state — an
+ * always-present "0 waiting" card would train everybody to ignore the one
+ * place this appears.
+ */
+function ApprovalQueue({ rows }: { rows: PendingApprovalRow[] }) {
+  if (rows.length === 0) return null
+
+  return (
+    <section className="mt-10">
+      <h2 className="font-display text-2xl font-light">Waiting for approval</h2>
+      <ul className="mt-5 space-y-3">
+        {rows.map((row) => (
+          <li
+            key={row.id}
+            className="flex flex-col gap-4 rounded-xl border border-primary/30 bg-primary/5 p-5 sm:flex-row sm:items-center sm:gap-5"
+          >
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <ClipboardCheck className="size-5" />
+            </span>
+
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium">
+                {row.typeName} · {formatServiceDate(row.date)}
+              </span>
+              <span className="mt-1.5 block text-sm leading-relaxed text-muted-foreground">
+                {row.presentCount} marked present
+                {row.doorHeadcount !== null
+                  ? `, ${row.doorHeadcount} counted at the door`
+                  : ''}.{' '}
+                {row.requestedByMe
+                  ? 'You sent this; it is locked until someone approves it.'
+                  : `Sent by ${row.requestedByName ?? 'someone whose login has since been removed'}.`}
+              </span>
+            </span>
+
+            <Link
+              to="/attendance/$serviceId"
+              params={{ serviceId: row.id }}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+            >
+              {row.requestedByMe ? 'Open it' : 'Review and approve'}
+              <ArrowRight className="size-4" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

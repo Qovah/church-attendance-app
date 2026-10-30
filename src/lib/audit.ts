@@ -34,6 +34,10 @@ export const AUDIT_ENTITY_TYPES = [
    * processing that should be attributable to a person.
    */
   'report_export',
+  /* A row of `app_settings`, keyed by its setting name rather than a uuid. */
+  'setting',
+  /* One run of the daily birthday job, keyed by the date it ran for. */
+  'birthday_run',
 ] as const
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]
@@ -48,6 +52,8 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   saved_segment: 'Segment',
   merge_candidate: 'Duplicate pair',
   report_export: 'Report export',
+  setting: 'Setting',
+  birthday_run: 'Birthday messages',
 }
 
 export const AUDIT_ACTIONS = [
@@ -66,6 +72,19 @@ export const AUDIT_ACTIONS = [
   'group.members_reassigned',
 
   'service.opened',
+
+  /*
+   * Closing now has a request half and an approval half. `attendance.closed`
+   * keeps its name and meaning — the roll became closed — because the check
+   * harnesses and the rows already in the database spell it that way; what is
+   * new is the payload, which records who submitted it and whether the
+   * approver was standing there in person.
+   */
+  'attendance.closure_requested',
+  'attendance.closure_withdrawn',
+  'attendance.closure_rejected',
+  'attendance.closure_approval_failed',
+
   'attendance.closed',
   'attendance.reopened',
   'attendance.amended.marked',
@@ -96,6 +115,9 @@ export const AUDIT_ACTIONS = [
   'user.reactivated',
   'user.password_reset',
   'user.password_changed',
+
+  'settings.updated',
+  'birthday.greetings_sent',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
@@ -126,6 +148,10 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'group.members_reassigned': 'Cell members moved',
 
   'service.opened': 'Gathering opened',
+  'attendance.closure_requested': 'Sent for approval',
+  'attendance.closure_withdrawn': 'Approval request withdrawn',
+  'attendance.closure_rejected': 'Sent back for corrections',
+  'attendance.closure_approval_failed': 'Wrong password at approval',
   'attendance.closed': 'Roll closed',
   'attendance.reopened': 'Roll reopened',
   'attendance.amended.marked': 'Closed roll: marked present',
@@ -154,6 +180,9 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'user.reactivated': 'Account restored',
   'user.password_reset': 'Password reset by an administrator',
   'user.password_changed': 'Password changed by its owner',
+
+  'settings.updated': 'Setting changed',
+  'birthday.greetings_sent': 'Birthday messages sent',
 }
 
 export function auditActionLabel(action: string): string {
@@ -219,6 +248,11 @@ const FIELD_LABELS: Record<string, string> = {
   membershipStage: 'Stage',
   maritalStatus: 'Marital status',
   birthMonth: 'Birth month',
+  birthDate: 'Date of birth',
+  employmentStatus: 'Employment',
+  educationLevel: 'Level of education',
+  jobTitle: 'Job title',
+  businessType: 'Business or services',
   residentialAddress: 'Home address',
   primaryCellId: 'Cell',
   cellId: 'Cell',
@@ -233,6 +267,18 @@ const FIELD_LABELS: Record<string, string> = {
   presentCount: 'Present',
   rosterSize: 'Active roster',
   doorHeadcount: 'Door headcount',
+  closureRequestedHeadcount: 'Door headcount submitted',
+  requestedBy: 'Submitted by',
+  approvedInPerson: 'Approved in person',
+  identifier: 'Phone or email tried',
+  note: 'Note',
+  noPhone: 'No phone number',
+  alreadyGreeted: 'Already greeted this year',
+  overCap: 'Held back by the daily cap',
+  forced: 'Sent by hand',
+  dailyCap: 'Daily cap',
+  delivery: 'Password sent by',
+  deliveryFellBackBecause: 'Shown on screen because',
   serviceTypeId: 'Kind of service',
   serviceDate: 'Date',
   memberIds: 'Members',

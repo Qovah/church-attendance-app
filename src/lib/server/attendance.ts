@@ -25,18 +25,36 @@
  * all, regardless of role. Roughly a third of the roster are minors.
  */
 import { createServerFn } from '@tanstack/react-start'
-import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { z } from 'zod'
 import { db } from '@/db'
-import { attendance, groups, members, serviceTypes, services, user as userTable } from '@/db/schema'
+import {
+  attendance,
+  auditLog,
+  groups,
+  members,
+  serviceTypes,
+  services,
+  user as userTable,
+} from '@/db/schema'
+import { auth } from '@/lib/auth'
 import type { ServiceCadence } from '@/lib/dates'
 import { can } from '@/lib/permissions'
+import { toE164 } from '@/lib/phone'
 import { recordAudit } from '@/lib/server/audit'
 import { authedMiddleware, requireCapability } from '@/lib/server/middleware'
 import { byName } from '@/lib/server/roster-filters'
 
 /** A member is markable unless they have been merged away or are deceased. */
 const markable = and(isNull(members.mergedIntoId), ne(members.status, 'deceased'))
+
+/**
+ * A second join onto `user` for the person who submitted the roll for
+ * approval, since `rollClosedBy` already occupies the first one. They are
+ * usually different people — that is the whole point of approval.
+ */
+const submitter = alias(userTable, 'submitter')
 
 export type AttendanceRosterRow = {
   id: string
@@ -58,12 +76,20 @@ export type AttendanceSession = {
     closedAt: string | null
     closedByName: string | null
     doorHeadcount: number | null
+    /** Set while the roll is submitted and waiting, and kept after as provenance. */
+    closureRequestedAt: string | null
+    closureRequestedByName: string | null
+    /** Whether this viewer is the one who submitted it — they may withdraw. */
+    closureRequestedByMe: boolean
+    closureRequestedHeadcount: number | null
   }
   roster: AttendanceRosterRow[]
   presentCount: number
   /** Cells offered as a narrowing filter, never as a requirement. */
   cells: { id: string; name: string }[]
   canAmend: boolean
+  /** Whether this user can sign off a submitted roll themselves. */
+  canApprove: boolean
 }
 
 /* ------------------------------------------------------------------ */
@@ -245,10 +271,15 @@ export const fetchAttendanceSession = createServerFn({ method: 'GET' })
         closedAt: services.rollClosedAt,
         closedByName: userTable.name,
         doorHeadcount: services.doorHeadcount,
+        closureRequestedAt: services.closureRequestedAt,
+        closureRequestedBy: services.closureRequestedBy,
+        closureRequestedByName: submitter.name,
+        closureRequestedHeadcount: services.closureRequestedHeadcount,
       })
       .from(services)
       .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
       .leftJoin(userTable, eq(userTable.id, services.rollClosedBy))
+      .leftJoin(submitter, eq(submitter.id, services.closureRequestedBy))
       .where(eq(services.id, data.serviceId))
       .limit(1)
 
@@ -289,6 +320,10 @@ export const fetchAttendanceSession = createServerFn({ method: 'GET' })
         closedAt: service.closedAt?.toISOString() ?? null,
         closedByName: service.closedByName,
         doorHeadcount: service.doorHeadcount,
+        closureRequestedAt: service.closureRequestedAt?.toISOString() ?? null,
+        closureRequestedByName: service.closureRequestedByName,
+        closureRequestedByMe: service.closureRequestedBy === context.user.id,
+        closureRequestedHeadcount: service.closureRequestedHeadcount,
       },
       roster: roster.map((r) => ({
         id: r.id,
@@ -302,6 +337,7 @@ export const fetchAttendanceSession = createServerFn({ method: 'GET' })
       presentCount: roster.reduce((n, r) => n + (r.presentId === null ? 0 : 1), 0),
       cells: cellRows,
       canAmend: can(context.user.role, 'attendance:amend'),
+      canApprove: can(context.user.role, 'attendance:approve'),
     }
   })
 
@@ -326,9 +362,21 @@ export const markAttendance = createServerFn({ method: 'POST' })
   .handler(async ({ data, context }): Promise<{ presentCount: number }> => {
     const service = await db.query.services.findFirst({
       where: eq(services.id, data.serviceId),
-      columns: { id: true, rollClosedAt: true },
+      columns: { id: true, rollClosedAt: true, closureRequestedAt: true },
     })
     if (!service) throw new Error('That service no longer exists.')
+
+    /*
+     * A submitted roll is frozen, for everybody — including an administrator
+     * who could otherwise amend it. An approver has to be approving the
+     * figures they were shown, so the way to change a pending roll is to
+     * withdraw or send back the request, not to edit underneath it.
+     */
+    if (!service.rollClosedAt && service.closureRequestedAt) {
+      throw new Error(
+        'This attendance is waiting for approval. Withdraw the request first if you need to change it.',
+      )
+    }
 
     /*
      * Editing a closed roll is a different act from taking attendance: by then
@@ -402,66 +450,396 @@ export const markAttendance = createServerFn({ method: 'POST' })
     return { presentCount: total?.value ?? 0 }
   })
 
+/* ------------------------------------------------------------------ */
+/* Closing: submit, approve, withdraw                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Closing a roll takes two people now.
+ *
+ * Whoever marked the roll submits it; somebody with `attendance:approve`
+ * (admin, pastor, secretary) signs it off. Closing is the moment every
+ * unmarked active member becomes an absence, and absence drives follow-up
+ * calls and SMS — so it is worth a second pair of eyes.
+ *
+ * Three states, held in columns rather than a status enum so every existing
+ * "is it closed?" query keeps its meaning (see `services.closureRequestedAt`):
+ *
+ *   open       submit  ->  submitted  approve   ->  closed
+ *                      <-  withdraw / send back
+ *
+ * A submitted roll is frozen for everybody, so the approver approves the
+ * figures they were shown rather than whatever the roll drifted to while they
+ * read it. An approver can also close in one step without the submit half:
+ * that is the Sunday-morning case where the person marking *is* the pastor.
+ */
+
 const closeInput = z.object({
   serviceId: z.string().uuid(),
   doorHeadcount: z.number().int().min(0).max(100_000).nullable().default(null),
 })
 
+/** The two counts frozen into the service when it closes. */
+async function closingCounts(serviceId: string): Promise<{
+  presentCount: number
+  rosterSize: number
+}> {
+  const [[present], [roster]] = await Promise.all([
+    db.select({ value: count() }).from(attendance).where(eq(attendance.serviceId, serviceId)),
+    /*
+     * Snapshot only *active* members: the denominator for "how many came"
+     * should not include people recorded as relocated or inactive, or the
+     * rate drifts down for reasons that have nothing to do with Sunday.
+     */
+    db
+      .select({ value: count() })
+      .from(members)
+      .where(and(markable, eq(members.status, 'active'))),
+  ])
+  return { presentCount: present?.value ?? 0, rosterSize: roster?.value ?? 0 }
+}
+
 /**
- * Close the roll. This is the single most consequential tap in the app: it is
- * the moment every unmarked active member becomes an absence.
+ * Write the close. Shared by the three ways in — an approver closing directly,
+ * an approver clearing the queue, and an approver typing their password on
+ * somebody else's phone — so that all three freeze the same numbers and leave
+ * the same audit row.
+ *
+ * `approverUserId` is always the person who *approved*, never whoever is
+ * holding the device. That attribution is the entire value of the feature.
  */
-export const closeService = createServerFn({ method: 'POST' })
+async function writeClose(args: {
+  serviceId: string
+  approverUserId: string
+  doorHeadcount: number | null
+  /** Set when this close settles a pending request, for the audit row. */
+  requestedBy: string | null
+  /** True when the approver authenticated on the submitter's device. */
+  approvedInPerson: boolean
+}): Promise<{ presentCount: number; rosterSize: number }> {
+  const { presentCount, rosterSize } = await closingCounts(args.serviceId)
+
+  await db
+    .update(services)
+    .set({
+      rollClosedAt: new Date(),
+      rollClosedBy: args.approverUserId,
+      rosterSizeAtClose: rosterSize,
+      doorHeadcount: args.doorHeadcount,
+      /*
+       * The submitted figure has been accepted, so it stops being a separate
+       * pending number. `closureRequestedAt`/`By` stay as provenance: "Ama
+       * submitted, the pastor approved" is readable off the row afterwards.
+       */
+      closureRequestedHeadcount: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(services.id, args.serviceId))
+
+  await recordAudit({
+    actorUserId: args.approverUserId,
+    action: 'attendance.closed',
+    entityType: 'service',
+    entityId: args.serviceId,
+    after: {
+      presentCount,
+      rosterSize,
+      doorHeadcount: args.doorHeadcount,
+      requestedBy: args.requestedBy,
+      approvedInPerson: args.approvedInPerson,
+    },
+  })
+
+  return { presentCount, rosterSize }
+}
+
+/**
+ * Submit the roll for approval. Freezes it; marking is refused until it is
+ * approved or withdrawn.
+ *
+ * The door headcount is frozen here rather than asked for again at approval,
+ * because only the person at the door knows it.
+ */
+export const submitForApproval = createServerFn({ method: 'POST' })
   .middleware([requireCapability('attendance:record')])
   .validator((data: unknown) => closeInput.parse(data))
-  .handler(async ({ data, context }): Promise<{ presentCount: number; rosterSize: number }> => {
+  .handler(async ({ data, context }): Promise<{ presentCount: number }> => {
     const service = await db.query.services.findFirst({
       where: eq(services.id, data.serviceId),
-      columns: { id: true, rollClosedAt: true },
+      columns: { id: true, rollClosedAt: true, closureRequestedAt: true },
     })
     if (!service) throw new Error('That service no longer exists.')
     if (service.rollClosedAt) throw new Error('This attendance is already closed.')
+    if (service.closureRequestedAt) {
+      throw new Error('This attendance is already waiting for approval.')
+    }
 
-    const [[present], [roster]] = await Promise.all([
-      db
-        .select({ value: count() })
-        .from(attendance)
-        .where(eq(attendance.serviceId, data.serviceId)),
-      /*
-       * Snapshot only *active* members: the denominator for "how many came"
-       * should not include people recorded as relocated or inactive, or the
-       * rate drifts down for reasons that have nothing to do with Sunday.
-       */
-      db
-        .select({ value: count() })
-        .from(members)
-        .where(and(markable, eq(members.status, 'active'))),
-    ])
-
-    const presentCount = present?.value ?? 0
-    const rosterSize = roster?.value ?? 0
+    const { presentCount } = await closingCounts(data.serviceId)
 
     await db
       .update(services)
       .set({
-        rollClosedAt: new Date(),
-        rollClosedBy: context.user.id,
-        rosterSizeAtClose: rosterSize,
-        doorHeadcount: data.doorHeadcount,
+        closureRequestedAt: new Date(),
+        closureRequestedBy: context.user.id,
+        closureRequestedHeadcount: data.doorHeadcount,
         updatedAt: new Date(),
       })
       .where(eq(services.id, data.serviceId))
 
     await recordAudit({
       actorUserId: context.user.id,
-      action: 'attendance.closed',
+      action: 'attendance.closure_requested',
       entityType: 'service',
       entityId: data.serviceId,
-      after: { presentCount, rosterSize, doorHeadcount: data.doorHeadcount },
+      after: { presentCount, closureRequestedHeadcount: data.doorHeadcount },
     })
 
-    return { presentCount, rosterSize }
+    return { presentCount }
   })
+
+const withdrawInput = z.object({
+  serviceId: z.string().uuid(),
+  /** Why it is going back, when an approver is the one returning it. */
+  note: z.string().trim().max(500).nullable().default(null),
+})
+
+/**
+ * Take a pending roll back out of the queue, so it can be marked again.
+ *
+ * Two acts share one function because they do precisely the same thing to the
+ * row and differ only in who did it: the submitter **withdrawing** ("someone
+ * arrived late"), and an approver **sending it back** ("your numbers are
+ * wrong"). They are told apart in the audit log, which is where the
+ * distinction actually matters.
+ *
+ * Deliberately not gated on `attendance:approve`: a cell leader must be able
+ * to undo their own submission without finding a pastor, or the lock becomes a
+ * trap.
+ */
+export const withdrawClosureRequest = createServerFn({ method: 'POST' })
+  .middleware([requireCapability('attendance:record')])
+  .validator((data: unknown) => withdrawInput.parse(data))
+  .handler(async ({ data, context }): Promise<{ ok: true }> => {
+    const service = await db.query.services.findFirst({
+      where: eq(services.id, data.serviceId),
+      columns: {
+        id: true,
+        rollClosedAt: true,
+        closureRequestedAt: true,
+        closureRequestedBy: true,
+        closureRequestedHeadcount: true,
+      },
+    })
+    if (!service) throw new Error('That service no longer exists.')
+    if (service.rollClosedAt) {
+      throw new Error('This attendance has already been closed. Reopen it instead.')
+    }
+    if (!service.closureRequestedAt) {
+      throw new Error('This attendance is not waiting for approval.')
+    }
+
+    const isSubmitter = service.closureRequestedBy === context.user.id
+    const isApprover = can(context.user.role, 'attendance:approve')
+    if (!isSubmitter && !isApprover) {
+      throw new Error(
+        'Only the person who submitted this, or an approver, can take it out of the queue.',
+      )
+    }
+
+    await db
+      .update(services)
+      .set({
+        closureRequestedAt: null,
+        closureRequestedBy: null,
+        closureRequestedHeadcount: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(services.id, data.serviceId))
+
+    await recordAudit({
+      actorUserId: context.user.id,
+      action: isSubmitter ? 'attendance.closure_withdrawn' : 'attendance.closure_rejected',
+      entityType: 'service',
+      entityId: data.serviceId,
+      before: {
+        closureRequestedAt: service.closureRequestedAt.toISOString(),
+        requestedBy: service.closureRequestedBy,
+        closureRequestedHeadcount: service.closureRequestedHeadcount,
+      },
+      after: data.note ? { note: data.note } : null,
+    })
+
+    return { ok: true }
+  })
+
+/**
+ * Close the roll.
+ *
+ * Gated on `attendance:approve`, not `attendance:record`: someone who can only
+ * mark has to submit instead. If a request is pending this settles it, taking
+ * the submitted headcount unless the approver supplies their own.
+ */
+export const closeService = createServerFn({ method: 'POST' })
+  .middleware([requireCapability('attendance:approve')])
+  .validator((data: unknown) => closeInput.parse(data))
+  .handler(async ({ data, context }): Promise<{ presentCount: number; rosterSize: number }> => {
+    const service = await db.query.services.findFirst({
+      where: eq(services.id, data.serviceId),
+      columns: {
+        id: true,
+        rollClosedAt: true,
+        closureRequestedBy: true,
+        closureRequestedHeadcount: true,
+      },
+    })
+    if (!service) throw new Error('That service no longer exists.')
+    if (service.rollClosedAt) throw new Error('This attendance is already closed.')
+
+    return writeClose({
+      serviceId: data.serviceId,
+      approverUserId: context.user.id,
+      doorHeadcount: data.doorHeadcount ?? service.closureRequestedHeadcount,
+      requestedBy: service.closureRequestedBy,
+      approvedInPerson: false,
+    })
+  })
+
+const approveInPersonInput = z.object({
+  serviceId: z.string().uuid(),
+  /** The approver's phone number or email — whatever they sign in with. */
+  identifier: z.string().trim().min(1, 'Enter the approver’s phone number.'),
+  password: z.string().min(1, 'Enter the approver’s password.'),
+})
+
+/**
+ * How many wrong passwords this service tolerates before the in-person route
+ * shuts, and over what window.
+ *
+ * Better Auth rate-limits its own sign-in endpoints, but this is our own
+ * server function, so nothing was standing between a stolen phone and an
+ * offline-speed guessing run against a pastor's password. The counter lives in
+ * the audit log rather than in memory because Workers isolates are discarded
+ * between requests — an in-process counter would reset constantly and protect
+ * nothing — and because a burst of failures is itself worth seeing.
+ */
+const MAX_APPROVAL_ATTEMPTS = 5
+const APPROVAL_ATTEMPT_WINDOW_MS = 15 * 60 * 1000
+
+/**
+ * Approve a pending close with the approver's own credentials, typed on the
+ * submitter's device.
+ *
+ * This is the pastor standing next to the person who marked the roll. The
+ * signed-in user is the *submitter*, so this is gated on `attendance:record`
+ * and the approver's authority is established by the password they type — then
+ * the close is attributed to **them**, not to the phone's owner.
+ *
+ * Re-entering a password is otherwise something this app never asks for. It is
+ * justified here for the same reason as in `changeOwnPassword`: the session
+ * proves whose phone it is, and that is exactly the wrong question.
+ */
+export const approveClosureInPerson = createServerFn({ method: 'POST' })
+  .middleware([requireCapability('attendance:record')])
+  .validator((data: unknown) => approveInPersonInput.parse(data))
+  .handler(
+    async ({
+      data,
+      context,
+    }): Promise<{ presentCount: number; rosterSize: number; approverName: string }> => {
+      const service = await db.query.services.findFirst({
+        where: eq(services.id, data.serviceId),
+        columns: {
+          id: true,
+          rollClosedAt: true,
+          closureRequestedAt: true,
+          closureRequestedBy: true,
+          closureRequestedHeadcount: true,
+        },
+      })
+      if (!service) throw new Error('That service no longer exists.')
+      if (service.rollClosedAt) throw new Error('This attendance is already closed.')
+      if (!service.closureRequestedAt) {
+        throw new Error('Submit this attendance for approval first.')
+      }
+
+      const [attempts] = await db
+        .select({ value: count() })
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.action, 'attendance.closure_approval_failed'),
+            eq(auditLog.entityId, data.serviceId),
+            gte(auditLog.at, new Date(Date.now() - APPROVAL_ATTEMPT_WINDOW_MS)),
+          ),
+        )
+      if ((attempts?.value ?? 0) >= MAX_APPROVAL_ATTEMPTS) {
+        throw new Error(
+          'Too many failed attempts. Ask the approver to sign in on their own device and approve it from the dashboard.',
+        )
+      }
+
+      /*
+       * Resolve the approver by whichever identifier they gave. Phone numbers
+       * are stored E.164, so a locally-typed 0244… has to be normalised or it
+       * would never match.
+       */
+      const typed = data.identifier
+      const e164 = toE164(typed)
+      const approver = await db.query.user.findFirst({
+        where: e164 ? eq(userTable.phoneNumber, e164) : eq(userTable.email, typed.toLowerCase()),
+        columns: { id: true, name: true, role: true, banned: true },
+      })
+
+      /*
+       * One message for "no such account", "wrong password", "deactivated" and
+       * "not an approver". Distinguishing them here would turn this dialog into
+       * an oracle for who can approve and whether a number has an account —
+       * and it is typed on a phone that is, by assumption, not the approver's.
+       */
+      const refuse = async (reason: string): Promise<never> => {
+        await recordAudit({
+          actorUserId: context.user.id,
+          action: 'attendance.closure_approval_failed',
+          entityType: 'service',
+          entityId: data.serviceId,
+          after: { identifier: typed, reason },
+        })
+        throw new Error('That is not an account that can approve this, or the password is wrong.')
+      }
+
+      if (!approver || approver.banned) return refuse('no-such-account')
+      if (!can(approver.role, 'attendance:approve')) return refuse('not-an-approver')
+
+      /*
+       * Approving your own submission is not approval. Blocked even for an
+       * approver who marked the roll themselves — they should use the direct
+       * close, which is honest about being one person's decision.
+       */
+      if (approver.id === service.closureRequestedBy) {
+        return refuse('self-approval')
+      }
+
+      const ctx = await auth.$context
+      const account = await ctx.internalAdapter.findCredentialAccount(approver.id)
+      if (!account?.password) return refuse('no-password-set')
+
+      const valid = await ctx.password.verify({
+        hash: account.password,
+        password: data.password,
+      })
+      if (!valid) return refuse('wrong-password')
+
+      const result = await writeClose({
+        serviceId: data.serviceId,
+        approverUserId: approver.id,
+        doorHeadcount: service.closureRequestedHeadcount,
+        requestedBy: service.closureRequestedBy,
+        approvedInPerson: true,
+      })
+
+      return { ...result, approverName: approver.name }
+    },
+  )
 
 /**
  * Reopen a closed roll. Gated on `attendance:amend`, not `attendance:record`,
@@ -480,7 +858,19 @@ export const reopenService = createServerFn({ method: 'POST' })
 
     await db
       .update(services)
-      .set({ rollClosedAt: null, rollClosedBy: null, updatedAt: new Date() })
+      .set({
+        rollClosedAt: null,
+        rollClosedBy: null,
+        /*
+         * A reopened roll is open, not pending: the approval it already got
+         * applied to numbers that are about to change. Closing it again means
+         * submitting again.
+         */
+        closureRequestedAt: null,
+        closureRequestedBy: null,
+        closureRequestedHeadcount: null,
+        updatedAt: new Date(),
+      })
       .where(eq(services.id, data.serviceId))
 
     await recordAudit({
@@ -494,9 +884,73 @@ export const reopenService = createServerFn({ method: 'POST' })
     return { ok: true }
   })
 
+/** One row of the dashboard's approval queue. */
+export type PendingApprovalRow = {
+  id: string
+  date: string
+  typeName: string
+  requestedAt: string
+  /** Null when the submitter's login has since been deleted. */
+  requestedByName: string | null
+  requestedByMe: boolean
+  presentCount: number
+  doorHeadcount: number | null
+}
+
+/**
+ * Rolls submitted and waiting, for the dashboard queue.
+ *
+ * Returned to approvers so they can act, and to the submitter so they can see
+ * their own request is still sitting there — the two reasons anybody needs
+ * this list. Everyone else gets an empty array rather than a 403: this feeds a
+ * dashboard card that every role loads.
+ */
+export const fetchPendingApprovals = createServerFn({ method: 'GET' })
+  .middleware([authedMiddleware])
+  .handler(async ({ context }): Promise<PendingApprovalRow[]> => {
+    const isApprover = can(context.user.role, 'attendance:approve')
+
+    const rows = await db
+      .select({
+        id: services.id,
+        date: services.serviceDate,
+        typeName: serviceTypes.name,
+        requestedAt: services.closureRequestedAt,
+        requestedBy: services.closureRequestedBy,
+        requestedByName: submitter.name,
+        doorHeadcount: services.closureRequestedHeadcount,
+        presentCount: db.$count(attendance, eq(attendance.serviceId, services.id)),
+      })
+      .from(services)
+      .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+      .leftJoin(submitter, eq(submitter.id, services.closureRequestedBy))
+      .where(and(isNotNull(services.closureRequestedAt), isNull(services.rollClosedAt)))
+      .orderBy(asc(services.closureRequestedAt))
+      .limit(20)
+
+    return rows
+      .filter((r) => isApprover || r.requestedBy === context.user.id)
+      .map((r) => ({
+        id: r.id,
+        date: r.date,
+        typeName: r.typeName,
+        /* Non-null by the WHERE clause; drizzle cannot know that. */
+        requestedAt: (r.requestedAt ?? new Date()).toISOString(),
+        requestedByName: r.requestedByName,
+        requestedByMe: r.requestedBy === context.user.id,
+        presentCount: Number(r.presentCount),
+        doorHeadcount: r.doorHeadcount,
+      }))
+  })
+
 /**
  * What the dashboard needs to nag about: gatherings left open. An unclosed
  * roll is invisible in every report, so it has to be visible somewhere.
+ *
+ * Rolls already submitted for approval are excluded — they are waiting on
+ * somebody else, and `fetchPendingApprovals` is the card that says so. Listing
+ * them here too would read as "you still have work to do" to the person who
+ * has just finished theirs.
  */
 export const fetchOpenServices = createServerFn({ method: 'GET' })
   .middleware([authedMiddleware])
@@ -505,7 +959,7 @@ export const fetchOpenServices = createServerFn({ method: 'GET' })
       .select({ id: services.id, date: services.serviceDate, typeName: serviceTypes.name })
       .from(services)
       .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-      .where(isNull(services.rollClosedAt))
+      .where(and(isNull(services.rollClosedAt), isNull(services.closureRequestedAt)))
       .orderBy(desc(services.serviceDate))
       .limit(10)
     return rows
