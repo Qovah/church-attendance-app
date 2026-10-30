@@ -90,7 +90,6 @@
       "workerd"
     ],
     "overrides": {
-      "_comment_esbuild": "Collapses four transitive esbuild copies onto one. drizzle-kit pulled 0.18.20 through the abandoned @esbuild-kit/esm-loader, which Dependabot flags (GHSA: any website can read dev-server responses). Dev-only and never in the Worker bundle, but the override is free: db:generate, typecheck and build all verified after it.",
       "esbuild": ">=0.28.2"
     }
   }

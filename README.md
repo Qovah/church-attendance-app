@@ -262,6 +262,14 @@ Collected while building this; most cost real debugging time.
     on assertions about the new column while the database itself was correct.
     If a freshly added column reads as null through HTTP but has a value in
     `psql`, restart the server before debugging anything else.
+20. **Every key under `pnpm.overrides` is a package selector.** There is no
+    way to comment inside it — a `"_comment_x": "..."` entry fails the whole
+    install with `ERR_PNPM_INVALID_SELECTOR`, and `pnpm install` only
+    validates it when the file changes, so an already-installed tree keeps
+    working while CI dies on `--frozen-lockfile`. This broke a production
+    deploy: the push was green locally and the Cloudflare build failed with no
+    log visible from the API. Reproduce a CI install with
+    `git clone /path/to/repo /tmp/x && cd /tmp/x && pnpm install --frozen-lockfile`.
 
 ## Layout
 
