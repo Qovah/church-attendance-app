@@ -24,7 +24,14 @@
  * HTML and every API call go to the network, every time.
  */
 
-const VERSION = 'ghlc-v1'
+/*
+ * Bump this on any change to caching behaviour. `activate` deletes every cache
+ * whose key does not start with the current VERSION, so a bump is what evicts
+ * bad entries from workers already installed on people's phones.
+ *
+ * v2: stopped caching by `request.destination` alone — see isStaticAsset.
+ */
+const VERSION = 'ghlc-v2'
 const ASSETS = `${VERSION}-assets`
 const SHELL = `${VERSION}-shell`
 
@@ -69,15 +76,33 @@ function isNeverCached(url) {
   return url.pathname.startsWith('/_serverFn') || url.pathname.startsWith('/api/')
 }
 
-/** Hashed build output and static images — safe to serve from cache. */
+/**
+ * Hashed build output and static images — safe to serve from cache.
+ *
+ * Matched by PATH, not by `request.destination` alone, and that distinction is
+ * the whole point. `destination === 'script'` is true of every JavaScript
+ * module on the origin, including the unhashed ones Vite serves in dev from
+ * /src/ and /node_modules/. Caching those is not a stale-page bug, it is a
+ * broken-app bug: the browser ends up holding modules from two different
+ * builds, which means two copies of React, which surfaces as
+ * `dispatcher is null` out of the first hook on a lazily-loaded route.
+ *
+ * Dev should never reach this worker at all — ServiceWorkerRegistration tears
+ * it down there — but `pnpm start` puts a production build on the same origin
+ * as `pnpm dev`, so "should never" has already failed once. Only content under
+ * /assets/ is fingerprinted and therefore safe to keep.
+ */
 function isStaticAsset(request, url) {
   if (url.pathname === OFFLINE_URL) return false
-  return (
-    request.destination === 'script' ||
-    request.destination === 'style' ||
-    request.destination === 'font' ||
-    request.destination === 'image'
-  )
+
+  // Vite's fingerprinted output. A hit here is the right bytes by construction.
+  if (url.pathname.startsWith('/assets/')) return true
+
+  // Un-fingerprinted files in public/: icons, logos, the manifest.
+  if (request.destination === 'image') return true
+  if (url.pathname === '/manifest.webmanifest') return true
+
+  return false
 }
 
 self.addEventListener('fetch', (event) => {
