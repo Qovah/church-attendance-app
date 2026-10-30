@@ -37,6 +37,7 @@ import { and, asc, eq, isNotNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { groups, members, savedSegments } from '@/db/schema'
+import { recordAudit } from '@/lib/server/audit'
 import { requireCapability } from '@/lib/server/middleware'
 import {
   describeSegment,
@@ -187,6 +188,10 @@ export const saveSegment = createServerFn({ method: 'POST' })
   .validator((data: unknown) => saveInput.parse(data))
   .handler(async ({ data, context }): Promise<{ id: string }> => {
     if (data.id) {
+      const existing = await db.query.savedSegments.findFirst({
+        where: eq(savedSegments.id, data.id),
+      })
+
       const [updated] = await db
         .update(savedSegments)
         .set({
@@ -198,6 +203,32 @@ export const saveSegment = createServerFn({ method: 'POST' })
         .where(eq(savedSegments.id, data.id))
         .returning({ id: savedSegments.id })
       if (!updated) throw new Error('That segment no longer exists.')
+
+      /*
+       * Audited because a segment is a *predicate*, and editing one silently
+       * changes who every future campaign reaches. The definition itself is
+       * recorded both sides — it is a handful of enum values, not a payload,
+       * and without it "the segment changed" says nothing useful.
+       */
+      await recordAudit({
+        actorUserId: context.user.id,
+        action: 'segment.updated',
+        entityType: 'saved_segment',
+        entityId: updated.id,
+        before: existing
+          ? {
+              name: existing.name,
+              description: existing.description,
+              definition: describeSegment(data.definition),
+            }
+          : null,
+        after: {
+          name: data.name,
+          description: data.description,
+          definition: describeSegment(data.definition),
+        },
+      })
+
       return { id: updated.id }
     }
 
@@ -212,20 +243,70 @@ export const saveSegment = createServerFn({ method: 'POST' })
       .returning({ id: savedSegments.id })
 
     if (!created) throw new Error('Could not save that segment.')
+
+    await recordAudit({
+      actorUserId: context.user.id,
+      action: 'segment.created',
+      entityType: 'saved_segment',
+      entityId: created.id,
+      after: {
+        name: data.name,
+        description: data.description,
+        definition: describeSegment(data.definition),
+      },
+    })
+
     return { id: created.id }
   })
 
 export const deleteSegment = createServerFn({ method: 'POST' })
   .middleware([requireCapability('segment:manage')])
   .validator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
-  .handler(async ({ data }): Promise<{ deleted: boolean }> => {
+  .handler(async ({ data, context }): Promise<{ deleted: boolean }> => {
     /*
      * Campaigns reference the segment with ON DELETE SET NULL, so deleting one
      * loses the "who was this aimed at" link on past campaigns. The campaign's
      * own recipient roster and rendered messages are kept independently in
      * `sms_recipients`, which is what the history screen reads — so history
      * survives this, by design.
+     *
+     * Read before the delete so the audit row can say what was lost: after the
+     * DELETE the name is gone from the database entirely, and `segment.deleted`
+     * with nothing but a uuid is unreadable six months later.
      */
-    await db.delete(savedSegments).where(eq(savedSegments.id, data.id))
+    const existing = await db.query.savedSegments.findFirst({
+      where: eq(savedSegments.id, data.id),
+    })
+    /*
+     * Validated on the way out like `fetchSavedSegments` does, for the same
+     * reason: the column is JSON a schema change may have outgrown, and a
+     * malformed definition must not reach the describer.
+     */
+    const storedDefinition = existing
+      ? segmentDefinitionSchema.safeParse(existing.definition)
+      : null
+
+    const deleted = await db
+      .delete(savedSegments)
+      .where(eq(savedSegments.id, data.id))
+      .returning({ id: savedSegments.id })
+
+    if (deleted.length > 0) {
+      await recordAudit({
+        actorUserId: context.user.id,
+        action: 'segment.deleted',
+        entityType: 'saved_segment',
+        entityId: data.id,
+        before: existing
+          ? {
+              name: existing.name,
+              definition: storedDefinition?.success
+                ? describeSegment(storedDefinition.data)
+                : 'unreadable',
+            }
+          : null,
+      })
+    }
+
     return { deleted: true }
   })

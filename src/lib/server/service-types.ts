@@ -32,8 +32,9 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, asc, count, eq, isNotNull, isNull, max, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { auditLog, serviceTypes, services } from '@/db/schema'
+import { serviceTypes, services } from '@/db/schema'
 import type { ServiceCadence } from '@/lib/dates'
+import { recordAudit } from './audit'
 import { requireCapability } from './middleware'
 
 export type ServiceTypeRow = {
@@ -216,7 +217,7 @@ export const createServiceType = createServerFn({ method: 'POST' })
 
     if (!created) throw new Error('Could not add that kind of service.')
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'service_type.created',
       entityType: 'service_type',
@@ -273,7 +274,7 @@ export const updateServiceType = createServerFn({ method: 'POST' })
       })
       .where(eq(serviceTypes.id, data.id))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'service_type.updated',
       entityType: 'service_type',
@@ -329,7 +330,7 @@ export const setAbsenceCounting = createServerFn({ method: 'POST' })
       .set({ countsTowardAbsenceStreak: data.countsTowardAbsenceStreak })
       .where(eq(serviceTypes.id, data.id))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: data.countsTowardAbsenceStreak
         ? 'service_type.absence_counting_enabled'
@@ -407,7 +408,7 @@ export const setServiceTypeActive = createServerFn({ method: 'POST' })
       .set({ isActive: data.isActive })
       .where(eq(serviceTypes.id, data.id))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: data.isActive ? 'service_type.restored' : 'service_type.archived',
       entityType: 'service_type',
@@ -454,7 +455,7 @@ export const deleteServiceType = createServerFn({ method: 'POST' })
 
     await db.delete(serviceTypes).where(eq(serviceTypes.id, data.id))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'service_type.deleted',
       entityType: 'service_type',
@@ -514,7 +515,7 @@ export const reorderServiceType = createServerFn({ method: 'POST' })
       }
     })
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'service_type.reordered',
       entityType: 'service_type',

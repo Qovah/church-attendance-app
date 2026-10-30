@@ -28,17 +28,10 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import {
-  attendance,
-  auditLog,
-  groups,
-  members,
-  serviceTypes,
-  services,
-  user as userTable,
-} from '@/db/schema'
+import { attendance, groups, members, serviceTypes, services, user as userTable } from '@/db/schema'
 import type { ServiceCadence } from '@/lib/dates'
 import { can } from '@/lib/permissions'
+import { recordAudit } from '@/lib/server/audit'
 import { authedMiddleware, requireCapability } from '@/lib/server/middleware'
 
 /** A member is markable unless they have been merged away or are deceased. */
@@ -203,7 +196,7 @@ export const openService = createServerFn({ method: 'POST' })
       .returning({ id: services.id })
 
     if (created) {
-      await db.insert(auditLog).values({
+      await recordAudit({
         actorUserId: context.user.id,
         action: 'service.opened',
         entityType: 'service',
@@ -390,7 +383,7 @@ export const markAttendance = createServerFn({ method: 'POST' })
        * every ordinary tap would bury it under thousands of rows.
        */
       if (service.rollClosedAt) {
-        await db.insert(auditLog).values({
+        await recordAudit({
           actorUserId: context.user.id,
           action: data.present ? 'attendance.amended.marked' : 'attendance.amended.unmarked',
           entityType: 'service',
@@ -458,7 +451,7 @@ export const closeService = createServerFn({ method: 'POST' })
       })
       .where(eq(services.id, data.serviceId))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'attendance.closed',
       entityType: 'service',
@@ -489,7 +482,7 @@ export const reopenService = createServerFn({ method: 'POST' })
       .set({ rollClosedAt: null, rollClosedBy: null, updatedAt: new Date() })
       .where(eq(services.id, data.serviceId))
 
-    await db.insert(auditLog).values({
+    await recordAudit({
       actorUserId: context.user.id,
       action: 'attendance.reopened',
       entityType: 'service',
