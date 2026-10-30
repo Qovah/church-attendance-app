@@ -111,12 +111,7 @@ function ReportsIndexPage() {
           blurb="Which cells need pastoral help."
         />
 
-        <ReportCard
-          to="/reports/birthdays"
-          icon={Cake}
-          title="Birthdays by month"
-          blurb="Replaces the twelve spreadsheet tabs."
-        />
+        <ReportCard to="/reports/birthdays" icon={Cake} title="Birthdays by month" />
 
         <ReportCard
           to="/dashboard"
@@ -139,7 +134,8 @@ function ReportCard({
   to: string
   icon: typeof BarChart3
   title: string
-  blurb: string
+  /** Optional: some cards say everything they need to in the title. */
+  blurb?: string
   emphasis?: boolean
 }) {
   return (
@@ -154,7 +150,7 @@ function ReportCard({
       />
       <span className="min-w-0 flex-1">
         <span className="block font-medium">{title}</span>
-        <span className="mt-0.5 block text-sm text-muted-foreground">{blurb}</span>
+        {blurb ? <span className="mt-0.5 block text-sm text-muted-foreground">{blurb}</span> : null}
       </span>
       <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
     </Link>

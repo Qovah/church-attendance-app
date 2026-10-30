@@ -44,7 +44,14 @@ function BirthdaysPage() {
       <header className="mt-4">
         <h1 className="font-display text-3xl font-light">Birthdays</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          By month, because a month is all the records have for everybody.
+          {/*
+           * Says what is missing, not just what is shown. Nobody on the roll
+           * has an exact day recorded — the old registration form only ever
+           * asked for a month — so "whose birthday is today?" has no answer
+           * yet, and somebody will look for one.
+           */}
+          Month only. No exact dates have been collected yet, so this cannot tell you whose birthday
+          falls on a given day.
         </p>
       </header>
 
