@@ -7,15 +7,7 @@
  */
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import {
-  BarChart3,
-  Cake,
-  ChevronRight,
-  ClipboardList,
-  HeartPulse,
-  Network,
-  UserMinus,
-} from 'lucide-react'
+import { BarChart3, Cake, ChevronRight, ClipboardList, Network, UserMinus } from 'lucide-react'
 import { servicesQueryOptions } from '@/lib/queries/attendance'
 import { watchlistQueryOptions } from '@/lib/queries/reports'
 
@@ -112,13 +104,6 @@ function ReportsIndexPage() {
         />
 
         <ReportCard to="/reports/birthdays" icon={Cake} title="Birthdays by month" />
-
-        <ReportCard
-          to="/dashboard"
-          icon={HeartPulse}
-          title="Roster health"
-          blurb="Missing phones, unassigned members, pending duplicates."
-        />
       </div>
     </div>
   )

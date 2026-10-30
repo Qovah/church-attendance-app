@@ -12,12 +12,12 @@ Status: **pending** means agreed but not built.
 
 Closing a roll currently needs only `attendance:record`. It will need approval.
 
-| Question | Decision |
-| --- | --- |
-| The roll while it waits | **Locks as "submitted"**, but the submitter can **withdraw** it to keep editing, which cancels the request |
-| Who may approve | **admin, pastor, secretary** |
-| How an approver hears about it | **In-app queue on the dashboard**, like the existing "gatherings are still open" banner. No SMS |
-| Admin standing next to you | **Re-enters their own password** in a dialog on the marker's phone, approving on the spot |
+| Question                       | Decision                                                                                                   |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| The roll while it waits        | **Locks as "submitted"**, but the submitter can **withdraw** it to keep editing, which cancels the request |
+| Who may approve                | **admin, pastor, secretary**                                                                               |
+| How an approver hears about it | **In-app queue on the dashboard**, like the existing "gatherings are still open" banner. No SMS            |
+| Admin standing next to you     | **Re-enters their own password** in a dialog on the marker's phone, approving on the spot                  |
 
 Notes that follow from this:
 
