@@ -97,7 +97,10 @@ const NAV: NavItem[] = [
   {
     to: '/attendance',
     label: 'Attendance',
-    short: 'Check in',
+    /* Same word as the desktop sidebar. `short` exists for the mobile bar,
+       where space is tight, but a different word for the same destination
+       costs more than the space it saves. */
+    short: 'Attendance',
     icon: ClipboardCheck,
     capability: 'attendance:record',
   },
