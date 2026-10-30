@@ -3,6 +3,18 @@
   "name": "ghlc-attendance",
 
   /*
+   * Qovah Technologies. Pinned deliberately: the signed-in Cloudflare login can
+   * see three accounts, and with more than one available Wrangler will either
+   * prompt or pick for you — which in CI, or in a hurry, means deploying the
+   * church's app to the wrong account. This is not a secret; account IDs are
+   * identifiers, not credentials.
+   *
+   * Override for a one-off without editing this file:
+   *   CLOUDFLARE_ACCOUNT_ID=... pnpm deploy
+   */
+  "account_id": "86ca482ea79df400f44531881f6326e3",
+
+  /*
    * Deliberately minimal. Nitro's `cloudflare-module` preset reads this file
    * at build time, merges it, and writes the real config to
    * `.output/server/wrangler.json` — filling in `main` and the `assets`

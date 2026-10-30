@@ -149,6 +149,10 @@ and as Worker secrets in production:
 wrangler secret put DATABASE_URL        # and BETTER_AUTH_SECRET, SIMPLYSEND_*
 ```
 
+Deploys go to the **Qovah Technologies** Cloudflare account, pinned as
+`account_id` in `wrangler.jsonc` — the signed-in login can see three accounts,
+and letting Wrangler choose is how the church's app ends up somewhere else.
+
 The database must be reachable from the internet, which `localhost` is not.
 Point `DATABASE_URL` at a hosted Postgres, and prefer putting **Hyperdrive** in
 front of it — a Worker opens a fresh connection per request, so without
