@@ -3,7 +3,7 @@
 // to a single tap before typing.
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { ShieldCheck, UserPlus } from 'lucide-react'
+import { Send, ShieldCheck, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -26,15 +26,31 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  DELIVERY_CHANNELS,
+  DELIVERY_DESCRIPTIONS,
+  DELIVERY_LABELS,
+  type DeliveryChannel,
+} from '@/lib/delivery'
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, ROLES, type Role } from '@/lib/permissions'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { MIN_PASSWORD_LENGTH } from '@/lib/passwords'
-import { usersQueryOptions } from '@/lib/queries/users'
-import { createUser, resetUserPassword, setUserBanned, setUserRole } from '@/lib/server/users'
+import { deliverySettingQueryOptions, usersQueryOptions } from '@/lib/queries/users'
+import {
+  createUser,
+  resetUserPassword,
+  setDeliverySetting,
+  setUserBanned,
+  setUserRole,
+} from '@/lib/server/users'
 import { sessionQueryOptions } from '@/lib/queries/session'
 
 export const Route = createFileRoute('/_app/users')({
-  loader: ({ context }) => context.queryClient.query(usersQueryOptions),
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.query(usersQueryOptions),
+      context.queryClient.query(deliverySettingQueryOptions),
+    ]),
   component: UsersPage,
 })
 
@@ -158,6 +174,8 @@ function UsersPage() {
         })}
       </ul>
 
+      <DeliverySetting />
+
       <section className="mt-12 rounded-xl border border-border bg-secondary/40 p-6">
         <div className="flex items-start gap-3">
           <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
@@ -177,6 +195,86 @@ function UsersPage() {
         </div>
       </section>
     </div>
+  )
+}
+
+/**
+ * The default channel for a new account's first password.
+ *
+ * It lives here, next to account creation, rather than on a settings screen of
+ * its own: this is the only place in the app that issues a credential, and a
+ * setting a page away from the thing it governs is a setting nobody finds.
+ * Changing it is audited, because it decides where a password is sent.
+ *
+ * Each option says whether its channel is actually configured. A default of
+ * "email" while email is unconfigured is not an error — every grant simply
+ * falls back to showing the password on screen — but it has to be visible,
+ * otherwise it reads as a silent failure.
+ */
+function DeliverySetting() {
+  const { data } = useSuspenseQuery(deliverySettingQueryOptions)
+  const queryClient = useQueryClient()
+
+  const save = useMutation({
+    mutationFn: (channel: DeliveryChannel) => setDeliverySetting({ data: { channel } }),
+    onSuccess: async (result) => {
+      toast.success(
+        `New passwords will be sent by ${DELIVERY_LABELS[result.channel].toLowerCase()}`,
+      )
+      await queryClient.invalidateQueries({ queryKey: ['delivery-setting'] })
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  return (
+    <section className="mt-12 rounded-xl border border-border bg-card p-6">
+      <div className="flex items-start gap-3">
+        <Send className="mt-0.5 size-5 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-medium">How new passwords are sent</h2>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            The default when you give a member access. You can still choose a different one for an
+            individual person at the time.
+          </p>
+
+          <div className="mt-4 space-y-2">
+            {DELIVERY_CHANNELS.map((channel) => {
+              const unconfigured =
+                (channel === 'sms' && !data.smsConfigured) ||
+                (channel === 'email' && !data.emailConfigured)
+              const reason = channel === 'sms' ? data.smsReason : data.emailReason
+              return (
+                <label
+                  key={channel}
+                  className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm has-checked:border-primary has-checked:bg-primary/5"
+                >
+                  <input
+                    type="radio"
+                    name="password-delivery"
+                    className="mt-0.5"
+                    checked={data.channel === channel}
+                    disabled={save.isPending}
+                    onChange={() => save.mutate(channel)}
+                  />
+                  <span className="min-w-0">
+                    <span className="font-medium">{DELIVERY_LABELS[channel]}</span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      {DELIVERY_DESCRIPTIONS[channel]}
+                    </span>
+                    {unconfigured ? (
+                      <span className="mt-1 block text-xs text-destructive">
+                        Not available yet{reason ? ` — ${reason}` : ''}. Passwords will be shown on
+                        screen until it is.
+                      </span>
+                    ) : null}
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
   )
 }
 

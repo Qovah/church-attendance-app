@@ -252,6 +252,16 @@ Collected while building this; most cost real debugging time.
     `registerStdFonts(...)`, because pdfkit otherwise loads base-14 metrics off
     a filesystem that does not exist. Both failures return **HTTP 200** with an
     error payload, so traces read "ok" and only the browser sees it.
+19. **Restart `pnpm dev` after a schema change.** Vite reloads route and server
+    modules, but the drizzle schema the running server built its queries from
+    is cached in the SSR module graph. After `pnpm db:generate` +
+    `pnpm db:migrate`, a server started before the change keeps reading the old
+    column set: a new column comes back `undefined`, writes to it may land, and
+    reads of it do not. This cost two false diagnoses in one afternoon — both
+    times it looked exactly like an application bug, with a check suite failing
+    on assertions about the new column while the database itself was correct.
+    If a freshly added column reads as null through HTTP but has a value in
+    `psql`, restart the server before debugging anything else.
 
 ## Layout
 
@@ -264,6 +274,8 @@ src/
     phone.ts        Ghana phone normalisation to E.164
     names.ts        Name parsing + duplicate match keys
     sms/            SimplySend adapter behind a provider interface
+    email/          Cloudflare Email Sending, for one-off credential delivery
+    delivery.ts     Which channel a new password goes out on (client-safe)
     server/         Server functions + authorisation middleware
   routes/           File-based routes (_app is the authenticated shell)
 scripts/            Import, seed, admin bootstrap, checks

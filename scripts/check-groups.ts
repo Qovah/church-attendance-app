@@ -520,6 +520,7 @@ async function main() {
       birthMonth: null,
       cellId: null,
       phone: null,
+      email: null,
       residentialAddress: null,
       notes: null,
     }

@@ -166,6 +166,8 @@ export type MemberDetail = MemberListRow & {
   givenName: string | null
   familyName: string | null
   whatsappE164: string | null
+  /** Redacted with the other contact details, same as the phone number. */
+  email: string | null
   digitalAddress: string | null
   invitedByText: string | null
   notes: string | null
@@ -212,6 +214,7 @@ export const fetchMember = createServerFn({ method: 'GET' })
         cellName: groups.name,
         phoneE164: members.phoneE164,
         whatsappE164: members.whatsappE164,
+        email: members.email,
         residentialAddress: members.residentialAddress,
         digitalAddress: members.digitalAddress,
         invitedByText: members.invitedByText,
@@ -247,6 +250,12 @@ export const fetchMember = createServerFn({ method: 'GET' })
       gender: rest.gender as 'male' | 'female' | null,
       phoneE164: canSeeContacts ? rest.phoneE164 : null,
       whatsappE164: canSeeContacts ? rest.whatsappE164 : null,
+      /*
+       * An email address is a contact detail like the others, so it is gated
+       * on the same capability. A cell leader may see it; a role that may not
+       * see phone numbers may not see this either.
+       */
+      email: canSeeContacts ? rest.email : null,
       residentialAddress: canSeeAddress ? rest.residentialAddress : null,
       digitalAddress: canSeeAddress ? rest.digitalAddress : null,
     }
@@ -323,6 +332,16 @@ const updateMemberInput = z.object({
    */
   ministryIds: z.array(z.string().uuid()).max(20).default([]),
   phone: z.string().trim().nullable(),
+  /*
+   * Nullable and allowed to be empty, like the phone: most members have no
+   * email at all. Anything non-empty must look like an address, because this
+   * one can become a sign-in identifier and a credential gets sent to it.
+   */
+  email: z.preprocess(
+    /* An empty field means "no email", not "invalid email". */
+    (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+    z.string().trim().email('That does not look like an email address.').nullable(),
+  ),
   residentialAddress: z.string().trim().max(300).nullable(),
   notes: z.string().trim().max(2000).nullable(),
 })
@@ -352,6 +371,9 @@ export const updateMember = createServerFn({ method: 'POST' })
       phoneE164 = parsed.e164
     }
 
+    /* Lower-cased on the way in: it has to match a login's email exactly. */
+    const email = data.email?.toLowerCase() ?? null
+
     if (data.cellId) {
       const cell = await db.query.groups.findFirst({ where: eq(groups.id, data.cellId) })
       if (!cell || cell.type !== 'cell') throw new Error('Pick a valid cell.')
@@ -368,6 +390,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         birthMonth: data.birthMonth,
         primaryCellId: data.cellId,
         phoneE164,
+        email,
         residentialAddress: data.residentialAddress,
         notes: data.notes,
         updatedAt: new Date(),
@@ -390,6 +413,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         birthMonth: existing.birthMonth,
         primaryCellId: existing.primaryCellId,
         phoneE164: existing.phoneE164,
+        email: existing.email,
         residentialAddress: existing.residentialAddress,
       },
       after: {
@@ -402,6 +426,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         primaryCellId: data.cellId,
         ministryIds: appliedMinistries,
         phoneE164,
+        email,
         residentialAddress: data.residentialAddress,
       },
     })
@@ -457,6 +482,7 @@ export const createMember = createServerFn({ method: 'POST' })
         birthMonth: data.birthMonth,
         primaryCellId: cellId,
         phoneE164,
+        email: data.email?.toLowerCase() ?? null,
         phoneRaw: data.phone ?? null,
         residentialAddress: data.residentialAddress,
         notes: data.notes,
@@ -476,6 +502,7 @@ export const createMember = createServerFn({ method: 'POST' })
       after: {
         displayName: data.displayName,
         phoneE164,
+        email: data.email?.toLowerCase() ?? null,
         primaryCellId: cellId,
         ministryIds: appliedMinistries,
       },

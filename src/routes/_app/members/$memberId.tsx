@@ -15,12 +15,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { DELIVERY_DESCRIPTIONS, DELIVERY_LABELS, type DeliveryChannel } from '@/lib/delivery'
 import { isRecordGone } from '@/lib/errors'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { formatServiceDate } from '@/lib/dates'
 import { memberQueryOptions, membersQueryOptions } from '@/lib/queries/members'
 import { memberHistoryQueryOptions } from '@/lib/queries/reports'
 import { sessionQueryOptions } from '@/lib/queries/session'
+import { deliverySettingQueryOptions } from '@/lib/queries/users'
 import { updateMember } from '@/lib/server/members'
 import { grantMemberAccess } from '@/lib/server/users'
 
@@ -82,6 +84,7 @@ function MemberDetailPage() {
     cellId: member.cellId,
     ministryIds: member.ministries.map((m) => m.id),
     phone: member.phoneE164,
+    email: member.email,
     residentialAddress: member.residentialAddress,
     notes: member.notes,
   }
@@ -167,6 +170,7 @@ function MemberDetailPage() {
             name={member.displayName}
             hasLogin={member.hasLogin}
             hasPhone={member.phoneE164 !== null}
+            hasEmail={member.email !== null}
           />
           <AttendanceHistory memberId={memberId} />
         </>
@@ -192,31 +196,42 @@ function AppAccess({
   name,
   hasLogin,
   hasPhone,
+  hasEmail,
 }: {
   memberId: string
   name: string
   hasLogin: boolean
   hasPhone: boolean
+  hasEmail: boolean
 }) {
   const { data: session } = useSuspenseQuery(sessionQueryOptions)
+  const { data: defaults } = useQuery(deliverySettingQueryOptions)
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState(false)
+  /*
+   * Null until the dialog opens, then the saved default — which is why the
+   * dialog cannot be rendered before the setting has loaded. Picking a channel
+   * here only overrides it for this one grant.
+   */
+  const [channel, setChannel] = useState<DeliveryChannel | null>(null)
   const [granted, setGranted] = useState<{
-    delivery: 'sms' | 'screen'
+    delivery: DeliveryChannel
     password: string | null
-    smsError: string | null
-    phoneE164: string
+    sendError: string | null
+    fallbackReason: string | null
+    identifier: string
   } | null>(null)
 
   const grant = useMutation({
-    mutationFn: () => grantMemberAccess({ data: { memberId } }),
+    mutationFn: () => grantMemberAccess({ data: { memberId, channel } }),
     onSuccess: async (result) => {
       setConfirming(false)
       setGranted({
         delivery: result.delivery,
         password: result.password,
-        smsError: result.smsError,
-        phoneE164: result.phoneE164,
+        sendError: result.sendError,
+        fallbackReason: result.fallbackReason,
+        identifier: result.identifier,
       })
       await queryClient.invalidateQueries({ queryKey: ['member', memberId] })
       await queryClient.invalidateQueries({ queryKey: ['users'] })
@@ -248,17 +263,21 @@ function AppAccess({
             {name} has no login and cannot open the app. Leading a cell does not need one — give
             access only if they should see member records themselves.
           </p>
-          {!hasPhone ? (
+          {!hasPhone && !hasEmail ? (
             <p className="mt-2 flex items-start gap-2 text-sm text-destructive">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-              No phone number on record, and that is what people sign in with. Add one first.
+              No phone number and no email address on record, and one of those is what they would
+              sign in with. Add one first.
             </p>
           ) : null}
           <Button
             className="mt-3"
             variant="outline"
-            disabled={!hasPhone}
-            onClick={() => setConfirming(true)}
+            disabled={!hasPhone && !hasEmail}
+            onClick={() => {
+              setChannel(defaults?.channel ?? null)
+              setConfirming(true)
+            }}
           >
             <KeyRound className="size-4" />
             Give access
@@ -277,6 +296,55 @@ function AppAccess({
                 role or switch the account off afterwards from Users.
               </DialogDescription>
             </DialogHeader>
+
+            {/*
+             * The channel, defaulted from the saved setting and overridable
+             * here. Only channels this member can actually receive on are
+             * offered — an "email" option for somebody with no address is a
+             * button whose only effect is a fallback message.
+             */}
+            <fieldset className="space-y-2 py-1">
+              <legend className="text-sm font-medium">Send their password by</legend>
+              {(['sms', 'email', 'screen'] as const).map((option) => {
+                const unavailable =
+                  (option === 'sms' && !hasPhone) || (option === 'email' && !hasEmail)
+                const unconfigured =
+                  (option === 'sms' && defaults?.smsConfigured === false) ||
+                  (option === 'email' && defaults?.emailConfigured === false)
+                if (unavailable) return null
+                return (
+                  <label
+                    key={option}
+                    aria-label={DELIVERY_LABELS[option]}
+                    className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm has-checked:border-primary has-checked:bg-primary/5"
+                  >
+                    <input
+                      type="radio"
+                      name="delivery"
+                      className="mt-0.5"
+                      checked={channel === option}
+                      onChange={() => setChannel(option)}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">{DELIVERY_LABELS[option]}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {unconfigured
+                          ? 'Not configured yet, so it would be shown on screen instead.'
+                          : DELIVERY_DESCRIPTIONS[option]}
+                      </span>
+                    </span>
+                  </label>
+                )
+              })}
+              <p className="text-xs text-muted-foreground">
+                Default for everyone is set on the{' '}
+                <Link to="/users" className="underline underline-offset-4">
+                  Users
+                </Link>{' '}
+                screen.
+              </p>
+            </fieldset>
+
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>
                 Cancel
@@ -295,8 +363,11 @@ function AppAccess({
             <DialogHeader>
               <DialogTitle>{name} can now sign in</DialogTitle>
               <DialogDescription>
-                They sign in with {formatPhoneForDisplay(granted.phoneE164)} and must choose their
-                own password the first time.
+                They sign in with{' '}
+                {granted.identifier.startsWith('+')
+                  ? formatPhoneForDisplay(granted.identifier)
+                  : granted.identifier}{' '}
+                and must choose their own password the first time.
               </DialogDescription>
             </DialogHeader>
 
@@ -313,23 +384,30 @@ function AppAccess({
                 <p className="rounded-lg border bg-muted/50 px-4 py-3 text-center font-mono text-lg tracking-wide select-all">
                   {granted.password}
                 </p>
-                {granted.smsError ? (
+                {/*
+                 * Three different reasons the password is on screen, and they
+                 * are not interchangeable: a send was tried and failed, a send
+                 * was never possible, or nothing was meant to be sent. Only the
+                 * first means somebody should go and check why.
+                 */}
+                {granted.sendError ? (
                   <p className="flex items-start gap-2 text-sm text-destructive">
                     <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-                    The text did not send ({granted.smsError}), so nothing has reached their phone.
-                    Read the password out instead.
+                    Sending failed ({granted.sendError}), so nothing reached them. Read the password
+                    out instead.
                   </p>
-                ) : (
+                ) : granted.fallbackReason ? (
                   <p className="text-xs text-muted-foreground">
-                    SMS is not configured yet, so nothing was texted.
+                    Nothing was sent: {granted.fallbackReason}.
                   </p>
-                )}
+                ) : null}
               </div>
             ) : (
               <p className="py-2 text-sm">
-                Their password has been texted to {formatPhoneForDisplay(granted.phoneE164)}. It is
-                not shown here, and it is not stored anywhere readable — if it goes missing, reset
-                it from Users.
+                Their password was{' '}
+                {granted.delivery === 'sms' ? 'texted to them' : `emailed to ${granted.identifier}`}
+                . It is not shown here and is not stored anywhere readable — if it goes missing,
+                reset it from Users.
               </p>
             )}
 

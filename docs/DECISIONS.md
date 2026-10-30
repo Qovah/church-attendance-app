@@ -87,9 +87,44 @@ Nobody on the roll has an exact date: 0 of 910 have `birth_date`, 905 have only
   kill switch has to be reachable by someone who is not a developer. The cap
   needs a defined behaviour when it is hit — it should report, not fail quietly.
 
+## 4. Password delivery: SMS or email — built
+
+Decided 2026-10-30, after §2 shipped with SMS-or-screen only.
+
+| Question                      | Decision                                                                                                          |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Email provider                | **Cloudflare Email Sending**, on a `qovah.com` sender, via its REST API                                           |
+| Where an address comes from   | **A new optional field on the member form**. Not a worklist — unlike birthdays, nobody needs chasing for an email |
+| Default when both are present | **Prefer SMS, fall back to email**, saved in `app_settings` and overridable per grant                             |
+| Email as a sign-in identifier | **Yes** — phone or email both work                                                                                |
+
+Notes that follow:
+
+- The REST API, not the `env.EMAIL` binding. The binding is neater and needs no
+  token, but it exists only inside workerd, so the one thing that matters —
+  does a new leader actually receive their password — would be untestable under
+  `pnpm dev` until it reached production. CLAUDE.md §4 exists for that.
+- `EMAIL_DRY_RUN` stays `true` until `qovah.com` is onboarded under Email
+  Service with SPF/DKIM live. An unverified sender does not fail loudly, it
+  just never arrives — and this password cannot be looked up afterwards.
+- The email dry-run provider **never prints the message body**, unlike the SMS
+  one. Same rule as §2: a credential in a log is a credential leak. It still
+  delivers nothing, so password delivery falls back to the screen either way.
+- A real address becomes the login's `user.email` instead of the synthetic
+  `@ghlc.invalid` placeholder, which is what makes email sign-in work. The
+  login page already accepted either identifier; until now no account had a
+  real address for it to match.
+- Consequence accepted: an account can now exist with **no phone number**, for
+  a member who has only an email. Previously impossible, and it is why
+  `provisionUser` takes both as optional and refuses only when both are absent.
+- `members.email` is deliberately **not unique** — families share addresses.
+  Uniqueness lives on `user.email`, where it belongs.
+
 ---
 
 ## Still unanswered
 
 - Whether any role other than admin/pastor may draft an SMS campaign.
 - What happens to people whose birth date is never collected.
+- Whether a member's email should also be used for anything other than
+  delivering a first password. Nothing else sends email today.

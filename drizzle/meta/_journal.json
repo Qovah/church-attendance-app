@@ -64,6 +64,13 @@
       "when": 1793366247392,
       "tag": "0008_pretty_lionheart",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1793370488818,
+      "tag": "0009_tranquil_rumiko_fujikawa",
+      "breakpoints": true
     }
   ]
 }

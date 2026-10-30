@@ -21,9 +21,10 @@
  */
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from '@/db'
-import { appSettings, attendance, groups, members, serviceTypes, services } from '@/db/schema'
+import { attendance, groups, members, serviceTypes, services } from '@/db/schema'
 import { can } from '@/lib/permissions'
 import { notMerged } from '@/lib/server/roster-filters'
+import { readSetting } from '@/lib/server/settings'
 
 /** Services that may contribute absences: closed, and of a counting type. */
 const closedServices = isNotNull(services.rollClosedAt)
@@ -38,11 +39,6 @@ export type WatchlistRow = {
   /** Null when we have no record of them ever attending. */
   lastSeenDate: string | null
   lastSeenLabel: string | null
-}
-
-async function readSetting<T>(key: string, fallback: T): Promise<T> {
-  const row = await db.query.appSettings.findFirst({ where: eq(appSettings.key, key) })
-  return (row?.value as T | undefined) ?? fallback
 }
 
 /**

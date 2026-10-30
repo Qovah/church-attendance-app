@@ -160,6 +160,23 @@
      * the admin UI shows. Then test with ONE phone you own before any campaign.
      */
     "SMS_DRY_RUN": "true",
+
+    /*
+     * Cloudflare Email Sending. The account id and From address are not
+     * secrets; CLOUDFLARE_EMAIL_TOKEN is, and lives in Worker secrets
+     * (`npx wrangler secret put CLOUDFLARE_EMAIL_TOKEN`).
+     *
+     * EMAIL_DRY_RUN stays "true" until qovah.com is onboarded under Email
+     * Service with its SPF/DKIM records live and the From address below is
+     * verified. Same reasoning as SMS_DRY_RUN: an unverified sender does not
+     * fail loudly, it just never arrives, and the password this channel
+     * carries cannot be looked up afterwards. While it is "true" nothing is
+     * emailed and passwords are shown on screen instead.
+     */
+    "CLOUDFLARE_ACCOUNT_ID": "86ca482ea79df400f44531881f6326e3",
+    "EMAIL_FROM": "attendance@qovah.com",
+    "EMAIL_FROM_NAME": "GHLC Attendance",
+    "EMAIL_DRY_RUN": "true",
   },
 
   "observability": {
@@ -205,6 +222,8 @@
       "BETTER_AUTH_URL": "",
       "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
       "SMS_DRY_RUN": "true",
+      /* A preview must never be able to email a real person. */
+      "EMAIL_DRY_RUN": "true",
     },
     "hyperdrive": [
       {

@@ -67,6 +67,7 @@ export type MemberFormValues = {
   cellId: string | null
   ministryIds: string[]
   phone: string | null
+  email: string | null
   residentialAddress: string | null
   notes: string | null
 }
@@ -81,6 +82,7 @@ export const EMPTY_MEMBER: MemberFormValues = {
   cellId: null,
   ministryIds: [],
   phone: null,
+  email: null,
   residentialAddress: null,
   notes: null,
 }
@@ -270,6 +272,25 @@ export function MemberForm({
                 onChange={(e) => set('phone', e.target.value || null)}
                 className="h-11"
                 placeholder="024 123 4567"
+              />
+            </Field>
+          ) : null}
+
+          {canSeeContacts ? (
+            <Field
+              label="Email"
+              htmlFor="email"
+              hint="Almost nobody has one on record. Only needed if they should get their sign-in details by email."
+            >
+              <Input
+                id="email"
+                type="email"
+                inputMode="email"
+                autoComplete="off"
+                value={values.email ?? ''}
+                onChange={(e) => set('email', e.target.value || null)}
+                className="h-11"
+                placeholder="name@example.com"
               />
             </Field>
           ) : null}

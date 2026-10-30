@@ -34,6 +34,8 @@ export const AUDIT_ENTITY_TYPES = [
    * processing that should be attributable to a person.
    */
   'report_export',
+  /* A row of `app_settings`, keyed by its setting name rather than a uuid. */
+  'setting',
 ] as const
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]
@@ -48,6 +50,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   saved_segment: 'Segment',
   merge_candidate: 'Duplicate pair',
   report_export: 'Report export',
+  setting: 'Setting',
 }
 
 export const AUDIT_ACTIONS = [
@@ -109,6 +112,8 @@ export const AUDIT_ACTIONS = [
   'user.reactivated',
   'user.password_reset',
   'user.password_changed',
+
+  'settings.updated',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
@@ -171,6 +176,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'user.reactivated': 'Account restored',
   'user.password_reset': 'Password reset by an administrator',
   'user.password_changed': 'Password changed by its owner',
+
+  'settings.updated': 'Setting changed',
 }
 
 export function auditActionLabel(action: string): string {
@@ -255,6 +262,8 @@ const FIELD_LABELS: Record<string, string> = {
   approvedInPerson: 'Approved in person',
   identifier: 'Phone or email tried',
   note: 'Note',
+  delivery: 'Password sent by',
+  deliveryFellBackBecause: 'Shown on screen because',
   serviceTypeId: 'Kind of service',
   serviceDate: 'Date',
   memberIds: 'Members',

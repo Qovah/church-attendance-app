@@ -89,6 +89,18 @@ export const members = pgTable(
     phoneRaw: text('phone_raw'),
     whatsappE164: text('whatsapp_e164'),
 
+    /**
+     * Email address. Nullable, and empty for the entire imported roster: the
+     * old registration form never asked, so this starts at 0 of ~910.
+     *
+     * Not unique on purpose. Families share an address, and a uniqueness error
+     * on a spouse's email would block saving a member record for a reason that
+     * has nothing to do with the person being added. Where it has to be unique
+     * — as the email on a login — that constraint lives on `user.email`, which
+     * is where it belongs.
+     */
+    email: text('email'),
+
     residentialAddress: text('residential_address'),
     /** GhanaPost digital address. Only ~7% of source rows had one. */
     digitalAddress: text('digital_address'),

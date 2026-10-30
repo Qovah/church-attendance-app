@@ -26,6 +26,7 @@
     "check:services": "tsx scripts/check-services.ts",
     "check:reports": "tsx scripts/check-reports.ts",
     "check:sms": "tsx scripts/check-sms.ts",
+    "check:access": "tsx scripts/check-access.ts",
     "check:client": "tsx scripts/check-client-bundle.ts",
     "auth:set-password": "tsx scripts/set-password.ts"
   },
