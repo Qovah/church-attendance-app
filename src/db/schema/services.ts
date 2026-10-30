@@ -12,11 +12,16 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import { user } from './auth'
+import { serviceCadenceEnum } from './enums'
 import { groups } from './groups'
 
 /**
- * The kinds of gathering we track: First Service, Second Service,
- * Midweek Service, Prayer Meeting.
+ * The kinds of gathering we track — admin-editable on the Services screen.
+ *
+ * Seeded with First Service, Second Service, Midweek Service and Prayer
+ * Meeting, but none of those are fixed: a church can rename them, reorder
+ * them, add a monthly thanksgiving service, or archive what it no longer
+ * holds.
  */
 export const serviceTypes = pgTable(
   'service_types',
@@ -26,6 +31,24 @@ export const serviceTypes = pgTable(
     /** 0 = Sunday, matching JS getDay(). */
     dayOfWeek: integer('day_of_week'),
     defaultStartTime: time('default_start_time'),
+
+    /**
+     * How often this comes round. Without it, `dayOfWeek` silently means
+     * "every week", which is wrong for a monthly thanksgiving service.
+     */
+    cadence: serviceCadenceEnum('cadence').notNull().default('weekly'),
+
+    /**
+     * Which occurrence of `dayOfWeek` within the month, when `cadence` is
+     * `monthly`: 1-4 for first through fourth, and **-1 for last**.
+     *
+     * -1 rather than 5 because "last Sunday" and "fifth Sunday" are different
+     * promises — most months have no fifth Sunday, so a service stored as 5
+     * would simply not be suggested in those months, which is exactly the
+     * silent gap this field exists to prevent. Null means "monthly, on that
+     * day, but nobody has pinned down which one".
+     */
+    weekOfMonth: integer('week_of_month'),
 
     /**
      * Whether missing this gathering counts toward the consecutive-absence

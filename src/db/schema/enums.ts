@@ -51,6 +51,22 @@ export const groupTypeEnum = pgEnum('group_type', ['cell', 'ministry'])
 export const groupMemberRoleEnum = pgEnum('group_member_role', ['member', 'leader', 'assistant'])
 
 /**
+ * How often a kind of gathering comes round.
+ *
+ * Needed because a day of the week alone silently asserts "every week". A
+ * monthly thanksgiving service held on the first Sunday is a normal thing for
+ * a church to have, and describing it as "Sundays" both reads as a lie and
+ * makes the app suggest the wrong date to catch up on.
+ *
+ * `occasional` is the honest default for anything irregular — a convention, a
+ * crusade, a funeral service — rather than forcing every gathering into a
+ * pattern it does not have. There is deliberately no `fortnightly`: it cannot
+ * be derived from a day and a week number alone, it needs an anchor date to
+ * count from, and nothing in the app is worth that. Use `occasional`.
+ */
+export const serviceCadenceEnum = pgEnum('service_cadence', ['weekly', 'monthly', 'occasional'])
+
+/**
  * v1 only ever writes 'present'; absence is derived (ARCHITECTURE.md §4.1).
  * 'excused' is reserved so enabling it later needs no migration.
  */

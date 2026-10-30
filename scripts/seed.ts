@@ -8,8 +8,9 @@ import { db, pool } from '../src/db'
 import { appSettings, groups, serviceTypes } from '../src/db/schema'
 
 /**
- * Placeholder names and times — rename them in the app once the real schedule
- * is confirmed. `countsTowardAbsenceStreak` is the meaningful part: only the
+ * Placeholder names and times — rename them, or change how often they run, on
+ * the Services screen once the real schedule is confirmed. All four are seeded
+ * `weekly`; a monthly thanksgiving service is set up in the app, not here. `countsTowardAbsenceStreak` is the meaningful part: only the
  * Sunday services feed the follow-up flag, so that someone who simply doesn't
  * attend prayer meetings is never mistaken for someone who has gone quiet.
  */
@@ -17,6 +18,7 @@ const SERVICE_TYPES = [
   {
     name: 'First Service',
     dayOfWeek: 0,
+    cadence: 'weekly',
     defaultStartTime: '07:30:00',
     countsTowardAbsenceStreak: true,
     sortOrder: 1,
@@ -24,6 +26,7 @@ const SERVICE_TYPES = [
   {
     name: 'Second Service',
     dayOfWeek: 0,
+    cadence: 'weekly',
     defaultStartTime: '10:00:00',
     countsTowardAbsenceStreak: true,
     sortOrder: 2,
@@ -31,6 +34,7 @@ const SERVICE_TYPES = [
   {
     name: 'Midweek Service',
     dayOfWeek: 3,
+    cadence: 'weekly',
     defaultStartTime: '18:00:00',
     countsTowardAbsenceStreak: false,
     sortOrder: 3,
@@ -38,6 +42,7 @@ const SERVICE_TYPES = [
   {
     name: 'Prayer Meeting',
     dayOfWeek: 5,
+    cadence: 'weekly',
     defaultStartTime: '18:00:00',
     countsTowardAbsenceStreak: false,
     sortOrder: 4,

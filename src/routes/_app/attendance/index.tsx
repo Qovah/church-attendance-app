@@ -30,7 +30,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { formatServiceDate, todayLocal } from '@/lib/dates'
+import {
+  type ServiceCadence,
+  formatServiceDate,
+  mostRecentOccurrence,
+  todayLocal,
+} from '@/lib/dates'
+import type { Capability } from '@/lib/permissions'
 import { openService, servicesQueryOptions } from '@/lib/server/attendance'
 
 export const Route = createFileRoute('/_app/attendance/')({
@@ -42,7 +48,10 @@ function AttendanceIndexPage() {
   const { data } = useSuspenseQuery(servicesQueryOptions)
   const router = useRouter()
   const queryClient = useQueryClient()
+  const { session } = Route.useRouteContext()
   const [pickerOpen, setPickerOpen] = useState(false)
+
+  const canManageServices = (session.capabilities as Capability[]).includes('service:manage')
 
   const today = todayLocal()
 
@@ -163,10 +172,25 @@ function AttendanceIndexPage() {
       ) : null}
 
       {data.services.length === 0 && untouchedToday.length === 0 ? (
-        <p className="mt-8 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
-          No kinds of service have been set up yet, so there is nothing to mark against. An
-          administrator needs to add them first.
-        </p>
+        <div className="mt-8 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
+          <p>No kinds of service have been set up yet, so there is nothing to mark against.</p>
+          {/*
+           * Offer the fix to whoever can apply it, rather than telling
+           * everybody to go and find an administrator. Route guards are UX
+           * only — `/services` authorises on the server — so showing this
+           * link on a capability check is safe.
+           */}
+          {canManageServices ? (
+            <Button asChild variant="outline" className="mt-4">
+              <Link to="/services">
+                <CalendarPlus className="size-4" />
+                Set up your services
+              </Link>
+            </Button>
+          ) : (
+            <p className="mt-2">An administrator needs to add them first.</p>
+          )}
+        </div>
       ) : null}
 
       <BackdateDialog
@@ -224,12 +248,35 @@ function BackdateDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  types: { id: string; name: string }[]
+  types: {
+    id: string
+    name: string
+    dayOfWeek: number | null
+    cadence: ServiceCadence
+    weekOfMonth: number | null
+  }[]
   pending: boolean
   onConfirm: (input: { serviceTypeId: string; serviceDate: string }) => void
 }) {
   const [typeId, setTypeId] = useState(types[0]?.id ?? '')
   const [date, setDate] = useState(todayLocal())
+  /*
+   * Tracks whether the date is still the one we suggested. Picking a service
+   * re-suggests its usual day, but only until the user types a date of their
+   * own — silently overwriting a date somebody deliberately chose, because
+   * they then changed the service, would be worse than not helping at all.
+   */
+  const [dateTouched, setDateTouched] = useState(false)
+
+  const chooseType = (id: string) => {
+    setTypeId(id)
+    if (dateTouched) return
+    const t = types.find((x) => x.id === id)
+    /* No pattern to go on (an occasional service) falls back to today. */
+    setDate(
+      (t ? mostRecentOccurrence(t.dayOfWeek, t.cadence, t.weekOfMonth) : null) ?? todayLocal(),
+    )
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -245,7 +292,7 @@ function BackdateDialog({
         <div className="space-y-5 py-2">
           <div className="space-y-2">
             <Label htmlFor="backdate-type">Kind of service</Label>
-            <Select value={typeId} onValueChange={setTypeId}>
+            <Select value={typeId} onValueChange={chooseType}>
               <SelectTrigger id="backdate-type" className="h-11 w-full">
                 <SelectValue placeholder="Pick one" />
               </SelectTrigger>
@@ -266,7 +313,10 @@ function BackdateDialog({
               type="date"
               max={todayLocal()}
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => {
+                setDateTouched(true)
+                setDate(e.target.value)
+              }}
               className="h-11"
             />
           </div>

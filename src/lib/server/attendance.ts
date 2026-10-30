@@ -37,6 +37,7 @@ import {
   services,
   user as userTable,
 } from '@/db/schema'
+import type { ServiceCadence } from '@/lib/dates'
 import { can } from '@/lib/permissions'
 import { authedMiddleware, requireCapability } from '@/lib/server/middleware'
 
@@ -93,7 +94,26 @@ export type ServiceListRow = {
 export const fetchServices = createServerFn({ method: 'GET' })
   .middleware([requireCapability('attendance:record')])
   .handler(
-    async (): Promise<{ services: ServiceListRow[]; types: { id: string; name: string }[] }> => {
+    async (): Promise<{
+      services: ServiceListRow[]
+      /**
+       * The schedule is carried so the "mark another date" picker can default
+       * to the right day — choosing Midweek Service offers last Wednesday
+       * rather than today, which is what the dialog is almost always opened
+       * for. The cadence matters here: for a first-Sunday-of-the-month
+       * service, "last Sunday" is wrong three weeks out of four.
+       *
+       * It is a default, never a filter: a Sunday service moved for a funeral
+       * still has to be markable.
+       */
+      types: {
+        id: string
+        name: string
+        dayOfWeek: number | null
+        cadence: ServiceCadence
+        weekOfMonth: number | null
+      }[]
+    }> => {
       const [rows, types] = await Promise.all([
         db
           .select({
@@ -111,7 +131,13 @@ export const fetchServices = createServerFn({ method: 'GET' })
           .orderBy(desc(services.serviceDate), asc(serviceTypes.sortOrder))
           .limit(40),
         db
-          .select({ id: serviceTypes.id, name: serviceTypes.name })
+          .select({
+            id: serviceTypes.id,
+            name: serviceTypes.name,
+            dayOfWeek: serviceTypes.dayOfWeek,
+            cadence: serviceTypes.cadence,
+            weekOfMonth: serviceTypes.weekOfMonth,
+          })
           .from(serviceTypes)
           .where(eq(serviceTypes.isActive, true))
           .orderBy(asc(serviceTypes.sortOrder)),

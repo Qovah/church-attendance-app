@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="public/ghlc-logo-on-dark.png" width="120" height="120" alt="">
 
 # GHLC Attendance
 
@@ -20,6 +20,8 @@ Design and decisions: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | ✅  | Phase 1 — member directory, cell/ministry CRUD, attendance capture  |
 | ✅  | Phase 2 — six reports, charts and PDF export                        |
 | ✅  | Phase 3 — segments, bulk SMS, delivery reconciliation               |
+| ✅  | Admin-editable services (names, cadence, order, follow-up rule)     |
+| ✅  | Installable on phones (PWA) — online only, by design                |
 
 ## Getting started
 
@@ -65,6 +67,27 @@ That requires shell and database access, which is the only authorisation it can
 meaningfully check. It flags the account so the holder must still choose their
 own password, and signs out any existing sessions.
 
+### Services
+
+The kinds of gathering you take attendance for are **data, not code** — set
+them up under **Services**. Rename them, reorder the buttons your team sees on
+a Sunday, add a monthly thanksgiving service, archive what you no longer hold.
+`pnpm db:seed` only puts four placeholders there to start with.
+
+Two things on that screen behave differently from the rest of the app:
+
+- **"Counts toward follow-up" changes history.** Absence is worked out when you
+  look at it, never stored, so switching this on counts every past gathering of
+  that kind immediately — the follow-up list changes the moment you save. The
+  confirmation tells you how many services that is. Keep it on for the services
+  everybody is expected at and off for the optional ones, otherwise the people
+  who have genuinely gone quiet get buried under everyone who just doesn't come
+  to prayer meetings.
+- **Archiving is the safe option; deleting usually isn't.** Archiving stops a
+  service being offered and leaves every figure intact. Deleting is refused
+  outright once anything has been held under it. Renaming is safe and applies
+  to past reports too, which is how you fix a typo everywhere at once.
+
 ## Commands
 
 | Command                                         | Purpose                                          |
@@ -81,6 +104,7 @@ own password, and signs out any existing sessions.
 | `pnpm tsx scripts/check-phone.ts`               | Phone parser against real source values          |
 | `pnpm check:groups`                             | Group CRUD guard rails over real HTTP            |
 | `pnpm check:attendance`                         | Attendance guard rails over real HTTP            |
+| `pnpm check:services`                           | Service-type guard rails over real HTTP          |
 | `pnpm check:reports`                            | Report correctness + PDF over real HTTP          |
 | `pnpm check:sms`                                | Segments, sending and resume over real HTTP      |
 | `pnpm auth:set-password <phone-or-email>`       | Set a password from the CLI (bootstrap/recovery) |

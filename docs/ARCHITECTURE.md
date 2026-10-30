@@ -101,7 +101,8 @@ Confirmed choice. The deciding factor is that **your users may not have email ad
 9. **pdfmake 0.3 is a breaking rewrite** of 0.2: no `PdfPrinter` class, all output methods return Promises, fonts registered by absolute file path server-side (ship the TTFs via `includeFiles`). Mark pdfmake external to the bundler.
 10. **Vercel response bodies cap at 4.5 MB.** Large PDFs go to Blob storage and are served by redirect.
 11. **Never export a plain function from a server module a component imports.** `createServerFn` exports are replaced with client stubs, so importing one from a route is safe. A _plain_ exported function is not replaced: the browser then evaluates the whole module, including its `import { db } from '@/db'`, pulls `pg` into the client bundle and throws `ReferenceError: Buffer is not defined` during init. Hydration dies **app-wide** — forms fall back to native submits, buttons stop responding — and nothing on screen says why. Shared plain helpers live in a module no component imports (`segment-engine.ts`, `absence.ts`); client-safe display helpers live outside `lib/server` entirely (`lib/sms/display.ts`). `export type` is erased and always safe.
-12. **A custom column on `user` must be declared in `user.additionalFields`** or Better Auth silently strips it from the session. The column keeps its value in the database and `getSession` reports the default, so a flag like `mustChangePassword` reads as `false` and whatever it guards never fires. It fails open, and nothing logs it.
+12. **Drizzle only qualifies column names when the query has a join.** A correlated subquery written as ``sql`(select count(*) from ${services} where ${services.serviceTypeId} = ${serviceTypes.id})` `` renders as `where "service_type_id" = "id"` with no table prefixes, so inside the subquery _both_ sides resolve to the inner table. The comparison becomes `services.service_type_id = services.id`, which is never true: every count comes back 0, no error is raised, and the screen confidently reports "never held" for a service held every week. The identical pattern in `groups.ts` is correct only because that query happens to have a `leftJoin` forcing qualification. Prefer `leftJoin` + `groupBy` with `count(<non-null column>)` — and note `count(*)` there would report 1 for a parent with no children, because the left join hands it one all-null row.
+13. **A custom column on `user` must be declared in `user.additionalFields`** or Better Auth silently strips it from the session. The column keeps its value in the database and `getSession` reports the default, so a flag like `mustChangePassword` reads as `false` and whatever it guards never fires. It fails open, and nothing logs it.
 
 ---
 
@@ -622,3 +623,44 @@ What the design has to get right, and does:
 The migration flags every pre-existing account, because all of them were
 OTP-only and have no password at all. They cannot sign in until an admin (or
 the CLI) sets one — stated plainly in the migration rather than discovered.
+
+### 13.9 Service types became admin-editable, and gained a cadence
+
+`service_types` was always a table rather than an enum, so the data model
+needed nothing. What was missing was any way to edit it outside `pnpm db:seed`
+— the attendance screen literally said _"an administrator needs to add them
+first"_ with no screen on which to do it. `/services` is that screen.
+
+Three things there are sharper than ordinary CRUD:
+
+- **`countsTowardAbsenceStreak` edits the past.** Absence is derived on read
+  (§4.1), so there is no "from today on" version of this switch: flipping it
+  recomputes the whole follow-up list, backwards, over every closed gathering
+  of that kind. Turn it on for Prayer Meeting and everyone who simply does not
+  attend prayer meetings becomes a pastoral emergency. It therefore has its own
+  server function, its own confirmation naming the number of services about to
+  be reinterpreted, and an audit row recording that number — which is what
+  makes the change explicable six months later when somebody asks why the
+  watchlist changed shape overnight.
+- **Deleting is refused once anything has been held.** The FK is `ON DELETE
+  RESTRICT`, so Postgres would refuse anyway; this refuses first, in a sentence
+  a secretary can act on, and points at archiving. Renaming, by contrast, is
+  retroactive _on purpose_ — services point at the type by id, so fixing a typo
+  fixes every report that ever mentioned it.
+- **Reordering renumbers every row** rather than swapping a pair. Rows created
+  before this screen sit at the column default of `0` and the check harnesses
+  insert at 90–99, so duplicate and sparse orders are both normal; writing the
+  list back as `1..n` on every nudge makes the order you see the order that is
+  stored, whatever state it started in. The harness snapshots and restores the
+  real display order for that reason.
+
+**A day of the week silently meant "every week".** A church can hold a
+thanksgiving service on the first Sunday of the month, and describing that as
+"Sundays" is both false and the kind of false nobody reports — it just makes
+the screen untrustworthy. `cadence` (`weekly` / `monthly` / `occasional`) plus
+`week_of_month` fixes it. `week_of_month` uses **-1 for "last"** rather than 5,
+because "last Sunday" and "fifth Sunday" are different promises and most months
+have no fifth. There is deliberately no `fortnightly`: it needs an anchor date
+to count from, which nothing here is worth. The schedule is a hint for the date
+the picker offers first and is **never** a filter — a Sunday service moved for
+a funeral still has to be markable without ceremony.
