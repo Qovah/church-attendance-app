@@ -18,6 +18,9 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
+/** Today, ISO. Caps the date picker: nobody on this roll is born tomorrow. */
+const TODAY = new Date().toISOString().slice(0, 10)
+
 export const MONTHS = [
   'January',
   'February',
@@ -64,6 +67,8 @@ export type MemberFormValues = {
   membershipStage: 'first_timer' | 'visitor' | 'regular' | 'member'
   status: 'active' | 'inactive' | 'relocated' | 'deceased'
   birthMonth: number | null
+  /** ISO YYYY-MM-DD, or null. Supersedes birthMonth when both are known. */
+  birthDate: string | null
   cellId: string | null
   ministryIds: string[]
   phone: string | null
@@ -79,6 +84,7 @@ export const EMPTY_MEMBER: MemberFormValues = {
   membershipStage: 'first_timer',
   status: 'active',
   birthMonth: null,
+  birthDate: null,
   cellId: null,
   ministryIds: [],
   phone: null,
@@ -158,16 +164,51 @@ export function MemberForm({
           />
         </Field>
 
+        {/*
+         * Two fields for one fact, because the data really is two different
+         * facts. Everyone imported has a month and nobody has a day, so the
+         * month picker cannot be retired — but a date is what a birthday
+         * message needs. Entering a date fills the month in and locks the
+         * picker, so the two can never disagree.
+         */}
+        <Field
+          label="Date of birth"
+          htmlFor="birthDate"
+          hint="The exact day, if you know it. This is what birthday messages use."
+        >
+          <Input
+            id="birthDate"
+            type="date"
+            value={values.birthDate ?? ''}
+            max={TODAY}
+            onChange={(e) => {
+              const next = e.target.value || null
+              set('birthDate', next)
+              /* Keep the month in step rather than leaving a stale one behind. */
+              if (next) {
+                const month = Number(next.slice(5, 7))
+                if (month >= 1 && month <= 12) set('birthMonth', month)
+              }
+            }}
+            className="h-11"
+          />
+        </Field>
+
         <Field
           label="Birth month"
           htmlFor="birthMonth"
-          hint="Month only — it is all the old records have, so it is what the birthday list can use for everyone."
+          hint={
+            values.birthDate
+              ? 'Taken from the date of birth.'
+              : 'Month only — all the old records have. Fine on its own, but a birthday message needs the day.'
+          }
         >
           <Picker
             id="birthMonth"
             value={values.birthMonth ? String(values.birthMonth) : NONE}
             onChange={(v) => set('birthMonth', v === NONE ? null : Number(v))}
             placeholder="Not recorded"
+            disabled={values.birthDate !== null}
             options={MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))}
           />
         </Field>
@@ -359,15 +400,17 @@ function Picker({
   onChange,
   options,
   placeholder,
+  disabled,
 }: {
   id: string
   value: string
   onChange: (value: string) => void
   options: { value: string; label: string }[]
   placeholder?: string
+  disabled?: boolean
 }) {
   return (
-    <Select value={value} onValueChange={onChange}>
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger id={id} className="h-11 w-full">
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>

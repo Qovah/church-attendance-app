@@ -782,3 +782,97 @@ export const downloadAbsenteesPdf = createServerFn({ method: 'POST' })
       byteLength: buffer.byteLength,
     }
   })
+
+/* ------------------------------------------------------------------ */
+/* 8. Missing birthdays — a worklist, not a report                     */
+/* ------------------------------------------------------------------ */
+
+export type MissingBirthdayRow = {
+  id: string
+  displayName: string
+  cellId: string | null
+  cellName: string | null
+  /** The month, when that much is known. Shows what is still missing: the day. */
+  birthMonth: number | null
+  phoneE164: string | null
+}
+
+const missingBirthdaysInput = z
+  .object({ cellId: z.string().uuid().nullable().default(null) })
+  .default({ cellId: null })
+
+/**
+ * Who still has no date of birth on record.
+ *
+ * A worklist rather than a report: the output is a list of people to go and
+ * ask, which is why it is filterable by cell — a leader can be handed their
+ * own dozen rather than a page of 910 names (DECISIONS.md §3).
+ *
+ * Deliberately ordered month-known-first. Somebody who already has a birth
+ * month needs one question ("which day in March?"); somebody with nothing
+ * needs a conversation. Putting the cheap wins at the top is what makes this
+ * list get worked through rather than abandoned.
+ */
+export const fetchMissingBirthdays = createServerFn({ method: 'GET' })
+  .middleware([requireCapability('report:read:all')])
+  .validator((data: unknown) => missingBirthdaysInput.parse(data ?? {}))
+  .handler(
+    async ({
+      data,
+      context,
+    }): Promise<{
+      rows: MissingBirthdayRow[]
+      cells: { id: string; name: string }[]
+      /** Active members with a date, out of all active members. */
+      withDate: number
+      total: number
+      canSeeContacts: boolean
+    }> => {
+      const onRoll = and(notMerged, eq(members.status, 'active'))
+
+      const [rows, cellRows, [withDate], [total]] = await Promise.all([
+        db
+          .select({
+            id: members.id,
+            displayName: members.displayName,
+            cellId: members.primaryCellId,
+            cellName: groups.name,
+            birthMonth: members.birthMonth,
+            phoneE164: members.phoneE164,
+          })
+          .from(members)
+          .leftJoin(groups, eq(groups.id, members.primaryCellId))
+          .where(
+            and(
+              onRoll,
+              isNull(members.birthDate),
+              ...(data.cellId ? [eq(members.primaryCellId, data.cellId)] : []),
+            ),
+          )
+          .orderBy(desc(members.birthMonth), asc(byName)),
+
+        db
+          .select({ id: groups.id, name: groups.name })
+          .from(groups)
+          .where(and(eq(groups.type, 'cell'), eq(groups.isActive, true)))
+          .orderBy(asc(groups.name)),
+
+        db
+          .select({ value: count() })
+          .from(members)
+          .where(and(onRoll, isNotNull(members.birthDate))),
+
+        db.select({ value: count() }).from(members).where(onRoll),
+      ])
+
+      const canSeeContacts = can(context.user.role, 'member:read:phone')
+
+      return {
+        rows: rows.map((r) => ({ ...r, phoneE164: canSeeContacts ? r.phoneE164 : null })),
+        cells: cellRows,
+        withDate: withDate?.value ?? 0,
+        total: total?.value ?? 0,
+        canSeeContacts,
+      }
+    },
+  )

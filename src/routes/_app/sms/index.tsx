@@ -8,7 +8,7 @@
  */
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { AlertTriangle, MessageSquare, Plus } from 'lucide-react'
+import { AlertTriangle, CakeSlice, ChevronRight, MessageSquare, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { campaignsQueryOptions, smsStatusQueryOptions } from '@/lib/queries/campaigns'
@@ -44,6 +44,25 @@ function CampaignsPage() {
           </Link>
         </Button>
       </header>
+
+      {/*
+       * Automation sits above the history: it is the only thing on this screen
+       * that can send without anybody asking, so it should not be something
+       * you find by scrolling past fifty campaigns.
+       */}
+      <Link
+        to="/sms/birthdays"
+        className="mt-5 flex items-center gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-accent/10"
+      >
+        <CakeSlice className="size-5 shrink-0 text-accent" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium">Birthday messages</span>
+          <span className="mt-0.5 block text-sm text-muted-foreground">
+            One text on the day, sent automatically or by hand.
+          </span>
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+      </Link>
 
       {blocked ? (
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-dashed bg-card p-4">

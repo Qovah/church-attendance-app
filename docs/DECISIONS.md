@@ -70,7 +70,7 @@ only offer the two people who have logins.
   phone. As built it is a type-to-filter listbox drawing at most 40 matches
   with a count of the rest.
 
-## 3. Birthday messages — pending
+## 3. Birthday messages — built
 
 Nobody on the roll has an exact date: 0 of 910 have `birth_date`, 905 have only
 `birth_month`. The column already exists; the old Google Form never asked.
@@ -86,6 +86,36 @@ Nobody on the roll has an exact date: 0 of 910 have `birth_date`, 905 have only
   anybody twice, so sends need an idempotency record per member per year. The
   kill switch has to be reachable by someone who is not a developer. The cap
   needs a defined behaviour when it is hit — it should report, not fail quietly.
+
+As built, with the decisions taken during implementation:
+
+- **Idempotency is the `birthday_greetings` primary key**, `(member_id, year)`,
+  claimed by an insert _before_ the provider is called. A crash mid-send
+  therefore leaves a row claiming more than happened — accepted deliberately: a
+  greeting nobody received can be re-sent by hand, two greetings cannot be
+  un-sent. Keyed on year, not date, so a 29 February birthday greeted on the
+  28th still counts as greeted.
+- **A failed send keeps its row.** Clearing it to allow a retry would turn a
+  provider timeout — where the text may well have arrived — into a second text.
+- **The switch defaults to off**, and lives on `/sms/birthdays` as the first
+  control on the screen. The daily cap defaults to 25: a normal day here is one
+  or two birthdays, so anything near it means the dates are wrong rather than
+  the day being remarkable. Anybody over the cap is reported, never dropped.
+- **A dry-run provider reports "sent nothing" and writes no rows.** It does not
+  log a pretend success — the job's whole output is a count somebody will
+  trust, and an unreachable person must still be reachable by the next real run.
+- **The trigger is an HTTP endpoint**, `POST /api/birthdays/run` with a shared
+  secret, not a Workers Cron Trigger: a cron trigger needs a `scheduled`
+  export and Nitro owns the Worker entry. A missing secret returns 503 rather
+  than running unauthenticated — the opposite trade from the SMS webhook, which
+  must answer 200 because SimplySend never retries. **Still to wire up: the
+  scheduler that calls it.** Until then the switch is cosmetic and greetings go
+  out only via "Send now".
+- Exact dates are collected two ways as agreed: a date field on the member form
+  (which fills in the birth month and locks the picker, so the two columns
+  cannot disagree) and the `/reports/missing-birthdays` worklist, filterable by
+  cell and ordered month-known-first, because somebody with a month needs one
+  question and somebody with nothing needs a conversation.
 
 ## 4. Password delivery: SMS or email — built
 
@@ -125,6 +155,8 @@ Notes that follow:
 ## Still unanswered
 
 - Whether any role other than admin/pastor may draft an SMS campaign.
-- What happens to people whose birth date is never collected.
+- What happens to people whose birth date is never collected. They currently
+  appear on the month report and never receive a greeting.
+- What should schedule `POST /api/birthdays/run`, and at what hour in Accra.
 - Whether a member's email should also be used for anything other than
   delivering a first password. Nothing else sends email today.

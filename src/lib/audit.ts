@@ -36,6 +36,8 @@ export const AUDIT_ENTITY_TYPES = [
   'report_export',
   /* A row of `app_settings`, keyed by its setting name rather than a uuid. */
   'setting',
+  /* One run of the daily birthday job, keyed by the date it ran for. */
+  'birthday_run',
 ] as const
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]
@@ -51,6 +53,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   merge_candidate: 'Duplicate pair',
   report_export: 'Report export',
   setting: 'Setting',
+  birthday_run: 'Birthday messages',
 }
 
 export const AUDIT_ACTIONS = [
@@ -114,6 +117,7 @@ export const AUDIT_ACTIONS = [
   'user.password_changed',
 
   'settings.updated',
+  'birthday.greetings_sent',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
@@ -178,6 +182,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'user.password_changed': 'Password changed by its owner',
 
   'settings.updated': 'Setting changed',
+  'birthday.greetings_sent': 'Birthday messages sent',
 }
 
 export function auditActionLabel(action: string): string {
@@ -262,6 +267,11 @@ const FIELD_LABELS: Record<string, string> = {
   approvedInPerson: 'Approved in person',
   identifier: 'Phone or email tried',
   note: 'Note',
+  noPhone: 'No phone number',
+  alreadyGreeted: 'Already greeted this year',
+  overCap: 'Held back by the daily cap',
+  forced: 'Sent by hand',
+  dailyCap: 'Daily cap',
   delivery: 'Password sent by',
   deliveryFellBackBecause: 'Shown on screen because',
   serviceTypeId: 'Kind of service',

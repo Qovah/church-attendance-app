@@ -81,6 +81,7 @@ function MemberDetailPage() {
     membershipStage: member.membershipStage as MemberFormValues['membershipStage'],
     status: member.status as MemberFormValues['status'],
     birthMonth: member.birthMonth,
+    birthDate: member.birthDate,
     cellId: member.cellId,
     ministryIds: member.ministries.map((m) => m.id),
     phone: member.phoneE164,

@@ -518,6 +518,7 @@ async function main() {
       membershipStage: 'member',
       status: 'active',
       birthMonth: null,
+      birthDate: null,
       cellId: null,
       phone: null,
       email: null,

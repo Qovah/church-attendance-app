@@ -11,6 +11,7 @@ import {
   fetchAbsentees,
   fetchAttendanceTrend,
   fetchBirthdays,
+  fetchMissingBirthdays,
   fetchGroupComparison,
   fetchMemberHistory,
   fetchServiceSummary,
@@ -50,4 +51,9 @@ export const groupComparisonQueryOptions = (lastNServices = 8) => ({
 export const birthdaysQueryOptions = (month: number | null) => ({
   queryKey: ['report', 'birthdays', month] as const,
   queryFn: () => fetchBirthdays({ data: { month } }),
+})
+
+export const missingBirthdaysQueryOptions = (cellId: string | null) => ({
+  queryKey: ['report', 'missing-birthdays', cellId] as const,
+  queryFn: () => fetchMissingBirthdays({ data: { cellId } }),
 })
