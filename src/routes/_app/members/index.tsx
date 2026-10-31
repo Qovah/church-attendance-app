@@ -271,8 +271,8 @@ function MembersPage() {
              * for them (ARCHITECTURE.md §4.3).
              */}
             <p className="mt-0.5 text-muted-foreground">
-              They can still be marked present, but no cell leader is watching for them, so nobody
-              follows up when they stop coming. Tick them below and use “Move to cell”.
+              Nobody is responsible for checking on them when they stop coming. Tick them below and
+              use “Move to cell”.
             </p>
           </div>
         </div>

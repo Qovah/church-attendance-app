@@ -88,10 +88,16 @@ function GroupsPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-light">Cells &amp; ministries</h1>
+          {/*
+           * Neither of these is about attendance. Anybody on staff can mark
+           * anybody present, whatever cell they are in and whether they are
+           * in one at all — so describing a cell as "who marks a member
+           * present" was simply wrong. A cell is pastoral care: who notices.
+           */}
           <p className="mt-1.5 text-sm text-muted-foreground">
-            A <span className="font-medium text-foreground">cell</span> is who marks a member
-            present — each member belongs to exactly one. Ministries are for grouping people who
-            serve together, can overlap, and never take attendance.
+            A <span className="font-medium text-foreground">cell</span> is who shepherds a member —
+            each person belongs to one, and its leader is who notices when they stop coming.
+            Ministries are how people serve, and can overlap.
           </p>
         </div>
         <Button onClick={() => setCreating('cell')}>
@@ -109,8 +115,7 @@ function GroupsPage() {
               {data.unassignedCount === 1 ? 'member has' : 'members have'} no cell.
             </p>
             <p className="mt-0.5 text-muted-foreground">
-              They sit outside every cell, so nobody is watching for them and they appear absent
-              every week. Assign them from the member list.
+              Nobody is responsible for checking on them. Assign them from the member list.
             </p>
           </div>
         </div>
@@ -118,7 +123,7 @@ function GroupsPage() {
 
       <Section
         title="Cells"
-        hint="Each one has a leader who marks its roll on a Sunday."
+        hint="Each has a leader who looks after its members."
         groups={cells}
         onEdit={setEditing}
         onReassign={setReassigning}
@@ -131,7 +136,7 @@ function GroupsPage() {
         <Section
           key={type}
           title={GROUP_TYPE_PLURALS[type]}
-          hint="For grouping and messaging only — never marks attendance."
+          hint="How people serve. Used for reports and messaging."
           groups={data.groups.filter((g) => g.type === type)}
           onEdit={setEditing}
           onToggleActive={(g) => activeMutation.mutate({ id: g.id, isActive: !g.isActive })}
@@ -348,8 +353,8 @@ function CreateDialog({
             <DialogTitle>New {label}</DialogTitle>
             <DialogDescription>
               {type === 'cell'
-                ? 'A cell is how attendance is grouped and followed up. Registration still marks people present.'
-                : `A ${label} groups people together for reports and messaging. It never marks attendance.`}
+                ? 'A cell is a group of members with a leader who looks after them.'
+                : `A ${label} groups people who serve together, for reports and messaging.`}
             </DialogDescription>
           </DialogHeader>
 

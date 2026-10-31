@@ -234,11 +234,7 @@ export function MemberForm({
           />
         </Field>
 
-        <Field
-          label="Cell"
-          htmlFor="cell"
-          hint="Whoever leads this cell is who marks them present."
-        >
+        <Field label="Cell" htmlFor="cell" hint="Whoever leads this cell looks after them.">
           <Picker
             id="cell"
             value={values.cellId ?? NONE}
