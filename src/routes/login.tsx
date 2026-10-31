@@ -5,7 +5,7 @@ import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Logo } from '@/components/brand'
+import { AuthLayout } from '@/components/auth-layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -16,7 +16,7 @@ import { fetchSession } from '@/lib/server/session'
 export const Route = createFileRoute('/login')({
   beforeLoad: async () => {
     const session = await fetchSession()
-    if (session.user) throw redirect({ to: '/dashboard' })
+    if (session.user) throw redirect({ to: '/' })
   },
   component: LoginPage,
 })
@@ -86,135 +86,72 @@ function LoginPage() {
       queryClient.clear()
       await router.invalidate()
       /*
-       * Always to the dashboard. The forced password change is enforced by the
-       * app shell, not decided here, so there is exactly one place that knows
-       * the rule and no way for this screen to skip it.
+       * The home route chooses a page this account may open, or requires a
+       * first password change. A restricted role need not have a dashboard.
        */
-      router.navigate({ to: '/dashboard' })
+      router.navigate({ to: '/' })
     },
     onError: (error: Error) => toast.error(error.message),
   })
 
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[1.1fr_1fr]">
-      {/* Brand panel — hidden on phones, where it would only push the form down. */}
-      <aside className="relative hidden overflow-hidden bg-sidebar px-12 py-16 lg:flex lg:flex-col lg:justify-between">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 opacity-[0.07]"
-          style={{
-            backgroundImage:
-              'radial-gradient(circle at 18% 22%, white 0.9px, transparent 1px), radial-gradient(circle at 72% 68%, white 0.7px, transparent 1px)',
-            backgroundSize: '26px 26px, 34px 34px',
-          }}
-        />
-        <div className="relative">
-          <Logo on="dark" className="h-24 w-auto -translate-x-3" />
-        </div>
-
-        <div className="relative max-w-md">
-          <h1 className="font-display text-6xl leading-[0.95] font-light text-sidebar-foreground">
-            Every name,
-            <br />
-            <span className="text-sidebar-primary italic">accounted for.</span>
-          </h1>
-          <p className="mt-6 text-[15px] leading-relaxed text-sidebar-foreground/70">
-            Attendance, absentees and follow-up for the whole congregation — taken in a few taps on
-            a Sunday morning.
+    <AuthLayout>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          signIn.mutate()
+        }}
+        className="space-y-6"
+      >
+        <header>
+          <h2 className="font-display text-3xl font-light">Sign in</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Use your phone number or email, and your password.
           </p>
+        </header>
+
+        <div className="space-y-2">
+          <Label htmlFor="identifier" className="text-sm font-medium">
+            Phone number or email
+          </Label>
+          <Input
+            id="identifier"
+            name="identifier"
+            autoFocus
+            autoComplete="username"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="024 123 4567"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+            className="h-14 text-base"
+          />
         </div>
 
-        <div className="relative flex items-end gap-10 border-t border-sidebar-border pt-6">
-          <Figure value="1,003" label="members on roll" />
-          <Figure value="4" label="services tracked" />
+        <div className="space-y-2">
+          <Label htmlFor="password" className="text-sm font-medium">
+            Password
+          </Label>
+          <Input
+            id="password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="h-14 text-base"
+          />
         </div>
-      </aside>
 
-      <main className="flex items-center justify-center px-6 py-14 sm:px-10">
-        <div className="w-full max-w-sm">
-          <div className="lg:hidden">
-            <Logo className="h-28 w-auto -translate-x-2" />
-            <h1 className="mt-2 font-display text-4xl font-light">Attendance</h1>
-          </div>
-
-          <div className="mt-10 lg:mt-0">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                signIn.mutate()
-              }}
-              className="space-y-6"
-            >
-              <header>
-                <h2 className="font-display text-3xl font-light">Sign in</h2>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Use your phone number or email, and your password.
-                </p>
-              </header>
-
-              <div className="space-y-2">
-                <Label htmlFor="identifier" className="text-sm font-medium">
-                  Phone number or email
-                </Label>
-                <Input
-                  id="identifier"
-                  name="identifier"
-                  autoFocus
-                  autoComplete="username"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  placeholder="024 123 4567"
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  className="h-14 text-base"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="password" className="text-sm font-medium">
-                  Password
-                </Label>
-                <Input
-                  id="password"
-                  name="password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="h-14 text-base"
-                />
-              </div>
-
-              <Button type="submit" disabled={signIn.isPending} className="h-14 w-full text-base">
-                {signIn.isPending ? 'Signing in…' : 'Sign in'}
-              </Button>
-            </form>
-          </div>
-
-          {/*
-           * There is no self-service reset: recovery used to be an SMS code,
-           * and now it is a person. Saying so plainly is the whole help text,
-           * because a "Forgot password?" link that leads nowhere is worse than
-           * none at all.
-           */}
-          <p className="mt-10 text-xs leading-relaxed text-muted-foreground">
-            Accounts are created by a church administrator. If you have forgotten your password or
-            cannot get in, ask the church office to reset it for you.
-          </p>
-        </div>
-      </main>
-    </div>
-  )
-}
-
-function Figure({ value, label }: { value: string; label: string }) {
-  return (
-    <div>
-      <div className="font-display text-3xl font-light text-sidebar-foreground">{value}</div>
-      <div className="mt-1 text-[11px] tracking-wider text-sidebar-foreground/55 uppercase">
-        {label}
-      </div>
-    </div>
+        <Button type="submit" disabled={signIn.isPending} className="h-14 w-full text-base">
+          {signIn.isPending ? 'Signing in…' : 'Sign in'}
+        </Button>
+      </form>
+      <p className="mt-10 text-xs leading-relaxed text-muted-foreground">
+        Accounts are created by a church administrator. If you have forgotten your password or
+        cannot get in, ask the church office to reset it for you.
+      </p>
+    </AuthLayout>
   )
 }

@@ -10,9 +10,10 @@
  */
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, useRouter } from '@tanstack/react-router'
+import { Link, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { toast } from 'sonner'
-import { KeyRound } from 'lucide-react'
+import { AuthLayout } from '@/components/auth-layout'
+import { sessionQueryOptions } from '@/lib/queries/session'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -21,7 +22,12 @@ import { changeOwnPassword } from '@/lib/server/users'
 /** Mirrors `minPasswordLength` in auth.ts; the server rejects anything shorter. */
 const MIN_LENGTH = 10
 
-export const Route = createFileRoute('/_app/change-password')({
+export const Route = createFileRoute('/change-password')({
+  beforeLoad: async ({ context }) => {
+    const session = await context.queryClient.ensureQueryData(sessionQueryOptions)
+    if (!session.user) throw redirect({ to: '/login' })
+    return { session }
+  },
   component: ChangePasswordPage,
 })
 
@@ -40,13 +46,15 @@ function ChangePasswordPage() {
     onSuccess: async () => {
       toast.success('Password changed.')
       /*
-       * The session payload carries `mustChangePassword`, and the app shell
-       * reads it to decide whether to pin the user here. Both have to be
-       * refreshed or the guard bounces them straight back to this screen.
+       * Route guards read this query without an active observer. Invalidation
+       * can skip it, especially when its data was hydrated from the server.
+       * Explicitly fetch fresh session data before any navigation reads the
+       * cached mustChangePassword flag again.
        */
-      await queryClient.invalidateQueries({ queryKey: ['session'] })
+      await queryClient.cancelQueries({ queryKey: sessionQueryOptions.queryKey })
+      await queryClient.fetchQuery({ ...sessionQueryOptions, staleTime: 0 })
       await router.invalidate()
-      router.navigate({ to: '/dashboard' })
+      await router.navigate({ to: '/', replace: true })
     },
     onError: (error: Error) => toast.error(error.message),
   })
@@ -58,14 +66,11 @@ function ChangePasswordPage() {
     newPassword === confirmPassword
 
   return (
-    <div className="mx-auto w-full max-w-md">
+    <AuthLayout>
       <header>
-        <div className="flex size-11 items-center justify-center rounded-full bg-primary/10">
-          <KeyRound className="size-5 text-primary" />
-        </div>
-        <h1 className="mt-4 font-display text-3xl font-light">
+        <h2 className="font-display text-3xl font-light">
           {forced ? 'Choose your password' : 'Change your password'}
-        </h1>
+        </h2>
         <p className="mt-2 text-sm text-muted-foreground">
           {forced
             ? 'Your current password was set by an administrator, so somebody else knows it. Pick one only you know to carry on.'
@@ -90,7 +95,7 @@ function ChangePasswordPage() {
             autoComplete="current-password"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
-            className="h-12"
+            className="h-14 text-base"
           />
         </div>
 
@@ -102,7 +107,7 @@ function ChangePasswordPage() {
             autoComplete="new-password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            className="h-12"
+            className="h-14 text-base"
           />
           <p className="text-xs text-muted-foreground">
             At least {MIN_LENGTH} characters. A short phrase you will remember beats a clever word
@@ -119,7 +124,7 @@ function ChangePasswordPage() {
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             aria-invalid={mismatch}
-            className="h-12"
+            className="h-14 text-base"
           />
           {/*
            * Checked here as well as on submit: discovering a typo after the
@@ -129,10 +134,22 @@ function ChangePasswordPage() {
           {mismatch ? <p className="text-xs text-destructive">Those two do not match.</p> : null}
         </div>
 
-        <Button type="submit" disabled={!ready || change.isPending} className="h-12 w-full">
+        <Button
+          type="submit"
+          disabled={!ready || change.isPending}
+          className="h-14 w-full text-base"
+        >
           {change.isPending ? 'Saving…' : 'Save new password'}
         </Button>
       </form>
-    </div>
+      {!forced ? (
+        <Link
+          to="/"
+          className="mt-6 block text-center text-sm text-muted-foreground hover:text-foreground"
+        >
+          Back to home
+        </Link>
+      ) : null}
+    </AuthLayout>
   )
 }
