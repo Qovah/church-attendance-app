@@ -60,7 +60,7 @@ function ReportsIndexPage() {
   return (
     <div className="mx-auto w-full max-w-3xl">
       <header>
-        <h1 className="font-display text-3xl font-light">Reports</h1>
+        <h1 className="hidden lg:block font-display text-3xl font-light">Reports</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
           Everything here counts only rolls that were closed. A gathering nobody marked shows as no
           data, never as everybody absent.

@@ -234,7 +234,7 @@ function MembersPage() {
     <div className="mx-auto w-full max-w-6xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-light">Members</h1>
+          <h1 className="hidden lg:block font-display text-3xl font-light">Members</h1>
           <p className="mt-1.5 text-sm text-muted-foreground">
             {data.members.length.toLocaleString()} on the roll
             {filteredCount !== data.members.length
@@ -280,7 +280,7 @@ function MembersPage() {
 
       {/* Filters */}
       <div className="mt-6 flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[16rem] flex-1">
+        <div className="relative w-full flex-1 sm:min-w-[16rem]">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={(table.state.globalFilter as string | undefined) ?? ''}

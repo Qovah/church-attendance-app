@@ -76,7 +76,7 @@ function AuditPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">Access</p>
-          <h1 className="mt-2 font-display text-3xl font-light">Activity log</h1>
+          <h1 className="hidden lg:block mt-2 font-display text-3xl font-light">Activity log</h1>
           <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-muted-foreground">
             Every change to a member, a cell, a roll or a login, newest first. Nothing here can be
             edited or removed — it is the record you check when a figure is disputed.
@@ -97,7 +97,7 @@ function AuditPage() {
             })
           }
         >
-          <SelectTrigger className="h-10 w-[14rem]">
+          <SelectTrigger className="h-10 w-full sm:w-[14rem]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -122,7 +122,7 @@ function AuditPage() {
             })
           }
         >
-          <SelectTrigger className="h-10 w-[14rem]">
+          <SelectTrigger className="h-10 w-full sm:w-[14rem]">
             <SelectValue placeholder="Anyone" />
           </SelectTrigger>
           <SelectContent>
