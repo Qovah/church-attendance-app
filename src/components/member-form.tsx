@@ -205,6 +205,7 @@ export function MemberForm({
           <div className="flex gap-2">
             <Input
               id="birthDay"
+              aria-label="Day of birth"
               type="number"
               inputMode="numeric"
               min={1}
@@ -216,6 +217,7 @@ export function MemberForm({
             />
             <Picker
               id="birthMonth"
+              aria-label="Month of birth"
               value={values.birthMonth ? String(values.birthMonth) : NONE}
               onChange={(v) => set('birthMonth', v === NONE ? null : Number(v))}
               placeholder="Month"
@@ -554,6 +556,8 @@ function Picker({
   options,
   placeholder,
   disabled,
+  /* For a picker that shares one visible label with another control. */
+  'aria-label': ariaLabel,
 }: {
   id: string
   value: string
@@ -561,10 +565,11 @@ function Picker({
   options: { value: string; label: string }[]
   placeholder?: string
   disabled?: boolean
+  'aria-label'?: string
 }) {
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger id={id} className="h-11 w-full">
+      <SelectTrigger id={id} aria-label={ariaLabel} className="h-11 w-full">
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>

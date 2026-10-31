@@ -32,7 +32,7 @@ function CampaignsPage() {
     <div className="mx-auto w-full max-w-4xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="font-display text-3xl font-light">SMS</h1>
+          <h1 className="hidden lg:block font-display text-3xl font-light">SMS</h1>
           <p className="mt-1.5 text-sm text-muted-foreground">
             Text a segment of the roll — absentees, a ministry, this month's birthdays.
           </p>

@@ -111,7 +111,7 @@ function RolesPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">Access</p>
-          <h1 className="mt-2 font-display text-3xl font-light">Roles</h1>
+          <h1 className="hidden lg:block mt-2 font-display text-3xl font-light">Roles</h1>
           <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
             A role is a set of permissions. Someone can hold several, and what they can do is
             everything their roles allow put together.

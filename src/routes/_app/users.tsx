@@ -89,9 +89,14 @@ function UsersPage() {
     <div className="mx-auto max-w-4xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">Access</p>
-          <h1 className="mt-2 font-display text-4xl font-light">Who can use this</h1>
-          <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">
+          {/* The top bar already names the page on a phone. */}
+          <p className="hidden text-[11px] tracking-[0.24em] text-muted-foreground uppercase lg:block">
+            Access
+          </p>
+          <h1 className="mt-2 hidden font-display text-4xl font-light lg:block">
+            Who can use this
+          </h1>
+          <p className="max-w-lg text-sm leading-relaxed text-muted-foreground lg:mt-3">
             People sign in with their phone number or email and a password. You set the first one
             and they must replace it immediately. Nobody can create their own account.
           </p>
@@ -140,7 +145,13 @@ function UsersPage() {
                 </p>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              {/*
+               * Wraps on a phone. Three controls side by side, one of them a
+               * role list wide enough to read, is wider than a 390px screen —
+               * which pushed the whole card off the right edge rather than
+               * clipping, because a flex row does not wrap unless told to.
+               */}
+              <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
                 {/*
                  * A menu of checkboxes rather than a single select, because a
                  * login can hold several roles and their permissions combine.
@@ -801,10 +812,10 @@ function RolePicker({
           .join(', ')
 
   return (
-    <div className="relative">
+    <div className="relative w-full min-w-0 sm:w-auto">
       <Button
         variant="outline"
-        className="w-[13.5rem] justify-start truncate"
+        className="w-full justify-start truncate sm:w-[13.5rem]"
         disabled={pending}
         onClick={() => setOpen((v) => !v)}
       >
@@ -820,7 +831,8 @@ function RolePicker({
             className="fixed inset-0 z-40 cursor-default"
             onClick={() => setOpen(false)}
           />
-          <div className="absolute right-0 z-50 mt-1 w-80 space-y-1 rounded-xl border bg-card p-2 shadow-lg">
+          {/* Never wider than the screen it opens on. */}
+          <div className="absolute right-0 z-50 mt-1 w-[min(20rem,calc(100vw-2.5rem))] space-y-1 rounded-xl border bg-card p-2 shadow-lg">
             {roles.map((r) => (
               <label
                 key={r.id}

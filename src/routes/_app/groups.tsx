@@ -87,7 +87,9 @@ function GroupsPage() {
     <div className="mx-auto w-full max-w-5xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-light">Cells &amp; ministries</h1>
+          <h1 className="hidden lg:block font-display text-3xl font-light">
+            Cells &amp; ministries
+          </h1>
           {/*
            * Neither of these is about attendance. Anybody on staff can mark
            * anybody present, whatever cell they are in and whether they are

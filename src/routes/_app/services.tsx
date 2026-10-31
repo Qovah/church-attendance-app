@@ -124,7 +124,7 @@ function ServicesPage() {
     <div className="mx-auto w-full max-w-3xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-light">Services</h1>
+          <h1 className="hidden lg:block font-display text-3xl font-light">Services</h1>
           <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
             The kinds of gathering you take attendance for. These are the buttons your team sees on
             a Sunday morning, in this order.
@@ -287,7 +287,12 @@ function ServiceTypeRowItem({
         </div>
       ) : null}
 
-      <div className="min-w-0 flex-1">
+      {/*
+       * `basis-0` would let the name column be squeezed to one word per line
+       * on a phone, because the controls beside it do not shrink. Given most
+       * of the row, it wraps like a sentence instead.
+       */}
+      <div className="min-w-0 flex-1 basis-[55%] sm:basis-0">
         <div className="flex flex-wrap items-center gap-2">
           <span className={t.isActive ? 'font-medium' : 'font-medium text-muted-foreground'}>
             {t.name}
@@ -312,7 +317,8 @@ function ServiceTypeRowItem({
         </p>
       </div>
 
-      <div className="flex shrink-0 items-center gap-3">
+      {/* On a phone the controls take their own line under the name. */}
+      <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:shrink-0 sm:justify-end">
         {/*
          * Labelled in full rather than left as a bare switch: "counts" alone
          * does not say counts toward *what*, and the thing it counts toward
