@@ -130,7 +130,7 @@ function Summary({ serviceId }: { serviceId: string }) {
   return (
     <section className="mt-6">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Present" value={String(data.present)} emphasis />
+        <Stat label="Present" value={String(data.present)} />
         <Stat label="Absent" value={data.absent === null ? 'Not closed' : String(data.absent)} />
         <Stat label="On the roll" value={String(data.eligible)} />
         <Stat label="Attendance rate" value={percent(data.attendanceRate)} />
@@ -171,9 +171,16 @@ function Summary({ serviceId }: { serviceId: string }) {
   )
 }
 
-function Stat({ label, value, emphasis }: { label: string; value: string; emphasis?: boolean }) {
+/*
+ * All four read as peers. "Present" used to carry a primary border, but it
+ * was unconditional — a highlight that is always on says nothing, and in this
+ * palette a red border reads as a warning about the number rather than
+ * emphasis on it. Where emphasis IS used elsewhere it is conditional: the
+ * watchlist card lights up only when somebody has actually gone quiet.
+ */
+function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className={`rounded-xl border p-4 ${emphasis ? 'border-primary/40 bg-card' : 'bg-card'}`}>
+    <div className="rounded-xl border bg-card p-4">
       <p className="font-display text-3xl font-light tabular-nums">{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{label}</p>
     </div>
