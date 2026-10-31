@@ -35,7 +35,7 @@ import { db } from '@/db'
 import { serviceTypes, services } from '@/db/schema'
 import type { ServiceCadence } from '@/lib/dates'
 import { recordAudit } from './audit'
-import { requireCapability } from './middleware'
+import { requirePermission } from './middleware'
 
 export type ServiceTypeRow = {
   id: string
@@ -61,7 +61,7 @@ export type ServiceTypeRow = {
 }
 
 export const fetchServiceTypes = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('service:manage')])
+  .middleware([requirePermission('service_types.read')])
   .handler(async (): Promise<{ types: ServiceTypeRow[] }> => {
     /*
      * A left join and GROUP BY rather than correlated subqueries, which is not
@@ -186,7 +186,7 @@ const createInput = z.object({
  * nobody knew existed. Opt in, don't opt out.
  */
 export const createServiceType = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('service:manage')])
+  .middleware([requirePermission('service_types.create')])
   .validator((data: unknown) => createInput.parse(data))
   .handler(async ({ data, context }) => {
     const clash = await db.query.serviceTypes.findFirst({
@@ -252,7 +252,7 @@ const updateInput = z.object({
  * fixing a typo.
  */
 export const updateServiceType = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('service:manage')])
+  .middleware([requirePermission('service_types.update')])
   .validator((data: unknown) => updateInput.parse(data))
   .handler(async ({ data, context }) => {
     const existing = await db.query.serviceTypes.findFirst({
@@ -312,7 +312,7 @@ const absenceInput = z.object({
  * without storing absence, which §4.1 deliberately does not do.
  */
 export const setAbsenceCounting = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('service:manage')])
+  .middleware([requirePermission('service_types.update')])
   .validator((data: unknown) => absenceInput.parse(data))
   .handler(async ({ data, context }) => {
     const existing = await db.query.serviceTypes.findFirst({
@@ -363,7 +363,7 @@ const setActiveInput = z.object({ id: z.string().uuid(), isActive: z.boolean() }
  * expected at, so rewriting that history is a separate, explicit decision.
  */
 export const setServiceTypeActive = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('service:manage')])
+  .middleware([requirePermission('service_types.update')])
   .validator((data: unknown) => setActiveInput.parse(data))
   .handler(async ({ data, context }) => {
     const existing = await db.query.serviceTypes.findFirst({
@@ -431,7 +431,7 @@ const deleteInput = z.object({ id: z.string().uuid() })
  * historical figures with it.
  */
 export const deleteServiceType = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('service:manage')])
+  .middleware([requirePermission('service_types.delete')])
   .validator((data: unknown) => deleteInput.parse(data))
   .handler(async ({ data, context }) => {
     const existing = await db.query.serviceTypes.findFirst({
@@ -487,7 +487,7 @@ const reorderInput = z.object({
  * always the order that is stored, whatever state it started in.
  */
 export const reorderServiceType = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('service:manage')])
+  .middleware([requirePermission('service_types.update')])
   .validator((data: unknown) => reorderInput.parse(data))
   .handler(async ({ data, context }) => {
     const current = await db

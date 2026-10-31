@@ -25,7 +25,7 @@ import {
   onRoll,
   runBirthdayGreetings,
 } from '@/lib/server/birthday-job'
-import { requireCapability } from '@/lib/server/middleware'
+import { requirePermission } from '@/lib/server/middleware'
 import { readSetting, writeSetting } from '@/lib/server/settings'
 
 export type { BirthdayRunResult }
@@ -48,7 +48,7 @@ const runInput = z
  * unattended cron is not.
  */
 export const sendBirthdayGreetingsNow = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('sms:send')])
+  .middleware([requirePermission('sms.send')])
   .validator((data: unknown) => runInput.parse(data ?? {}))
   .handler(async ({ data, context }): Promise<BirthdayRunResult> => {
     return runBirthdayGreetings({
@@ -79,7 +79,7 @@ export type BirthdayAutomationStatus = {
 
 /** Everything the automation screen needs, in one round trip. */
 export const fetchBirthdayAutomation = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('sms:send')])
+  .middleware([requirePermission('settings.read')])
   .handler(async (): Promise<BirthdayAutomationStatus> => {
     const on = ghanaToday()
     const year = Number(on.slice(0, 4))
@@ -150,7 +150,7 @@ const settingsInput = z.object({
  * somebody will want to date.
  */
 export const setBirthdayAutomation = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('sms:send')])
+  .middleware([requirePermission('settings.update')])
   .validator((data: unknown) => settingsInput.parse(data))
   .handler(async ({ data, context }) => {
     const before = {

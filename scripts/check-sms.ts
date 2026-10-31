@@ -24,6 +24,7 @@ import 'dotenv/config'
 import { eq, inArray, like } from 'drizzle-orm'
 import { fromCrossJSON, toJSON } from 'seroval'
 import { db, pool } from '../src/db'
+import { assignRoleBySlug } from './harness-roles'
 import {
   auditLog,
   groupMembers,
@@ -42,7 +43,7 @@ import { estimateUnits, isGsm7, renderTemplate } from '../src/lib/sms/types'
 
 const BASE = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'
 
-const ADMIN_PHONE = '+233240000095'
+const ADMIN_PHONE = '+233240000087'
 const NAME_PREFIX = 'ZZSms'
 const CELL_NAME = 'ZZSms Cell'
 const SEGMENT_PREFIX = 'ZZSms'
@@ -185,7 +186,8 @@ async function signInAdmin() {
     .update(userTable)
     .set({ mustChangePassword: false, phoneNumberVerified: true })
     .where(eq(userTable.id, account.id))
-
+  /* Roles are rows now: the slug above is only a label until it is assigned. */
+  await assignRoleBySlug(account.id, 'admin')
   const signedIn = await fetch(`${BASE}/api/auth/sign-in/phone-number`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

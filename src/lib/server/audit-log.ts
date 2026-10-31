@@ -13,7 +13,7 @@ import { z } from 'zod'
 import { db } from '@/db'
 import { auditLog, user as userTable } from '@/db/schema'
 import { AUDIT_ENTITY_TYPES, type AuditLogRow, asJsonValue } from '@/lib/audit'
-import { requireCapability } from './middleware'
+import { requirePermission } from './middleware'
 
 /** 50 rows is about one screen's scroll on a phone and one query on Workers. */
 export const AUDIT_PAGE_SIZE = 50
@@ -47,7 +47,7 @@ export type AuditLogPayload = {
  * looking for. One extra row is fetched to tell `hasMore` without a count(*).
  */
 export const fetchAuditLog = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('audit:read')])
+  .middleware([requirePermission('audit.read')])
   .validator((data: unknown) => auditQueryInput.parse(data ?? {}))
   .handler(async ({ data }): Promise<AuditLogPayload> => {
     const where = and(

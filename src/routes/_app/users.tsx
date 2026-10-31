@@ -2,7 +2,7 @@
 // the user deliberately opened is expected behaviour, and keeps "Add a person"
 // to a single tap before typing.
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { Send, ShieldCheck, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -20,28 +20,21 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
   DELIVERY_CHANNELS,
   DELIVERY_DESCRIPTIONS,
   DELIVERY_LABELS,
   type DeliveryChannel,
 } from '@/lib/delivery'
-import { ROLE_DESCRIPTIONS, ROLE_LABELS, ROLES, type Role } from '@/lib/permissions'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { MIN_PASSWORD_LENGTH } from '@/lib/passwords'
+import { rolesQueryOptions } from '@/lib/queries/roles'
 import { deliverySettingQueryOptions, usersQueryOptions } from '@/lib/queries/users'
 import {
   createUser,
   resetUserPassword,
   setDeliverySetting,
   setUserBanned,
-  setUserRole,
+  setUserRoles,
 } from '@/lib/server/users'
 import { sessionQueryOptions } from '@/lib/queries/session'
 
@@ -49,6 +42,7 @@ export const Route = createFileRoute('/_app/users')({
   loader: ({ context }) =>
     Promise.all([
       context.queryClient.query(usersQueryOptions),
+      context.queryClient.query(rolesQueryOptions),
       context.queryClient.query(deliverySettingQueryOptions),
     ]),
   component: UsersPage,
@@ -56,6 +50,7 @@ export const Route = createFileRoute('/_app/users')({
 
 function UsersPage() {
   const { data: users } = useSuspenseQuery(usersQueryOptions)
+  const { data: roles } = useSuspenseQuery(rolesQueryOptions)
   const { data: session } = useSuspenseQuery(sessionQueryOptions)
   const queryClient = useQueryClient()
 
@@ -64,7 +59,7 @@ function UsersPage() {
   }
 
   const roleMutation = useMutation({
-    mutationFn: (input: { userId: string; role: Role }) => setUserRole({ data: input }),
+    mutationFn: (input: { userId: string; roleIds: string[] }) => setUserRoles({ data: input }),
     onSuccess: async () => {
       toast.success('Role updated')
       await refresh()
@@ -94,7 +89,7 @@ function UsersPage() {
             and they must replace it immediately. Nobody can create their own account.
           </p>
         </div>
-        <NewUserDialog onCreated={refresh} />
+        <NewUserDialog onCreated={refresh} roles={roles} />
       </header>
 
       <ul className="mt-9 space-y-3">
@@ -139,24 +134,18 @@ function UsersPage() {
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                <Select
-                  value={u.role}
-                  disabled={roleMutation.isPending}
-                  onValueChange={(role) =>
-                    roleMutation.mutate({ userId: u.id, role: role as Role })
-                  }
-                >
-                  <SelectTrigger className="w-[13.5rem]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ROLES.map((role) => (
-                      <SelectItem key={role} value={role}>
-                        {ROLE_LABELS[role]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {/*
+                 * A menu of checkboxes rather than a single select, because a
+                 * login can hold several roles and their permissions combine.
+                 * The whole set is sent on every change, so two people
+                 * editing at once cannot interleave into a third state.
+                 */}
+                <RolePicker
+                  held={u.roles.map((r) => r.id)}
+                  roles={roles}
+                  pending={roleMutation.isPending}
+                  onChange={(roleIds) => roleMutation.mutate({ userId: u.id, roleIds })}
+                />
 
                 <ResetPasswordDialog userId={u.id} name={u.name} onDone={refresh} />
 
@@ -176,22 +165,26 @@ function UsersPage() {
 
       <DeliverySetting />
 
+      {/*
+       * What each role can do is no longer a fixed list that can be printed
+       * here — it is editable data. A link to where it is edited is honest;
+       * a copy of it would go stale the first time somebody changed a role.
+       */}
       <section className="mt-12 rounded-xl border border-border bg-secondary/40 p-6">
-        <div className="flex items-start gap-3">
-          <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
-          <div>
-            <h2 className="text-sm font-medium">What each role can do</h2>
-            <dl className="mt-4 space-y-3">
-              {ROLES.map((role) => (
-                <div key={role} className="sm:flex sm:gap-4">
-                  <dt className="w-44 shrink-0 text-sm font-medium">{ROLE_LABELS[role]}</dt>
-                  <dd className="text-sm leading-relaxed text-muted-foreground">
-                    {ROLE_DESCRIPTIONS[role]}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
+            <div>
+              <h2 className="text-sm font-medium">Roles decide what people can do</h2>
+              <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
+                {roles.length} {roles.length === 1 ? 'role exists' : 'roles exist'}. Someone can
+                hold more than one, and their permissions add up.
+              </p>
+            </div>
           </div>
+          <Button asChild variant="outline">
+            <Link to="/roles">Manage roles</Link>
+          </Button>
         </div>
       </section>
     </div>
@@ -278,15 +271,21 @@ function DeliverySetting() {
   )
 }
 
-function NewUserDialog({ onCreated }: { onCreated: () => Promise<void> }) {
+function NewUserDialog({
+  onCreated,
+  roles,
+}: {
+  onCreated: () => Promise<void>
+  roles: { id: string; name: string; description: string | null }[]
+}) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
-  const [role, setRole] = useState<Role>('group_leader')
+  const [roleIds, setRoleIds] = useState<string[]>([])
   const [password, setPassword] = useState('')
 
   const create = useMutation({
-    mutationFn: () => createUser({ data: { name, phone, role, password } }),
+    mutationFn: () => createUser({ data: { name, phone, roleIds, password } }),
     onSuccess: async (user) => {
       toast.success(`${user.name} can now sign in`, {
         description: `Give them ${formatPhoneForDisplay(user.phoneE164)} and the password you just set. They must change it when they first sign in.`,
@@ -294,7 +293,7 @@ function NewUserDialog({ onCreated }: { onCreated: () => Promise<void> }) {
       setOpen(false)
       setName('')
       setPhone('')
-      setRole('group_leader')
+      setRoleIds([])
       setPassword('')
       await onCreated()
     },
@@ -352,24 +351,41 @@ function NewUserDialog({ onCreated }: { onCreated: () => Promise<void> }) {
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="new-role">Role</Label>
-              <Select value={role} onValueChange={(v) => setRole(v as Role)}>
-                <SelectTrigger id="new-role" className="h-12 w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ROLES.map((r) => (
-                    <SelectItem key={r} value={r}>
-                      {ROLE_LABELS[r]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Roles</legend>
+              <div className="space-y-1.5">
+                {roles.map((r) => (
+                  <label
+                    key={r.id}
+                    aria-label={r.name}
+                    className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 text-sm has-checked:border-primary has-checked:bg-primary/5"
+                  >
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={roleIds.includes(r.id)}
+                      onChange={(e) =>
+                        setRoleIds((prev) =>
+                          e.target.checked ? [...prev, r.id] : prev.filter((id) => id !== r.id),
+                        )
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">{r.name}</span>
+                      {r.description ? (
+                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                          {r.description}
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                ))}
+              </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                {ROLE_DESCRIPTIONS[role]}
+                Permissions from every role they hold are combined. Without at least one, the
+                account can sign in and do nothing.
               </p>
-            </div>
+            </fieldset>
 
             <div className="space-y-2">
               <Label htmlFor="new-password">Temporary password</Label>
@@ -492,5 +508,91 @@ function ResetPasswordDialog({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * The per-login role control.
+ *
+ * A popover of checkboxes rather than a multi-select, because the roles list
+ * is short, their names are long, and the thing somebody is doing here is
+ * reading descriptions as much as picking. Sends the complete set on every
+ * toggle — no apply button, because a half-applied role change is worse than
+ * an immediate one.
+ */
+function RolePicker({
+  held,
+  roles,
+  pending,
+  onChange,
+}: {
+  held: string[]
+  roles: { id: string; name: string; description: string | null }[]
+  pending: boolean
+  onChange: (roleIds: string[]) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const label =
+    held.length === 0
+      ? 'No roles'
+      : roles
+          .filter((r) => held.includes(r.id))
+          .map((r) => r.name)
+          .join(', ')
+
+  return (
+    <div className="relative">
+      <Button
+        variant="outline"
+        className="w-[13.5rem] justify-start truncate"
+        disabled={pending}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="truncate">{label}</span>
+      </Button>
+
+      {open ? (
+        <>
+          {/* Click-away, so the list closes the way every other menu does. */}
+          <button
+            type="button"
+            aria-label="Close"
+            className="fixed inset-0 z-40 cursor-default"
+            onClick={() => setOpen(false)}
+          />
+          <div className="absolute right-0 z-50 mt-1 w-80 space-y-1 rounded-xl border bg-card p-2 shadow-lg">
+            {roles.map((r) => (
+              <label
+                key={r.id}
+                aria-label={r.name}
+                className="flex cursor-pointer items-start gap-3 rounded-lg px-2 py-2 text-sm hover:bg-accent/10"
+              >
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={held.includes(r.id)}
+                  onChange={(e) =>
+                    onChange(e.target.checked ? [...held, r.id] : held.filter((id) => id !== r.id))
+                  }
+                />
+                <span className="min-w-0">
+                  <span className="font-medium">{r.name}</span>
+                  {r.description ? (
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      {r.description}
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+            ))}
+            {roles.length === 0 ? (
+              <p className="px-2 py-3 text-sm text-muted-foreground">
+                No roles exist yet. Create one on the Roles screen.
+              </p>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+    </div>
   )
 }

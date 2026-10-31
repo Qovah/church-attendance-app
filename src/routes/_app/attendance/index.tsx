@@ -36,7 +36,7 @@ import {
   mostRecentOccurrence,
   todayLocal,
 } from '@/lib/dates'
-import type { Capability } from '@/lib/permissions'
+import type { Permission } from '@/lib/permission-catalog'
 import { servicesQueryOptions } from '@/lib/queries/attendance'
 import { openService } from '@/lib/server/attendance'
 
@@ -52,7 +52,7 @@ function AttendanceIndexPage() {
   const { session } = Route.useRouteContext()
   const [pickerOpen, setPickerOpen] = useState(false)
 
-  const canManageServices = (session.capabilities as Capability[]).includes('service:manage')
+  const canManageServices = (session.permissions as Permission[]).includes('services.create')
 
   const today = todayLocal()
 

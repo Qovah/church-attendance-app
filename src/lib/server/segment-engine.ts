@@ -38,6 +38,7 @@
 import { and, asc, inArray, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { z } from 'zod'
+import { NO_PERMISSIONS } from '@/lib/permission-catalog'
 import { db } from '@/db'
 import { groupMembers, members } from '@/db/schema'
 import { MONTH_NAMES } from '@/lib/dates'
@@ -199,12 +200,15 @@ export async function resolveSegment(definition: SegmentDefinition): Promise<Seg
   let rows = matchedRows
   if (typeof definition.absentAtLeast === 'number') {
     /*
-     * Role is passed only so watchlistData can decide whether to redact the
-     * phone numbers it returns. We ignore its phone column entirely and read
-     * contact details from `members` above, so this grants no access to
-     * anything the caller could not already see.
+     * Deliberately resolved with NO permissions. watchlistData only consults
+     * them to decide whether to include phone numbers, and we ignore its
+     * phone column entirely — contact details come from `members` above,
+     * redacted against the actual caller. Passing an empty set means this
+     * path cannot leak a number even if that changes.
      */
-    const watchlist = await watchlistData('admin', { threshold: definition.absentAtLeast })
+    const watchlist = await watchlistData(NO_PERMISSIONS, {
+      threshold: definition.absentAtLeast,
+    })
     const quiet = new Set(watchlist.rows.map((r) => r.id))
     rows = rows.filter((r) => quiet.has(r.memberId))
   }

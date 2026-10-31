@@ -260,7 +260,7 @@ function AppAccess({
     onError: (e: Error) => toast.error(e.message),
   })
 
-  if (!session.capabilities.includes('user:manage')) return null
+  if (!session.permissions.includes('users.create')) return null
 
   return (
     <section className="mt-10">

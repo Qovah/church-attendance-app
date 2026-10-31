@@ -38,7 +38,7 @@ import { z } from 'zod'
 import { db } from '@/db'
 import { groups, members, savedSegments } from '@/db/schema'
 import { recordAudit } from '@/lib/server/audit'
-import { requireCapability } from '@/lib/server/middleware'
+import { requirePermission } from '@/lib/server/middleware'
 import {
   describeSegment,
   resolveSegment,
@@ -80,7 +80,7 @@ export type SegmentBuilderOptions = {
  * to zero and looks like a bug.
  */
 export const fetchSegmentOptions = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('sms:draft')])
+  .middleware([requirePermission('segments.read')])
   .handler(async (): Promise<SegmentBuilderOptions> => {
     const [groupRows, ageRows] = await Promise.all([
       db
@@ -122,7 +122,7 @@ const PREVIEW_SAMPLE = 20
  * people" before deciding whether to ask for it.
  */
 export const previewSegment = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('sms:draft')])
+  .middleware([requirePermission('segments.read')])
   .validator((data: unknown) => segmentDefinitionSchema.parse(data ?? {}))
   .handler(async ({ data }): Promise<SegmentPreview> => {
     const resolution = await resolveSegment(data)
@@ -153,7 +153,7 @@ export type SavedSegmentRow = {
 }
 
 export const fetchSavedSegments = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('sms:draft')])
+  .middleware([requirePermission('segments.read')])
   .handler(async (): Promise<SavedSegmentRow[]> => {
     const rows = await db.select().from(savedSegments).orderBy(asc(savedSegments.name))
 
@@ -184,7 +184,7 @@ const saveInput = z.object({
 })
 
 export const saveSegment = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('segment:manage')])
+  .middleware([requirePermission('segments.create')])
   .validator((data: unknown) => saveInput.parse(data))
   .handler(async ({ data, context }): Promise<{ id: string }> => {
     if (data.id) {
@@ -260,7 +260,7 @@ export const saveSegment = createServerFn({ method: 'POST' })
   })
 
 export const deleteSegment = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('segment:manage')])
+  .middleware([requirePermission('segments.delete')])
   .validator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }): Promise<{ deleted: boolean }> => {
     /*

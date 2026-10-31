@@ -41,7 +41,7 @@ import {
   smsRecipients,
   user as userTable,
 } from '@/db/schema'
-import { can } from '@/lib/permissions'
+import { can } from '@/lib/permission-catalog'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { getSmsProvider, smsProviderStatus } from '@/lib/sms'
 import { PREFERRED_BATCH_SIZE, estimateUnits, renderTemplate } from '@/lib/sms/types'
@@ -52,7 +52,7 @@ import {
   segmentDefinitionSchema,
 } from '@/lib/server/segment-engine'
 import { recordAudit } from '@/lib/server/audit'
-import { requireCapability } from '@/lib/server/middleware'
+import { requirePermission } from '@/lib/server/middleware'
 import { byName } from '@/lib/server/roster-filters'
 
 /* ------------------------------------------------------------------ */
@@ -76,7 +76,7 @@ export type SmsStatus = {
  * instruction instead of a crash.
  */
 export const fetchSmsStatus = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('sms:draft')])
+  .middleware([requirePermission('sms.read')])
   .handler(async (): Promise<SmsStatus> => {
     const status = smsProviderStatus()
     const balance = await getSmsProvider().balance()
@@ -103,7 +103,7 @@ const draftInput = z.object({
 })
 
 export const createCampaign = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('sms:draft')])
+  .middleware([requirePermission('sms.create')])
   .validator((data: unknown) => draftInput.parse(data))
   .handler(async ({ data, context }): Promise<{ id: string }> => {
     /*
@@ -226,7 +226,7 @@ export type SendOutcome = {
 }
 
 export const sendCampaign = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('sms:send')])
+  .middleware([requirePermission('sms.send')])
   .validator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }): Promise<SendOutcome> => {
     const campaign = await db.query.smsCampaigns.findFirst({
@@ -504,7 +504,7 @@ const RECONCILE_AFTER_MINUTES = 60
  * polling a two-minute-old batch just records "pending" and learns nothing.
  */
 export const reconcileCampaigns = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('sms:send')])
+  .middleware([requirePermission('sms.send')])
   .validator((data: unknown) =>
     z
       .object({ campaignId: z.string().uuid().nullable().default(null) })
@@ -628,7 +628,7 @@ export type CampaignRow = {
 }
 
 export const fetchCampaigns = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('sms:draft')])
+  .middleware([requirePermission('sms.read')])
   .handler(async (): Promise<CampaignRow[]> => {
     const rows = await db
       .select({
@@ -690,7 +690,7 @@ export type CampaignDetail = {
 }
 
 export const fetchCampaign = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('sms:draft')])
+  .middleware([requirePermission('sms.read')])
   .validator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }): Promise<CampaignDetail> => {
     const campaign = await db.query.smsCampaigns.findFirst({
@@ -733,7 +733,7 @@ export const fetchCampaign = createServerFn({ method: 'GET' })
     ])
 
     const batchById = new Map(batchRows.map((b) => [b.id, b]))
-    const canSeeContacts = can(context.user.role, 'member:read:phone')
+    const canSeeContacts = can(context.permissions, 'members.read.phone')
 
     return {
       id: campaign.id,

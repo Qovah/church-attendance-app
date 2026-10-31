@@ -267,33 +267,42 @@ Attending _either_ Sunday service breaks the streak, so someone who switches bet
 
 ## 5. Permissions
 
-Role on `user` (plain `text`, not a pg enum, so roles can be renamed without a type migration), plus a capability map in code. Enforced in TanStack Start **function middleware** — never in route guards alone.
+**Roles are data, not code** (docs/DECISIONS.md §5). An administrator creates
+roles and attaches permissions to them; a login may hold several and gets the
+union. The four roles this started with — Administrator, Pastor, Cell Leader,
+Secretary — were seeded by migration 0012 and are now ordinary editable rows,
+so the table that used to live here would be a snapshot of one afternoon's
+configuration rather than documentation. Read the current grants off the Roles
+screen, or:
 
-| Capability                                     | Admin | Pastor / Leadership | Cell Leader | Secretary |
-| ---------------------------------------------- | ----- | ------------------- | ----------- | --------- |
-| `member:read:all` (incl. home address)         | ✓     | ✓                   | —           | ✓         |
-| `member:read:roster` (every name)              | ✓     | ✓                   | ✓           | ✓         |
-| `member:read:phone` (phone + WhatsApp)         | ✓     | ✓                   | ✓           | ✓         |
-| `member:read:group` (own cell + attendance)    | ✓     | ✓                   | ✓           | ✓         |
-| `member:write`                                 | ✓     | —                   | —           | ✓         |
-| `attendance:record` (mark anyone, close roll)  | ✓     | ✓                   | ✓           | ✓         |
-| `attendance:amend` (reopen/edit a closed roll) | ✓     | ✓                   | —           | —         |
-| `report:read:all`                              | ✓     | ✓                   | —           | —         |
-| `report:read:group`                            | ✓     | ✓                   | ✓           | —         |
-| `sms:draft`                                    | ✓     | ✓                   | —           | —         |
-| `sms:send` (spends money)                      | ✓     | ✓                   | —           | —         |
-| `segment:manage`                               | ✓     | ✓                   | —           | —         |
-| `service:manage`                               | ✓     | ✓                   | —           | ✓         |
-| `group:manage`                                 | ✓     | —                   | —           | —         |
-| `user:manage`                                  | ✓     | —                   | —           | —         |
-| `import:run`                                   | ✓     | —                   | —           | —         |
-| `audit:read`                                   | ✓     | —                   | —           | —         |
+```sql
+select r.slug, r.scope, rp.permission
+from roles r join role_permissions rp on rp.role_id = r.id order by 1, 3;
+```
 
-Deliberate choices:
+Three tables: `roles`, `role_permissions`, `user_roles`. The _vocabulary_ of
+grantable permissions is `src/lib/permission-catalog.ts` — 47 of them, named
+`feature.action` across 14 features — and it is the one thing that is still
+code, because a permission only means something if something enforces it.
 
-- **Everyone can take attendance.** `attendance:record` is held by every role and is not cell-scoped. On a Sunday morning the bottleneck must never be "the person holding the phone lacks a permission", and a missing tick is worse than a stray one: a stray tick is visible and reversible, a missing one silently reports a member absent. Every write is stamped with `attendance.recorded_by`, so this is accountable rather than anonymous.
-- **The real guard is `attendance:amend`, not marking.** Anyone may mark and close; only leadership may reopen a closed roll or edit it afterwards, because that rewrites history rather than recording it.
-- **Everyone can read a phone number; not everyone can read a home address.** A leader who can see that someone has missed three Sundays but cannot ring them has been handed a problem and no way to act on it, so `member:read:phone` is universal. Home and digital addresses stay behind `member:read:all`: a number is what you need to follow someone up, an address is what you need to turn up at their door, and roughly a third of the roster are minors. Redaction is server-side in both cases, so a narrower role never receives the data at all — it is not merely hidden by the UI.
+Scope (`all` or `own_cell`) is a property of the **role**, so `members.read` is
+one checkbox that means different things for a cell leader and a pastor.
+Attendance is deliberately never scoped: most of this roster belongs to no
+cell, and a cell-scoped marking permission would make those people
+permanently unmarkable.
+
+Resolution happens once per request in `src/lib/server/role-resolution.ts` and
+is enforced in TanStack Start **function middleware** — never in route guards
+alone. A handler asks `can(context.permissions, 'members.update')`; it cannot
+ask whether somebody is a pastor, which is deliberate, because that stopped
+being a question with a stable answer the moment roles became editable.
+
+The deliberate choices below were carried into the seeded roles, and are worth
+preserving in any role somebody builds by hand:
+
+- **Everyone can take attendance.** `attendance.create` is held by every seeded role and is not cell-scoped. On a Sunday morning the bottleneck must never be "the person holding the phone lacks a permission", and a missing tick is worse than a stray one: a stray tick is visible and reversible, a missing one silently reports a member absent. Every write is stamped with `attendance.recorded_by`, so this is accountable rather than anonymous.
+- **The real guard is `attendance.update`, not marking.** Anyone may mark and close; only leadership may reopen a closed roll or edit it afterwards, because that rewrites history rather than recording it.
+- **Everyone can read a phone number; not everyone can read a home address.** A leader who can see that someone has missed three Sundays but cannot ring them has been handed a problem and no way to act on it, so `members.read.phone` is on every seeded role. Home and digital addresses stay behind `members.read.address`: a number is what you need to follow someone up, an address is what you need to turn up at their door, and roughly a third of the roster are minors. Redaction is server-side in both cases, so a narrower role never receives the data at all — it is not merely hidden by the UI.
 - **The secretary holds `service:manage`** so the role is self-sufficient: create today's gathering, mark the roll, close it, without needing an admin to unlock the morning.
 - `sms:send` is split from `sms:draft` because sending spends real credits.
 - **A login is never a side effect.** Naming someone a cell leader (§4.3) does not create an account. A distinct "Give access" action on the member record, behind `user:manage`, provisions one: role `group_leader`, a generated password, `must_change_password` set. The rejected alternative was auto-creating an account per leader — app access reaches member data including roughly 302 minors, so it is granted one person at a time rather than by a dropdown. The generated password is texted only when the SMS provider is actually configured, and otherwise shown on screen once; it is never logged, stored in readable form, or written to the audit log, because the dry-run provider writes message bodies to the Worker log.

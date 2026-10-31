@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { db } from '@/db'
 import { members, mergeCandidates } from '@/db/schema'
 import { applyDistinct, applyMerge } from './merge'
-import { requireCapability } from './middleware'
+import { requirePermission } from './middleware'
 
 const memberSummary = {
   id: members.id,
@@ -32,7 +32,7 @@ const memberSummary = {
  * A into B leaves the (B, C) pair still reviewable.
  */
 export const fetchDuplicates = createServerFn({ method: 'GET' })
-  .middleware([requireCapability('member:write')])
+  .middleware([requirePermission('duplicates.read')])
   .handler(async () => {
     const rows = await db
       .select({
@@ -93,7 +93,7 @@ const decideInput = z.object({
  * with the same person entered twice.
  */
 export const decideDuplicate = createServerFn({ method: 'POST' })
-  .middleware([requireCapability('member:write')])
+  .middleware([requirePermission('duplicates.resolve')])
   .validator((data: unknown) => decideInput.parse(data))
   .handler(async ({ data, context }) => {
     const candidate = await db.query.mergeCandidates.findFirst({
