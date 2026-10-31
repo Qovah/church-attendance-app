@@ -71,13 +71,24 @@ function AttendanceIndexPage() {
   const earlier = data.services.filter((s) => s.date !== today)
 
   /*
-   * Service types not yet opened today. This is the one-tap path: tapping
-   * "First Service" creates today's gathering and goes straight to marking.
-   * Deliberately not filtered to the type's `dayOfWeek` — a special Sunday
-   * service held on a Thursday still has to be markable without ceremony.
+   * The one-tap path: tapping "First Service" creates today's gathering and
+   * goes straight to marking. Offered only for the kinds of gathering that
+   * actually fall today — a Sunday service has no business suggesting itself
+   * on a Tuesday, and offering it every day taught people to ignore the list.
+   *
+   * "Due today" is `mostRecentOccurrence` landing on today, which gets the
+   * monthly patterns right too: a first-Sunday service is due on the first
+   * Sunday and not on the other three.
+   *
+   * A type with no fixed day (`occasional`, or no `dayOfWeek`) is never due,
+   * so it never appears here. That is not a dead end: "Mark another date"
+   * offers every type on any date, which is also how a special Sunday
+   * service held on a Thursday still gets marked.
    */
   const untouchedToday = data.types.filter(
-    (t) => !todaysServices.some((s) => s.typeName === t.name),
+    (t) =>
+      mostRecentOccurrence(t.dayOfWeek, t.cadence, t.weekOfMonth) === today &&
+      !todaysServices.some((s) => s.typeName === t.name),
   )
 
   return (
@@ -141,6 +152,18 @@ function AttendanceIndexPage() {
             ))}
           </ul>
         </section>
+      ) : null}
+
+      {/*
+       * Most days of the week nothing is due, and an empty screen under
+       * "Attendance" reads as a fault rather than as a Tuesday. Say which it
+       * is, and point at the way to mark something anyway.
+       */}
+      {todaysServices.length === 0 && untouchedToday.length === 0 ? (
+        <p className="mt-8 rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
+          Nothing is scheduled for {formatServiceDate(today)}. If a gathering happened anyway, or
+          you are catching up on an earlier one, use “Mark another date”.
+        </p>
       ) : null}
 
       <div className="mt-6">
