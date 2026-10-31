@@ -187,11 +187,26 @@
     "enabled": true,
   },
 
+  /* Persistent staging has its own Worker, branch trigger, and secrets. */
+  "env": {
+    "staging": {
+      "name": "ghlc-attendance-staging",
+      "vars": {
+        "BETTER_AUTH_URL": "https://ghlc-attendance-staging.qovah.workers.dev",
+        "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
+        "SMS_DRY_RUN": "true",
+        "EMAIL_DRY_RUN": "true",
+      },
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "230383731bcf45b58d91f37233d746fd" }],
+    },
+  },
+
   /*
-   * Preview deployments — what Cloudflare Workers Builds runs for any branch
-   * that is not the production one. Without this block the build fails
+   * Manual preview deployments. Automatic feature previews are disabled in
+   * Workers Builds; only main and staging have build triggers.
+   * Without this block a manual preview build fails
    * outright with "Your Wrangler configuration is missing a `previews` block",
-   * so auto-deploy of a branch does nothing until it exists.
+   * when using `wrangler preview`.
    *
    * Everything here is deliberately NOT production:
    *

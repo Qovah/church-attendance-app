@@ -142,6 +142,9 @@ will be. Find signal and carry on.
 
 ## Deploying
 
+See [branches, checks, and migration rules](docs/DEPLOYMENTS.md) for the staging
+and production deployment workflow.
+
 Hosting is **Cloudflare Workers**, via Nitro. Nitro is the framework-agnostic
 layer: the host is one `preset` string in `vite.config.ts`, so moving to
 `node-server`, Netlify or Bun is a one-line change rather than a dependency
