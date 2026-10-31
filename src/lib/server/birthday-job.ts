@@ -28,7 +28,7 @@
  * a provider timeout — where the text may well have arrived — into a second
  * text. Failures are visible and re-sent by hand.
  */
-import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, ne, or } from 'drizzle-orm'
 import { db } from '@/db'
 import { birthdayGreetings, members } from '@/db/schema'
 import { getSmsProvider, renderTemplate, smsProviderStatus } from '@/lib/sms'

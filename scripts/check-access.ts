@@ -23,6 +23,7 @@ import {
   appSettings,
   auditLog,
   members,
+  rolePermissions,
   roles,
   user as userTable,
   userRoles,
@@ -367,6 +368,62 @@ async function main() {
 
   const twice = await call('grantMemberAccess', { memberId: memberWithBoth.id, channel: null })
   check('granting twice is refused', !twice.ok, 'a second login was created for one member')
+
+  /* --- permissions that cannot work alone ------------------------------ */
+  /*
+   * A role given only "Mark people present" used to be saved exactly that
+   * way, and the attendance screen then failed for whoever held it: the page
+   * lists the gatherings to mark against, and that read is a separate
+   * permission. Saving now closes over what each permission needs.
+   */
+  const madeRole = await call(
+    'createRole',
+    {
+      name: `${MEMBER_PREFIX} Attendance Only`,
+      description: null,
+      permissions: ['attendance.create'],
+    },
+    'roles',
+  )
+  check('a role can be created', madeRole.ok, madeRole.ok ? '' : madeRole.error)
+
+  const createdRole = await db.query.roles.findFirst({
+    where: eq(roles.name, `${MEMBER_PREFIX} Attendance Only`),
+  })
+  if (createdRole) {
+    const stored = await db
+      .select({ permission: rolePermissions.permission })
+      .from(rolePermissions)
+      .where(eq(rolePermissions.roleId, createdRole.id))
+    const got = new Set(stored.map((r) => r.permission))
+    check(
+      'marking people present brings the gathering list with it',
+      got.has('services.read'),
+      `got ${[...got].join(', ')}`,
+    )
+    check('and the roll it marks', got.has('members.read'), `got ${[...got].join(', ')}`)
+    check('and seeing attendance', got.has('attendance.read'), `got ${[...got].join(', ')}`)
+    check(
+      'what was actually asked for is still there',
+      got.has('attendance.create'),
+      `got ${[...got].join(', ')}`,
+    )
+    /*
+     * The other half of the promise: prerequisites are added, nothing else
+     * is. Contact details are never implied — a third of this roster are
+     * minors, and seeing the roll is not seeing where they live.
+     */
+    check(
+      'and nothing else was granted quietly',
+      !got.has('members.read.phone') &&
+        !got.has('members.read.address') &&
+        !got.has('members.update') &&
+        !got.has('attendance.approve'),
+      `got ${[...got].join(', ')}`,
+    )
+
+    await db.delete(roles).where(eq(roles.id, createdRole.id))
+  }
 
   /* --- the protected role --------------------------------------------- */
   const superuser = await db.query.roles.findFirst({ where: eq(roles.slug, 'superuser') })

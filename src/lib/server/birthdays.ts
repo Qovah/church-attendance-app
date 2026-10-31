@@ -7,7 +7,7 @@
  * in `src/lib/server/birthday-job.ts`, which must never be route-imported.
  */
 import { createServerFn } from '@tanstack/react-start'
-import { and, desc, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { birthdayGreetings, groups, members } from '@/db/schema'
