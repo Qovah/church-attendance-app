@@ -108,9 +108,17 @@ As built, with the decisions taken during implementation:
   secret, not a Workers Cron Trigger: a cron trigger needs a `scheduled`
   export and Nitro owns the Worker entry. A missing secret returns 503 rather
   than running unauthenticated — the opposite trade from the SMS webhook, which
-  must answer 200 because SimplySend never retries. **Still to wire up: the
-  scheduler that calls it.** Until then the switch is cosmetic and greetings go
-  out only via "Send now".
+  must answer 200 because SimplySend never retries.
+- **The scheduler is its own Worker**, `workers/birthday-cron`, deployed
+  separately with an hourly trigger. It holds no database binding, no SMS
+  credentials and no member data: compromised, the worst it can do is ask the
+  app to run a job the app was going to run anyway.
+- **The send time is an admin setting** (`birthdays.sendHour`, default 08:00
+  Accra), which is why the cron fires hourly rather than daily — the Worker
+  offers an opportunity each hour and the app decides whether this is the hour.
+  The person who wants the time moved is the church secretary, not whoever can
+  edit a `wrangler.jsonc`. Firing 24 times a day cannot double-text anybody:
+  the `(member_id, year)` row is claimed before the provider is called.
 - Exact dates are collected two ways as agreed: a date field on the member form
   (which fills in the birth month and locks the picker, so the two columns
   cannot disagree) and the `/reports/missing-birthdays` worklist, filterable by
@@ -177,8 +185,16 @@ Notes that follow:
   naming a permission the code no longer has is ignored rather than dangling.
 - There is **no granted/denied tri-state**. Roles combine as a union, so a
   deny on one role would have no coherent meaning against a grant on another.
-- Scope is the **widest** across roles held: adding a role must never take
-  access away.
+- **The scope setting was removed the same day it was built.** It was resolved
+  per request and shown on the roles screen, but it narrowed nothing: every
+  query returned the whole church regardless. A switch that does nothing is
+  worse than no switch, because the screen promises what the server will not
+  keep. Note the old `member:read:group` capability it was modelled on never
+  filtered either — cell leaders have always seen the whole roster — so this
+  removed a promise, not a protection. If per-cell limiting is wanted, it
+  belongs in a permission that each query enforces (`members.read.own_cell`
+  beside `members.read`), not a flag every future query must remember to
+  consult. Dropped in migration 0015.
 - Role assignment and role editing both send the **complete set**, not a
   delta, so two administrators editing at once cannot interleave into a
   combination neither of them chose.

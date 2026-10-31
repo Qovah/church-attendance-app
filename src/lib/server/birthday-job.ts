@@ -38,6 +38,17 @@ import { readSetting } from '@/lib/server/settings'
 export const BIRTHDAY_ENABLED_KEY = 'birthdays.autoSendEnabled'
 export const BIRTHDAY_CAP_KEY = 'birthdays.dailyCap'
 export const BIRTHDAY_TEMPLATE_KEY = 'birthdays.messageTemplate'
+export const BIRTHDAY_HOUR_KEY = 'birthdays.sendHour'
+
+/**
+ * The hour, in Accra time, that greetings go out. Admin-editable.
+ *
+ * 8am by default: early enough to read as deliberate, late enough not to wake
+ * anybody. It is a setting rather than a cron expression because the person
+ * who wants it moved is the church secretary, not whoever can edit a
+ * `wrangler.jsonc`.
+ */
+export const BIRTHDAY_HOUR_DEFAULT = 8
 
 /**
  * Low on purpose. This church has ~910 members, so a normal day is one or two
@@ -65,6 +76,11 @@ export type BirthdayRunResult = {
   /** Over the daily cap: on the day, eligible, and deliberately not sent. */
   overCap: number
   errors: string[]
+}
+
+/** The hour of the Ghana day, 0-23. See `ghanaToday` on why UTC is correct. */
+export function ghanaHour(now: Date = new Date()): number {
+  return now.getUTCHours()
 }
 
 /**
@@ -146,6 +162,24 @@ export async function runBirthdayGreetings(options: RunOptions): Promise<Birthda
   if (!enabled && !options.force) {
     result.skipped = 'Automatic birthday messages are switched off.'
     return result
+  }
+
+  /*
+   * The scheduler fires every hour; this is what makes it send at the hour the
+   * church chose. Checked here rather than in the cron expression so the time
+   * is an admin setting instead of a deploy.
+   *
+   * Firing more often than needed is safe by design: the (member_id, year)
+   * claim means a second run in the same day greets nobody twice. This check
+   * exists to avoid sending at 3am, not to protect against duplicates.
+   */
+  if (!options.force) {
+    const hour = await readSetting<number>(BIRTHDAY_HOUR_KEY, BIRTHDAY_HOUR_DEFAULT)
+    const now = ghanaHour()
+    if (now !== hour) {
+      result.skipped = `Not the hour yet — set to send at ${String(hour).padStart(2, '0')}:00, and it is now ${String(now).padStart(2, '0')}:00 in Accra.`
+      return result
+    }
   }
 
   /*

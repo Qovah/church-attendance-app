@@ -32,14 +32,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  PERMISSION_GROUPS,
-  ROLE_SCOPES,
-  ROLE_SCOPE_DESCRIPTIONS,
-  ROLE_SCOPE_LABELS,
-  type Permission,
-  type RoleScope,
-} from '@/lib/permission-catalog'
+import { PERMISSION_GROUPS, type Permission } from '@/lib/permission-catalog'
 import { rolesQueryOptions } from '@/lib/queries/roles'
 import { sessionQueryOptions } from '@/lib/queries/session'
 import { createRole, deleteRole, updateRole } from '@/lib/server/roles'
@@ -54,11 +47,10 @@ type Draft = {
   id: string | null
   name: string
   description: string
-  scope: RoleScope
   permissions: Permission[]
 }
 
-const EMPTY_DRAFT: Draft = { id: null, name: '', description: '', scope: 'all', permissions: [] }
+const EMPTY_DRAFT: Draft = { id: null, name: '', description: '', permissions: [] }
 
 function RolesPage() {
   const { data: roles } = useSuspenseQuery(rolesQueryOptions)
@@ -87,7 +79,6 @@ function RolesPage() {
               id: d.id,
               name: d.name,
               description: d.description.trim() || null,
-              scope: d.scope,
               permissions: d.permissions,
             },
           })
@@ -95,7 +86,6 @@ function RolesPage() {
             data: {
               name: d.name,
               description: d.description.trim() || null,
-              scope: d.scope,
               permissions: d.permissions,
             },
           }),
@@ -163,9 +153,6 @@ function RolesPage() {
                       Came with the app
                     </Badge>
                   ) : null}
-                  <Badge variant="outline" className="text-[10px]">
-                    {ROLE_SCOPE_LABELS[role.scope]}
-                  </Badge>
                 </div>
                 {role.description ? (
                   <p className="mt-1 text-sm text-muted-foreground">{role.description}</p>
@@ -193,7 +180,6 @@ function RolesPage() {
                         id: role.id,
                         name: role.name,
                         description: role.description ?? '',
-                        scope: role.scope,
                         permissions: role.permissions,
                       })
                     }
@@ -329,31 +315,6 @@ function RoleDialog({
               placeholder="Shown wherever this role is listed"
             />
           </div>
-
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">What they can see</legend>
-            {ROLE_SCOPES.map((scope) => (
-              <label
-                key={scope}
-                aria-label={ROLE_SCOPE_LABELS[scope]}
-                className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm has-checked:border-primary has-checked:bg-primary/5"
-              >
-                <input
-                  type="radio"
-                  name="role-scope"
-                  className="mt-0.5"
-                  checked={draft.scope === scope}
-                  onChange={() => setDraft({ ...draft, scope })}
-                />
-                <span className="min-w-0">
-                  <span className="font-medium">{ROLE_SCOPE_LABELS[scope]}</span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">
-                    {ROLE_SCOPE_DESCRIPTIONS[scope]}
-                  </span>
-                </span>
-              </label>
-            ))}
-          </fieldset>
 
           {PERMISSION_GROUPS.map((group) => {
             const ids = group.permissions.map((p) => p.id)

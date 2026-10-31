@@ -40,6 +40,7 @@ const HARNESS_PASSWORD = 'harness-password-not-a-secret'
 const SETTING_KEYS = [
   'birthdays.autoSendEnabled',
   'birthdays.dailyCap',
+  'birthdays.sendHour',
   'birthdays.messageTemplate',
 ]
 
@@ -243,6 +244,7 @@ async function main() {
   const saved = await call('setBirthdayAutomation', {
     enabled: true,
     dailyCap: 5,
+    sendHour: 8,
     template: 'Happy birthday {firstname}, from the harness.',
   })
   check('the settings can be saved', saved.ok, saved.ok ? '' : saved.error)
@@ -258,15 +260,25 @@ async function main() {
   const tooShort = await call('setBirthdayAutomation', {
     enabled: true,
     dailyCap: 5,
+    sendHour: 8,
     template: 'hi',
   })
   check('an empty-ish message is refused', !tooShort.ok)
   const silly = await call('setBirthdayAutomation', {
     enabled: true,
     dailyCap: 100000,
+    sendHour: 8,
     template: 'Happy birthday {firstname}, from the harness.',
   })
   check('an absurd daily cap is refused', !silly.ok)
+
+  const badHour = await call('setBirthdayAutomation', {
+    enabled: true,
+    dailyCap: 5,
+    sendHour: 25,
+    template: 'Happy birthday {firstname}, from the harness.',
+  })
+  check('an hour outside 0-23 is refused', !badHour.ok)
 
   /* --- a run while SMS is unconfigured -------------------------------- */
   const run = await call('sendBirthdayGreetingsNow', { on: null })
@@ -345,6 +357,7 @@ async function main() {
   const leaderSave = await call('setBirthdayAutomation', {
     enabled: false,
     dailyCap: 5,
+    sendHour: 8,
     template: 'Happy birthday {firstname}, from the harness.',
   })
   check('a cell leader cannot change the automation (needs sms:send)', !leaderSave.ok)
@@ -355,6 +368,7 @@ async function main() {
   await cleanup()
   await db.delete(appSettings).where(eq(appSettings.key, 'birthdays.autoSendEnabled'))
   await db.delete(appSettings).where(eq(appSettings.key, 'birthdays.dailyCap'))
+  await db.delete(appSettings).where(eq(appSettings.key, 'birthdays.sendHour'))
   await db.delete(appSettings).where(eq(appSettings.key, 'birthdays.messageTemplate'))
   for (const row of savedSettings) {
     await db.insert(appSettings).values(row).onConflictDoNothing()

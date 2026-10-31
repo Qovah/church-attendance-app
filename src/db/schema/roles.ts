@@ -14,14 +14,15 @@
  * administrator can add. A row here naming a permission the code no longer has
  * is simply ignored, which is what should happen when a feature is removed.
  *
- * **2. Scope lives on the role.** "Their own cell" versus "the whole church"
- * is one setting, so `members.read` is a single checkbox that means different
- * things for a cell leader and a pastor. The alternative — a permission per
- * scope — doubles the list and makes granting both a silent misconfiguration.
+ * **2. Several roles per login, and permissions combine.** So the join table
+ * is a many-to-many, and a resolved permission set is a union: adding a role
+ * must never take access away.
  *
- * **3. Several roles per login, and permissions combine.** So the join table
- * is a many-to-many, and a resolved permission set is a union. Scope takes the
- * widest of the roles held: adding a role must never take access away.
+ * **3. There is no per-role scope column.** One existed briefly — "their own
+ * cell" vs "the whole church" — and was dropped because it narrowed nothing:
+ * every query returned the whole church regardless, so the roles screen
+ * promised what the server did not keep (DECISIONS.md §5). Per-cell limiting,
+ * if ever wanted, belongs in a permission that each query actually enforces.
  */
 import { boolean, index, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { user } from './auth'
@@ -42,9 +43,6 @@ export const roles = pgTable(
     /** What the role is called on screen. Editable. */
     name: text('name').notNull(),
     description: text('description'),
-
-    /** 'all' | 'own_cell' — see `RoleScope`. */
-    scope: text('scope').notNull().default('all'),
 
     /**
      * Marks the four roles that existed before roles were data.

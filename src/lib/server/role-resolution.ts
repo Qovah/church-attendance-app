@@ -11,35 +11,26 @@
 import { eq, inArray } from 'drizzle-orm'
 import { db } from '@/db'
 import { rolePermissions, roles, userRoles } from '@/db/schema'
-import type { Permission, RoleScope } from '@/lib/permission-catalog'
-import { NO_PERMISSIONS, isPermission, widestScope } from '@/lib/permission-catalog'
+import type { Permission } from '@/lib/permission-catalog'
+import { NO_PERMISSIONS, isPermission } from '@/lib/permission-catalog'
 
 export type ResolvedAccess = {
   permissions: ReadonlySet<Permission>
-  scope: RoleScope
   /** For display, and for answering "why can this person do that?". */
   roles: { id: string; slug: string; name: string }[]
 }
 
 export const NO_ACCESS: ResolvedAccess = {
   permissions: NO_PERMISSIONS,
-  /*
-   * `own_cell`, not `all`, for somebody with no roles. It should not matter —
-   * they hold no permissions, so every check fails first — but if a future
-   * code path ever reads the scope without checking a permission, the safe
-   * answer is the narrow one.
-   */
-  scope: 'own_cell',
   roles: [],
 }
 
 /**
- * Resolve one login's permissions and scope.
+ * Resolve one login's permissions.
  *
- * Permissions are the **union** across roles held, and scope is the
- * **widest**: adding a role must never take access away. A row naming a
- * permission the catalogue no longer contains is dropped here rather than
- * passed along, so removing a feature cannot leave a dangling grant that some
+ * The **union** across roles held: adding a role must never take access away.
+ * A row naming a permission the catalogue no longer contains is dropped here
+ * rather than passed along, so removing a feature cannot leave a dangling grant that some
  * future string comparison accidentally matches.
  */
 export async function resolveAccess(userId: string): Promise<ResolvedAccess> {
@@ -48,7 +39,6 @@ export async function resolveAccess(userId: string): Promise<ResolvedAccess> {
       id: roles.id,
       slug: roles.slug,
       name: roles.name,
-      scope: roles.scope,
     })
     .from(userRoles)
     .innerJoin(roles, eq(roles.id, userRoles.roleId))
@@ -73,7 +63,6 @@ export async function resolveAccess(userId: string): Promise<ResolvedAccess> {
 
   return {
     permissions,
-    scope: widestScope(held.map((r) => (r.scope === 'own_cell' ? 'own_cell' : 'all'))),
     roles: held.map((r) => ({ id: r.id, slug: r.slug, name: r.name })),
   }
 }
