@@ -255,11 +255,24 @@ function MembersPage() {
           <TriangleAlert className="mt-0.5 size-5 shrink-0 text-destructive" />
           <div className="text-sm">
             <p className="font-medium">
-              {(inBucket + unassignedCount).toLocaleString()} people have no real cell.
+              {(inBucket + unassignedCount).toLocaleString()} people do not belong to a cell.
             </p>
+            {/*
+             * Says what a missing cell actually costs, which is follow-up —
+             * not attendance. The old wording claimed "nobody marks them, so
+             * they read as absent every week", and that is not true: marking
+             * is never cell-scoped, precisely so the people in no cell stay
+             * markable (see src/lib/server/attendance.ts). What they lack is
+             * somebody whose job it is to notice they stopped coming.
+             *
+             * Ministries are deliberately not mentioned as a substitute: a
+             * ministry is overlapping segmentation and owns nothing, so
+             * being in the choir does not give anyone a cell leader watching
+             * for them (ARCHITECTURE.md §4.3).
+             */}
             <p className="mt-0.5 text-muted-foreground">
-              Nobody marks them, so they will read as absent every week. Tick them below and use
-              “Move to cell”.
+              Nobody is responsible for checking on them when they stop coming. Tick them below and
+              use “Move to cell”.
             </p>
           </div>
         </div>

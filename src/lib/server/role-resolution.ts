@@ -12,17 +12,20 @@ import { eq, inArray } from 'drizzle-orm'
 import { db } from '@/db'
 import { rolePermissions, roles, userRoles } from '@/db/schema'
 import type { Permission } from '@/lib/permission-catalog'
-import { NO_PERMISSIONS, isPermission } from '@/lib/permission-catalog'
+import { NO_PERMISSIONS, PERMISSIONS, isPermission } from '@/lib/permission-catalog'
 
 export type ResolvedAccess = {
   permissions: ReadonlySet<Permission>
   /** For display, and for answering "why can this person do that?". */
   roles: { id: string; slug: string; name: string }[]
+  /** True when one of those roles is the protected superuser. */
+  isSuperuser: boolean
 }
 
 export const NO_ACCESS: ResolvedAccess = {
   permissions: NO_PERMISSIONS,
   roles: [],
+  isSuperuser: false,
 }
 
 /**
@@ -39,12 +42,28 @@ export async function resolveAccess(userId: string): Promise<ResolvedAccess> {
       id: roles.id,
       slug: roles.slug,
       name: roles.name,
+      isProtected: roles.isProtected,
     })
     .from(userRoles)
     .innerJoin(roles, eq(roles.id, userRoles.roleId))
     .where(eq(userRoles.userId, userId))
 
   if (held.length === 0) return NO_ACCESS
+
+  /*
+   * The protected role carries every permission in the catalogue, resolved
+   * here rather than read from `role_permissions`. That way a permission
+   * added in a later release is included the moment it exists — a superuser
+   * who silently lacks the newest permission is exactly the lockout this role
+   * is here to prevent.
+   */
+  if (held.some((r) => r.isProtected)) {
+    return {
+      permissions: new Set<Permission>(PERMISSIONS),
+      roles: held.map((r) => ({ id: r.id, slug: r.slug, name: r.name })),
+      isSuperuser: true,
+    }
+  }
 
   const granted = await db
     .select({ permission: rolePermissions.permission })
@@ -64,5 +83,6 @@ export async function resolveAccess(userId: string): Promise<ResolvedAccess> {
   return {
     permissions,
     roles: held.map((r) => ({ id: r.id, slug: r.slug, name: r.name })),
+    isSuperuser: false,
   }
 }

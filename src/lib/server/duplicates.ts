@@ -1,9 +1,10 @@
 import { createServerFn } from '@tanstack/react-start'
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { members, mergeCandidates } from '@/db/schema'
-import { applyDistinct, applyMerge } from './merge'
+import { attendance, members, mergeCandidates, services } from '@/db/schema'
+import { recordAudit } from './audit'
+import { type FieldChoices, applyDistinct, applyMerge } from './merge'
 import { requirePermission } from './middleware'
 
 const memberSummary = {
@@ -13,6 +14,7 @@ const memberSummary = {
   familyName: members.familyName,
   gender: members.gender,
   birthMonth: members.birthMonth,
+  birthDay: members.birthDay,
   maritalStatus: members.maritalStatus,
   ageGroupReported: members.ageGroupReported,
   phoneE164: members.phoneE164,
@@ -80,6 +82,13 @@ const decideInput = z.object({
   decision: z.enum(['merge', 'distinct']),
   /** Which record survives. Required when merging. */
   keepId: z.string().uuid().optional(),
+  /**
+   * Field values chosen by the reviewer, which beat BOTH records.
+   *
+   * Absent for a plain one-click merge, which keeps the old gap-filling
+   * behaviour. Present when somebody worked through the fields side by side.
+   */
+  choices: z.record(z.string(), z.string().nullable()).optional(),
 })
 
 /**
@@ -126,6 +135,7 @@ export const decideDuplicate = createServerFn({ method: 'POST' })
         keepId,
         dropId,
         actorUserId: context.user.id,
+        choices: data.choices as FieldChoices | undefined,
       }),
     )
 
@@ -135,5 +145,126 @@ export const decideDuplicate = createServerFn({ method: 'POST' })
       keptId: result.keptId,
       droppedId: result.tombstonedId,
       filledFields: result.filledFields,
+      editedFields: result.editedFields,
+    }
+  })
+
+/**
+ * What permanently deleting a record would take with it.
+ *
+ * Read before the confirm dialog, because a member row is not an island: the
+ * foreign keys cascade, so deleting somebody removes their attendance rows
+ * too — and an attendance row inside a CLOSED roll is a published figure.
+ * Reports that quoted "412 present" would quietly start saying 411.
+ *
+ * Nobody should discover that after clicking. Hence a separate call whose
+ * only job is to put the number in front of them first.
+ */
+export const fetchDeletionImpact = createServerFn({ method: 'GET' })
+  .middleware([requirePermission('members.delete')])
+  .validator((data: unknown) => z.object({ memberId: z.string().uuid() }).parse(data))
+  .handler(async ({ data }) => {
+    const member = await db.query.members.findFirst({ where: eq(members.id, data.memberId) })
+    if (!member) throw new Error('That record no longer exists.')
+
+    const [attendanceRows] = await db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(attendance)
+      .where(eq(attendance.memberId, data.memberId))
+
+    const [closedRolls] = await db
+      .select({ value: sql<number>`count(distinct ${attendance.serviceId})::int` })
+      .from(attendance)
+      .innerJoin(services, eq(services.id, attendance.serviceId))
+      .where(and(eq(attendance.memberId, data.memberId), isNotNull(services.rollClosedAt)))
+
+    return {
+      displayName: member.displayName,
+      attendanceRows: attendanceRows?.value ?? 0,
+      closedRolls: closedRolls?.value ?? 0,
+    }
+  })
+
+/**
+ * Permanently delete a member record.
+ *
+ * Asked for deliberately (DECISIONS.md §6) as the alternative to merging:
+ * sometimes a row is simply junk — a test entry, a mis-scanned form — and
+ * tombstoning it leaves clutter that looks like a real person who left.
+ *
+ * It is a hard DELETE and the foreign keys cascade, so this is the one
+ * destructive action in the app. Three things make that survivable:
+ *
+ *  - It needs `members.delete`, which no seeded role except Administrator has.
+ *  - The complete row, and the counts of what cascaded, go into the audit log
+ *    FIRST. The member can be recreated by hand from that row; their
+ *    attendance cannot, which is why the dialog says so.
+ *  - `fetchDeletionImpact` puts the consequence on screen beforehand.
+ *
+ * A record that has been merged into another is refused: that is a tombstone
+ * carrying somebody's history, and deleting it would take the history with it
+ * while the survivor keeps pointing at nothing.
+ */
+export const deleteMemberPermanently = createServerFn({ method: 'POST' })
+  .middleware([requirePermission('members.delete')])
+  .validator((data: unknown) =>
+    z
+      .object({
+        memberId: z.string().uuid(),
+        /** Closes the duplicate pair too, when deleting from that screen. */
+        candidateId: z.string().uuid().optional(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    const member = await db.query.members.findFirst({ where: eq(members.id, data.memberId) })
+    if (!member) throw new Error('That record no longer exists.')
+    if (member.mergedIntoId) {
+      throw new Error(
+        'That record was merged into another one. It is holding history for the surviving record, so it cannot be deleted.',
+      )
+    }
+
+    const [attendanceRows] = await db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(attendance)
+      .where(eq(attendance.memberId, data.memberId))
+
+    await db.transaction(async (tx) => {
+      /*
+       * Audited BEFORE the delete, inside the transaction. Afterwards there
+       * would be nothing left to describe, and `entityId` deliberately keeps
+       * the id of a row that no longer exists — that is what makes the log
+       * searchable when somebody asks where a person went.
+       */
+      await recordAudit(
+        {
+          actorUserId: context.user.id,
+          action: 'member.deleted',
+          entityType: 'member',
+          entityId: data.memberId,
+          before: { ...member, createdAt: null, updatedAt: null },
+          after: {
+            attendanceRowsRemoved: attendanceRows?.value ?? 0,
+            permanent: true,
+          },
+        },
+        tx,
+      )
+
+      if (data.candidateId) {
+        await tx
+          .update(mergeCandidates)
+          .set({ status: 'distinct', decidedBy: context.user.id, decidedAt: new Date() })
+          .where(eq(mergeCandidates.id, data.candidateId))
+      }
+
+      await tx.delete(members).where(eq(members.id, data.memberId))
+    })
+
+    return {
+      ok: true as const,
+      deletedId: data.memberId,
+      attendanceRowsRemoved: attendanceRows?.value ?? 0,
     }
   })

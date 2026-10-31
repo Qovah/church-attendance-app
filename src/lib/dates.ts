@@ -19,9 +19,9 @@ export function todayLocal(): string {
 /**
  * Month names, indexed 1-12 with a blank at 0.
  *
- * `members.birthMonth` is a 1-based integer (the Google Form only ever asked
- * for a month), so the leading blank lets `MONTH_NAMES[m]` be written without
- * an off-by-one adjustment at every call site.
+ * `members.birthMonth` is a 1-based integer, so the leading blank lets
+ * `MONTH_NAMES[m]` be written without an off-by-one adjustment at every call
+ * site.
  */
 export const MONTH_NAMES = [
   '',
@@ -194,4 +194,22 @@ export function formatServiceDate(iso: string): string {
     month: 'short',
     year: 'numeric',
   })
+}
+
+/**
+ * A birthday as a person would say it: "14 March", or "14 March 1994".
+ *
+ * Returns null when there is no day, including the common half-recorded case
+ * of a month on its own — a month is not a birthday, and showing "March" under
+ * that label invites somebody to believe a greeting will go out. Use
+ * `MONTH_NAMES` directly where a bare month is genuinely what is meant.
+ */
+export function formatBirthday(m: {
+  birthDay: number | null
+  birthMonth: number | null
+  birthYear: number | null
+}): string | null {
+  if (m.birthDay === null || m.birthMonth === null) return null
+  const base = `${m.birthDay} ${MONTH_NAMES[m.birthMonth]}`
+  return m.birthYear === null ? base : `${base} ${m.birthYear}`
 }

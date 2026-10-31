@@ -70,26 +70,43 @@ export const members = pgTable(
 
     gender: genderEnum('gender'),
 
-    /** 1-12. All the legacy data has — the Google Form never asked for a date. */
+    /**
+     * A birthday is a day and a month. The year is a separate, optional fact.
+     *
+     * Three integers rather than a `date`, because a date cannot express the
+     * common case: people will give the day they were born on and decline the
+     * year, and a record of "14 March, year not given" has to be storable. It
+     * is also what every consumer actually wants — the birthday job, the
+     * monthly report and the segment builder all ask month-and-day questions
+     * and none of them has ever needed a year.
+     *
+     * Both `birthDay` and `birthMonth` are present or both are absent; the
+     * server enforces that. `birthYear` is only meaningful alongside them.
+     */
     birthMonth: integer('birth_month'),
-    /** Captured for new registrations only. Age is uncomputable for imported members. */
+    birthDay: integer('birth_day'),
+    birthYear: integer('birth_year'),
+    /**
+     * Superseded by the three columns above, which the migration backfilled
+     * from it. Still here only so a deploy that lands before the migration
+     * does not read a dropped column; nothing writes it. Drop it once prod
+     * has been on the new columns for a release.
+     */
     birthDate: date('birth_date'),
 
     maritalStatus: maritalStatusEnum('marital_status'),
 
     /**
-     * Employment and education — the registration form's second section,
-     * which never made it into the app, so every one of these is empty for
-     * the ~1,000 imported records.
+     * Employment and education.
      *
-     * The three free-text fields are branch-specific in the form: a job title
+     * The free-text fields are branch-specific: a job title
      * and industry are asked of the employed, a business description of the
      * self-employed, and skills of the unemployed. They are kept as separate
      * columns rather than one "occupation" blob because they answer different
      * questions — "who works in healthcare" and "who can do plumbing" are
      * both things a church gets asked, and one merged field answers neither.
      *
-     * Free text, not enums: the form's own examples ("Construction, car
+     * Free text, not enums: industries and trades ("construction, car
      * repairs, sewing, fashion, civil engineering, banking") are not a list
      * anybody could finish, and a wrong-but-tidy dropdown would lose the
      * detail that makes the answer useful.
@@ -103,6 +120,11 @@ export const members = pgTable(
     businessType: text('business_type'),
     /** Unemployed: what they can do, and would like to work with. */
     skills: text('skills'),
+    /**
+     * Other: the status in their own words. "Other" on its own records that
+     * none of the five fit and nothing more, which is the same as not asking.
+     */
+    otherStatus: text('other_status'),
 
     /**
      * The age bracket as reported at signup, stored verbatim (e.g. '13 to 19').

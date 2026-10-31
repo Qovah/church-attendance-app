@@ -57,9 +57,15 @@ function Dashboard() {
             {data.active.toLocaleString()} active members
           </h1>
         </div>
+        {/*
+         * "Active" is a status on the member record, not a guess from
+         * attendance — so it has to be said, or the headline number is a
+         * word nobody can check. The other statuses are named rather than
+         * summarised as "others" for the same reason.
+         */}
         <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-          {data.total.toLocaleString()} records in total, including anyone marked inactive,
-          relocated or merged.
+          Not marked inactive, relocated or deceased.
+          {data.total > data.active ? ` ${(data.total - data.active).toLocaleString()} are.` : ''}
         </p>
       </header>
 
@@ -75,7 +81,7 @@ function Dashboard() {
       <TodoSection issues={data.issues} />
 
       <section className="mt-12">
-        <h2 className="font-display text-2xl font-light">Who is on the roll</h2>
+        <h2 className="font-display text-2xl font-light">The congregation</h2>
         <div className="mt-5 grid gap-5 sm:grid-cols-2">
           <SplitCard
             title="Gender"
@@ -99,7 +105,7 @@ function Dashboard() {
             ]}
             footnote={
               data.marital.unknown > 0
-                ? `${data.marital.unknown} unknown — a "married" or "single" SMS group will not reach them.`
+                ? `${data.marital.unknown} unknown, so a "married" or "single" SMS group misses them.`
                 : undefined
             }
           />
@@ -115,8 +121,7 @@ function Dashboard() {
               <h3 className="text-sm font-medium">Birthdays in {thisMonth}</h3>
               <p className="mt-3 font-display text-4xl font-light">{data.birthdaysThisMonth}</p>
               <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                Generated from month of birth — which replaces the twelve hand-maintained month tabs
-                in the old spreadsheet.
+                From month of birth, so it cannot tell you the day.
               </p>
             </div>
           </div>
@@ -185,8 +190,8 @@ function TodoSection({ issues }: { issues: RosterHealth['issues'] }) {
       key: 'dupes',
       count: issues.pendingDuplicates,
       icon: UserRoundSearch,
-      title: 'Possible duplicates to review',
-      body: 'Same phone, or the same name in a different order. Nothing is merged until you decide.',
+      title: 'Possible duplicates',
+      body: 'Nothing is merged until you decide.',
       to: '/duplicates',
       cta: 'Review them',
       urgent: true,
@@ -195,23 +200,23 @@ function TodoSection({ issues }: { issues: RosterHealth['issues'] }) {
       key: 'phone',
       count: issues.missingPhone,
       icon: PhoneOff,
-      title: 'Active members with no phone number',
-      body: 'They cannot be reached by SMS at all, so no campaign or follow-up will include them.',
+      title: 'No phone number',
+      body: 'No SMS can reach them.',
     },
     {
       key: 'cell',
-      count: issues.unassignedCell,
+      count: issues.noGroupAtAll,
       icon: SignpostBig,
-      title: 'Members with no cell',
-      body: 'They sit outside every cell, so nobody is watching for them and they read as absent every single week.',
+      title: 'In no cell or ministry',
+      body: 'Nobody follows up when they stop coming.',
       urgent: true,
     },
     {
       key: 'name',
       count: issues.nameNeedsReview,
       icon: TriangleAlert,
-      title: 'Names we could not split confidently',
-      body: 'Personalised SMS needs a first and last name. Mostly single-word names and unclear surnames.',
+      title: 'Name could not be split',
+      body: 'Personalised SMS needs a first and last name.',
     },
   ].filter((i) => i.count > 0)
 

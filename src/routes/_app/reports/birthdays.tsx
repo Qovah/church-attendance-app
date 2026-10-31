@@ -45,13 +45,13 @@ function BirthdaysPage() {
         <h1 className="font-display text-3xl font-light">Birthdays</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
           {/*
-           * Says what is missing, not just what is shown. The old
-           * registration form only ever asked for a month, so "whose birthday
-           * is today?" cannot be answered for anybody imported — and somebody
-           * will look for one. The worklist is where that gets fixed.
+           * Says what is missing, not just what is shown. Most records hold a
+           * month and no day, so "whose birthday is today?" has no answer for
+           * them — and somebody will look for one. The worklist is where that
+           * gets fixed.
            */}
-          Month only — that is all the old records have. Exact days are collected one person at a
-          time on the{' '}
+          Grouped by month, because most records have no exact day. Days are collected one person at
+          a time on the{' '}
           <Link to="/reports/missing-birthdays" className="underline underline-offset-4">
             birthdays still to collect
           </Link>{' '}

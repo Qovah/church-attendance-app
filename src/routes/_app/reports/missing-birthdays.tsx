@@ -11,14 +11,17 @@
  */
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
-import { CakeSlice, ChevronLeft } from 'lucide-react'
+import { CakeSlice, ChevronLeft, ChevronRight } from 'lucide-react'
 import { z } from 'zod'
 import { MONTHS } from '@/components/member-form'
 import { Button } from '@/components/ui/button'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { missingBirthdaysQueryOptions } from '@/lib/queries/reports'
 
-const searchSchema = z.object({ cell: z.string().uuid().optional() })
+const searchSchema = z.object({
+  cell: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).optional(),
+})
 
 export const Route = createFileRoute('/_app/reports/missing-birthdays')({
   validateSearch: searchSchema,
@@ -30,7 +33,9 @@ export const Route = createFileRoute('/_app/reports/missing-birthdays')({
 function MissingBirthdaysPage() {
   const search = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
-  const { data } = useSuspenseQuery(missingBirthdaysQueryOptions(search.cell ?? null))
+  const page = search.page ?? 1
+  const { data } = useSuspenseQuery(missingBirthdaysQueryOptions(search.cell ?? null, page))
+  const lastPage = Math.max(1, Math.ceil(data.matching / data.pageSize))
 
   const missing = data.total - data.withDate
 
@@ -46,7 +51,7 @@ function MissingBirthdaysPage() {
       <header className="mt-4">
         <h1 className="font-display text-3xl font-light">Birthdays still to collect</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          {data.withDate} of {data.total} active members have an exact date of birth.{' '}
+          {data.withDate} of {data.total} active members have a day and month recorded.{' '}
           {missing === 1 ? 'One person does' : `${missing} do`} not, so a birthday message has
           nobody to reach. Add a date on the member&rsquo;s own page.
         </p>
@@ -73,8 +78,8 @@ function MissingBirthdaysPage() {
         <p className="mt-6 flex items-center gap-3 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
           <CakeSlice className="size-4 shrink-0 text-accent" />
           {search.cell
-            ? 'Everyone in this cell has a date of birth recorded.'
-            : 'Everyone active has a date of birth recorded.'}
+            ? 'Everyone in this cell has a full birthday recorded.'
+            : 'Everyone active has a full birthday recorded.'}
         </p>
       ) : (
         <>
@@ -105,6 +110,45 @@ function MissingBirthdaysPage() {
               </li>
             ))}
           </ul>
+
+          {lastPage > 1 ? (
+            <nav
+              aria-label="Pages"
+              className="mt-4 flex items-center justify-between gap-3 text-sm"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() =>
+                  navigate({
+                    search: { ...(search.cell ? { cell: search.cell } : {}), page: page - 1 },
+                  })
+                }
+              >
+                <ChevronLeft className="size-4" />
+                Previous
+              </Button>
+
+              <span className="text-xs text-muted-foreground tabular-nums">
+                Page {page} of {lastPage}
+              </span>
+
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= lastPage}
+                onClick={() =>
+                  navigate({
+                    search: { ...(search.cell ? { cell: search.cell } : {}), page: page + 1 },
+                  })
+                }
+              >
+                Next
+                <ChevronRight className="size-4" />
+              </Button>
+            </nav>
+          ) : null}
         </>
       )}
     </div>

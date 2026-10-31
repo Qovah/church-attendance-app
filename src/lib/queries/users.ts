@@ -5,7 +5,7 @@
  * functions and is stubbed for the browser (CLAUDE.md §1). The password-length
  * constant the forms validate against is in `src/lib/passwords.ts`.
  */
-import { fetchDeliverySetting, fetchUsers } from '@/lib/server/users'
+import { fetchDeliverySetting, fetchGrantableMembers, fetchUsers } from '@/lib/server/users'
 
 export const usersQueryOptions = {
   queryKey: ['users'] as const,
@@ -21,4 +21,16 @@ export const usersQueryOptions = {
 export const deliverySettingQueryOptions = {
   queryKey: ['delivery-setting'],
   queryFn: () => fetchDeliverySetting(),
+}
+
+/**
+ * Members who could be given a login: on the roll, not merged away, and not
+ * already linked to an account.
+ *
+ * Fetched only when the "Add a person" dialog is open — it is ~900 rows, and
+ * nobody browsing the user list has asked for them.
+ */
+export const grantableMembersQueryOptions = {
+  queryKey: ['grantable-members'] as const,
+  queryFn: () => fetchGrantableMembers(),
 }

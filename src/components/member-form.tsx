@@ -1,10 +1,10 @@
 /**
  * The one member form, shared by "add" and "edit".
  *
- * Deliberately NOT asking for a date of birth: the source spreadsheet only
- * ever captured a birth month and an age bracket, so a date field would make
- * new records silently incomparable with the 910 imported ones. Month is what
- * the birthday report can actually use for everybody.
+ * The birthday is a day and a month, with the year beside them as a separate
+ * optional field. Most of the roster has a month and no day; that is a whole
+ * record as far as this form is concerned, and the "birthdays still to
+ * collect" worklist is where the missing days get filled in.
  */
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -27,8 +27,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-/** Today, ISO. Caps the date picker: nobody on this roll is born tomorrow. */
-const TODAY = new Date().toISOString().slice(0, 10)
+/** Caps the year field: nobody on this roll is born next year. */
+const THIS_YEAR = new Date().getFullYear()
 
 export const MONTHS = [
   'January',
@@ -75,9 +75,11 @@ export type MemberFormValues = {
   maritalStatus: 'single' | 'married' | 'divorced' | 'separated' | 'widowed' | null
   membershipStage: 'first_timer' | 'visitor' | 'regular' | 'member'
   status: 'active' | 'inactive' | 'relocated' | 'deceased'
+  /** Day and month are a pair: both set, or both null. */
   birthMonth: number | null
-  /** ISO YYYY-MM-DD, or null. Supersedes birthMonth when both are known. */
-  birthDate: string | null
+  birthDay: number | null
+  /** Independently optional — a birthday can be known without a year. */
+  birthYear: number | null
   cellId: string | null
   ministryIds: string[]
   phone: string | null
@@ -88,6 +90,7 @@ export type MemberFormValues = {
   industry: string | null
   businessType: string | null
   skills: string | null
+  otherStatus: string | null
   residentialAddress: string | null
   notes: string | null
 }
@@ -99,7 +102,8 @@ export const EMPTY_MEMBER: MemberFormValues = {
   membershipStage: 'first_timer',
   status: 'active',
   birthMonth: null,
-  birthDate: null,
+  birthDay: null,
+  birthYear: null,
   cellId: null,
   ministryIds: [],
   phone: null,
@@ -110,6 +114,7 @@ export const EMPTY_MEMBER: MemberFormValues = {
   industry: null,
   businessType: null,
   skills: null,
+  otherStatus: null,
   residentialAddress: null,
   notes: null,
 }
@@ -186,59 +191,58 @@ export function MemberForm({
         </Field>
 
         {/*
-         * Two fields for one fact, because the data really is two different
-         * facts. Everyone imported has a month and nobody has a day, so the
-         * month picker cannot be retired — but a date is what a birthday
-         * message needs. Entering a date fills the month in and locks the
-         * picker, so the two can never disagree.
+         * One fact, one control. The day and the month are the birthday —
+         * both or neither, which the server enforces too. The year sits
+         * beside them and is genuinely optional: people give the day they
+         * were born on far more readily than the year, and nothing in this
+         * app has ever needed the year to do its job.
          */}
         <Field
-          label="Date of birth"
-          htmlFor="birthDate"
-          hint="The exact day, if you know it. This is what birthday messages use."
+          label="Birthday"
+          htmlFor="birthDay"
+          hint="The day is what a birthday message needs. A month on its own can be saved, but nothing is sent for it."
+        >
+          <div className="flex gap-2">
+            <Input
+              id="birthDay"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={31}
+              value={values.birthDay ?? ''}
+              onChange={(e) => set('birthDay', e.target.value ? Number(e.target.value) : null)}
+              placeholder="Day"
+              className="h-11 w-20 tabular-nums"
+            />
+            <Picker
+              id="birthMonth"
+              value={values.birthMonth ? String(values.birthMonth) : NONE}
+              onChange={(v) => set('birthMonth', v === NONE ? null : Number(v))}
+              placeholder="Month"
+              options={MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))}
+            />
+          </div>
+        </Field>
+
+        <Field
+          label="Year of birth"
+          htmlFor="birthYear"
+          hint="Optional. Leave blank if they would rather not say."
         >
           <Input
-            id="birthDate"
-            type="date"
-            value={values.birthDate ?? ''}
-            max={TODAY}
-            onChange={(e) => {
-              const next = e.target.value || null
-              set('birthDate', next)
-              /* Keep the month in step rather than leaving a stale one behind. */
-              if (next) {
-                const month = Number(next.slice(5, 7))
-                if (month >= 1 && month <= 12) set('birthMonth', month)
-              }
-            }}
-            className="h-11"
+            id="birthYear"
+            type="number"
+            inputMode="numeric"
+            min={1900}
+            max={THIS_YEAR}
+            value={values.birthYear ?? ''}
+            onChange={(e) => set('birthYear', e.target.value ? Number(e.target.value) : null)}
+            placeholder="e.g. 1994"
+            className="h-11 w-32 tabular-nums"
           />
         </Field>
 
-        <Field
-          label="Birth month"
-          htmlFor="birthMonth"
-          hint={
-            values.birthDate
-              ? 'Taken from the date of birth.'
-              : 'Month only — all the old records have. Fine on its own, but a birthday message needs the day.'
-          }
-        >
-          <Picker
-            id="birthMonth"
-            value={values.birthMonth ? String(values.birthMonth) : NONE}
-            onChange={(v) => set('birthMonth', v === NONE ? null : Number(v))}
-            placeholder="Not recorded"
-            disabled={values.birthDate !== null}
-            options={MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))}
-          />
-        </Field>
-
-        <Field
-          label="Cell"
-          htmlFor="cell"
-          hint="Whoever leads this cell is who marks them present."
-        >
+        <Field label="Cell" htmlFor="cell" hint="Whoever leads this cell looks after them.">
           <Picker
             id="cell"
             value={values.cellId ?? NONE}
@@ -342,7 +346,7 @@ export function MemberForm({
             <Field
               label="Email"
               htmlFor="email"
-              hint="Almost nobody has one on record. Only needed if they should get their sign-in details by email."
+              hint="Only needed if they should get their sign-in details by email."
             >
               <Input
                 id="email"
@@ -372,17 +376,15 @@ export function MemberForm({
       ) : null}
 
       {/*
-       * Employment and education, branching exactly as the old registration
-       * form did: one status, then the follow-up that status actually implies.
-       * Showing all four follow-ups at once would ask a student about their
-       * industry and an employee about the skills they would like to work
-       * with, which is how a form teaches people to ignore it.
+       * One status, then only the follow-up that status implies. The branching
+       * lives in `followUpFor` so the form, the detail page and the server all
+       * agree on what each status asks for.
        */}
       <div className="grid gap-5 sm:grid-cols-2">
         <Field
           label="Employment or academic status"
           htmlFor="employmentStatus"
-          hint="Empty for everyone imported — the old form asked, the app never stored it."
+          hint="What they do — this decides which follow-up question is asked."
         >
           <Picker
             id="employmentStatus"
@@ -404,6 +406,7 @@ export function MemberForm({
               }
               if (!keep.business) set('businessType', null)
               if (!keep.skills) set('skills', null)
+              if (!keep.other) set('otherStatus', null)
             }}
             placeholder="Not recorded"
             options={EMPLOYMENT_STATUSES.map((v) => ({
@@ -479,6 +482,22 @@ export function MemberForm({
               onChange={(e) => set('skills', e.target.value || null)}
               className="h-11"
               placeholder="What they can do"
+            />
+          </Field>
+        ) : null}
+
+        {followUpFor(values.employmentStatus).other ? (
+          <Field
+            label="What they do"
+            htmlFor="otherStatus"
+            hint="In their own words. Saving “Other” on its own records nothing."
+          >
+            <Input
+              id="otherStatus"
+              value={values.otherStatus ?? ''}
+              onChange={(e) => set('otherStatus', e.target.value || null)}
+              className="h-11"
+              placeholder="e.g. Retired, National Service"
             />
           </Field>
         ) : null}

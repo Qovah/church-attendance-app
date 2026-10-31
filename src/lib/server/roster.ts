@@ -1,7 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
-import { and, count, eq, isNull, sql } from 'drizzle-orm'
+import { and, count, eq, isNull, or, sql } from 'drizzle-orm'
 import { db } from '@/db'
-import { groups, members, mergeCandidates } from '@/db/schema'
+import { groupMembers, groups, members, mergeCandidates } from '@/db/schema'
 import { requirePermission } from './middleware'
 /*
  * `notMerged` and `liveMember` live in ./roster-filters, and the React Query
@@ -30,7 +30,8 @@ export type RosterHealth = {
   issues: {
     pendingDuplicates: number
     missingPhone: number
-    unassignedCell: number
+    /** In no cell AND no ministry — attached to nothing at all. */
+    noGroupAtAll: number
     missingBirthMonth: number
     nameNeedsReview: number
   }
@@ -101,11 +102,30 @@ export const fetchRosterHealth = createServerFn({ method: 'GET' })
         .from(members)
         .where(and(isNull(members.phoneE164), liveMember)),
 
+      /*
+       * Attached to nothing: no real cell AND no ministry.
+       *
+       * "No real cell" means the Unassigned bucket or nothing at all — the
+       * bucket exists so a new member is never invisible, not as a placement.
+       * Ministries count here by decision: somebody in the choir is at least
+       * known to a group of people, even though a ministry owns no attendance
+       * and gives them no cell leader watching for them specifically.
+       */
       db
         .select({ count: count() })
         .from(members)
-        .innerJoin(groups, eq(groups.id, members.primaryCellId))
-        .where(and(eq(groups.isUnassignedBucket, true), liveMember)),
+        .leftJoin(groups, eq(groups.id, members.primaryCellId))
+        .where(
+          and(
+            liveMember,
+            or(isNull(members.primaryCellId), eq(groups.isUnassignedBucket, true)),
+            sql`not exists (
+              select 1 from ${groupMembers}
+              inner join ${groups} as ministry on ministry.id = ${groupMembers.groupId}
+              where ${groupMembers.memberId} = ${members.id} and ministry.type = 'ministry'
+            )`,
+          ),
+        ),
 
       db
         .select({ count: count() })
@@ -142,7 +162,7 @@ export const fetchRosterHealth = createServerFn({ method: 'GET' })
       issues: {
         pendingDuplicates: pendingDuplicates[0]?.count ?? 0,
         missingPhone: missingPhone[0]?.count ?? 0,
-        unassignedCell: unassigned[0]?.count ?? 0,
+        noGroupAtAll: unassigned[0]?.count ?? 0,
         missingBirthMonth: missingBirthMonth[0]?.count ?? 0,
         nameNeedsReview: nameReview[0]?.count ?? 0,
       },

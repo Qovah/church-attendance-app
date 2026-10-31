@@ -17,7 +17,7 @@
  */
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { KeyRound, Pencil, Plus, ShieldAlert, Trash2, Users } from 'lucide-react'
+import { KeyRound, Lock, Pencil, Plus, ShieldCheck, Trash2, Users } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -126,17 +126,18 @@ function RolesPage() {
       </header>
 
       {/*
-       * Said once, at the top, because the consequence is not recoverable from
-       * inside the app and somebody will otherwise find out the hard way.
+       * Said once, at the top. The reassurance matters as much as the warning
+       * did: somebody looking at a screen full of deletable roles needs to
+       * know the floor exists before they start editing.
        */}
       {mayEdit ? (
-        <div className="mt-6 flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4">
-          <ShieldAlert className="mt-0.5 size-5 shrink-0 text-destructive" />
+        <div className="mt-6 flex items-start gap-3 rounded-xl border bg-card p-4">
+          <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
           <p className="text-sm">
-            No role is protected. You can remove your own access from here, including your ability
-            to edit roles — and if the last account that could manage roles loses that permission,
-            nobody can restore it through the app. Recovery needs database access (
-            <code>pnpm tsx scripts/grant-role.ts</code>).
+            Every other role here can be changed or deleted, including your own. The one exception
+            is <span className="font-medium">System Administrator</span>: it always has every
+            permission, cannot be edited, and somebody must always hold it — so there is always an
+            account that can put things right.
           </p>
         </div>
       ) : null}
@@ -148,7 +149,12 @@ function RolesPage() {
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-medium">{role.name}</h2>
-                  {role.isSeeded ? (
+                  {role.isProtected ? (
+                    <Badge variant="outline" className="gap-1 text-[10px]">
+                      <Lock className="size-3" />
+                      Protected
+                    </Badge>
+                  ) : role.isSeeded ? (
                     <Badge variant="outline" className="text-[10px]">
                       Came with the app
                     </Badge>
@@ -171,7 +177,17 @@ function RolesPage() {
               </div>
 
               <div className="flex shrink-0 gap-2">
-                {mayEdit ? (
+                {/*
+                 * No Edit or Delete at all on the protected role, rather than
+                 * buttons that explain themselves only after being pressed.
+                 * The server refuses either way.
+                 */}
+                {role.isProtected ? (
+                  <p className="max-w-[16rem] text-xs text-muted-foreground">
+                    Locked so there is always a way back in.
+                  </p>
+                ) : null}
+                {mayEdit && !role.isProtected ? (
                   <Button
                     variant="outline"
                     size="sm"
@@ -188,7 +204,7 @@ function RolesPage() {
                     Edit
                   </Button>
                 ) : null}
-                {mayDelete ? (
+                {mayDelete && !role.isProtected ? (
                   <Button
                     variant="ghost"
                     size="sm"

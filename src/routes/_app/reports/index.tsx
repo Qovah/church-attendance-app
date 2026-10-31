@@ -18,12 +18,31 @@ import {
 } from 'lucide-react'
 import { servicesQueryOptions } from '@/lib/queries/attendance'
 import { watchlistQueryOptions } from '@/lib/queries/reports'
+import { rosterHealthQueryOptions } from '@/lib/queries/roster'
+
+/** Indexed from 1, matching `birthdayMonth` on the roster-health payload. */
+const MONTH_NAMES = [
+  '',
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
 
 export const Route = createFileRoute('/_app/reports/')({
   loader: async ({ context }) => {
     await Promise.all([
       context.queryClient.query(servicesQueryOptions),
       context.queryClient.query(watchlistQueryOptions(null)),
+      context.queryClient.query(rosterHealthQueryOptions),
     ])
   },
   component: ReportsIndexPage,
@@ -32,6 +51,7 @@ export const Route = createFileRoute('/_app/reports/')({
 function ReportsIndexPage() {
   const { data: watchlist } = useSuspenseQuery(watchlistQueryOptions(null))
   const { data: services } = useSuspenseQuery(servicesQueryOptions)
+  const { data: health } = useSuspenseQuery(rosterHealthQueryOptions)
 
   const closed = services.services.filter((s) => s.closedAt)
   const latest = closed[0]
@@ -111,7 +131,27 @@ function ReportsIndexPage() {
           blurb="Which cells need pastoral help."
         />
 
-        <ReportCard to="/reports/birthdays" icon={Cake} title="Birthdays by month" />
+        <ReportCard
+          to="/reports/birthdays"
+          icon={Cake}
+          title="Birthdays by month"
+          /*
+           * The month's count, because that is the question somebody opens
+           * this card to answer. "Month" is said out loud rather than implied:
+           * these come from birth MONTH, which is all the imported records
+           * have, so the list cannot tell you whose birthday is today — and
+           * somebody reading a number next to a cake will assume it can.
+           */
+          blurb={
+            health.birthdaysThisMonth === 0
+              ? `Nobody has a birthday recorded in ${MONTH_NAMES[health.birthdayMonth] ?? 'this month'}.`
+              : `${health.birthdaysThisMonth} ${
+                  health.birthdaysThisMonth === 1
+                    ? 'person has a birthday'
+                    : 'people have birthdays'
+                } in ${MONTH_NAMES[health.birthdayMonth] ?? 'this month'}.`
+          }
+        />
 
         <ReportCard
           to="/reports/missing-birthdays"

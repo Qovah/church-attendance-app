@@ -1,11 +1,26 @@
-import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Check, PartyPopper, Users2 } from 'lucide-react'
+import { Check, PartyPopper, Pencil, Trash2, TriangleAlert, Users2 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { sessionQueryOptions } from '@/lib/queries/session'
 import { duplicatesQueryOptions } from '@/lib/queries/duplicates'
-import { decideDuplicate } from '@/lib/server/duplicates'
+import {
+  decideDuplicate,
+  deleteMemberPermanently,
+  fetchDeletionImpact,
+} from '@/lib/server/duplicates'
 import { formatPhoneForDisplay } from '@/lib/phone'
 
 export const Route = createFileRoute('/_app/duplicates')({
@@ -34,6 +49,7 @@ type Person = {
   displayName: string
   gender: string | null
   birthMonth: number | null
+  birthDay: number | null
   maritalStatus: string | null
   ageGroupReported: string | null
   phoneE164: string | null
@@ -50,9 +66,21 @@ function DuplicatesPage() {
   const queryClient = useQueryClient()
   const [index, setIndex] = useState(0)
 
+  const { data: session } = useSuspenseQuery(sessionQueryOptions)
+  /** Which record the reviewer is working through field by field, if any. */
+  const [reviewing, setReviewing] = useState<string | null>(null)
+  /** Which record they are about to delete outright, if any. */
+  const [deleting, setDeleting] = useState<string | null>(null)
+
+  const mayDelete = session.permissions.includes('members.delete')
+
   const decide = useMutation({
-    mutationFn: (input: { candidateId: string; decision: 'merge' | 'distinct'; keepId?: string }) =>
-      decideDuplicate({ data: input }),
+    mutationFn: (input: {
+      candidateId: string
+      decision: 'merge' | 'distinct'
+      keepId?: string
+      choices?: Record<string, string | null>
+    }) => decideDuplicate({ data: input }),
     onSuccess: async (result) => {
       toast.success(result.merged ? 'Records merged' : 'Kept as separate people', {
         description: result.merged
@@ -61,6 +89,26 @@ function DuplicatesPage() {
       })
       await queryClient.invalidateQueries({ queryKey: ['duplicates'] })
       await queryClient.invalidateQueries({ queryKey: ['roster-health'] })
+      setReviewing(null)
+      setIndex(0)
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  const destroy = useMutation({
+    mutationFn: (input: { memberId: string; candidateId: string }) =>
+      deleteMemberPermanently({ data: input }),
+    onSuccess: async (result) => {
+      toast.success('Record deleted', {
+        description:
+          result.attendanceRowsRemoved > 0
+            ? `${result.attendanceRowsRemoved} attendance ${result.attendanceRowsRemoved === 1 ? 'record' : 'records'} went with it. The deleted details are in the activity log.`
+            : 'The deleted details are in the activity log.',
+      })
+      await queryClient.invalidateQueries({ queryKey: ['duplicates'] })
+      await queryClient.invalidateQueries({ queryKey: ['roster-health'] })
+      await queryClient.invalidateQueries({ queryKey: ['members'] })
+      setDeleting(null)
       setIndex(0)
     },
     onError: (error: Error) => toast.error(error.message),
@@ -131,14 +179,20 @@ function DuplicatesPage() {
         <PersonCard
           person={a}
           other={b}
-          busy={decide.isPending}
+          busy={decide.isPending || destroy.isPending}
+          mayDelete={mayDelete}
           onKeep={() => decide.mutate({ candidateId: current.id, decision: 'merge', keepId: a.id })}
+          onReview={() => setReviewing(a.id)}
+          onDelete={() => setDeleting(a.id)}
         />
         <PersonCard
           person={b}
           other={a}
-          busy={decide.isPending}
+          busy={decide.isPending || destroy.isPending}
+          mayDelete={mayDelete}
           onKeep={() => decide.mutate({ candidateId: current.id, decision: 'merge', keepId: b.id })}
+          onReview={() => setReviewing(b.id)}
+          onDelete={() => setDeleting(b.id)}
         />
       </div>
 
@@ -169,6 +223,33 @@ function DuplicatesPage() {
           </Button>
         </div>
       </div>
+
+      {reviewing ? (
+        <ReviewDialog
+          keep={reviewing === a.id ? a : b}
+          drop={reviewing === a.id ? b : a}
+          pending={decide.isPending}
+          onCancel={() => setReviewing(null)}
+          onConfirm={(choices) =>
+            decide.mutate({
+              candidateId: current.id,
+              decision: 'merge',
+              keepId: reviewing,
+              choices,
+            })
+          }
+        />
+      ) : null}
+
+      {deleting ? (
+        <DeleteDialog
+          memberId={deleting}
+          name={deleting === a.id ? a.displayName : b.displayName}
+          pending={destroy.isPending}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => destroy.mutate({ memberId: deleting, candidateId: current.id })}
+        />
+      ) : null}
     </div>
   )
 }
@@ -177,12 +258,18 @@ function PersonCard({
   person,
   other,
   busy,
+  mayDelete,
   onKeep,
+  onReview,
+  onDelete,
 }: {
   person: Person
   other: Person
   busy: boolean
+  mayDelete: boolean
   onKeep: () => void
+  onReview: () => void
+  onDelete: () => void
 }) {
   const rows: { label: string; value: string | null; differs: boolean }[] = [
     {
@@ -201,9 +288,14 @@ function PersonCard({
       differs: person.gender !== other.gender,
     },
     {
-      label: 'Birth month',
-      value: person.birthMonth ? (MONTHS[person.birthMonth] ?? null) : null,
-      differs: person.birthMonth !== other.birthMonth,
+      label: 'Birthday',
+      /*
+       * Shown with the day when there is one. Two records for the same person
+       * often differ by one having collected the day and the other not, and a
+       * month-only comparison hides exactly that difference.
+       */
+      value: birthdayText(person),
+      differs: birthdayText(person) !== birthdayText(other),
     },
     {
       label: 'Age group',
@@ -273,10 +365,253 @@ function PersonCard({
       <p className="mt-2 text-center text-[11px] text-muted-foreground">
         Merges the other into this record
       </p>
+
+      {/*
+       * The two ways out of "neither of these is quite right": fix the
+       * fields as part of the merge, or get rid of a row that should not
+       * exist at all. Both are secondary to the one-click merge above,
+       * which is what most pairs need.
+       */}
+      <div className="mt-3 flex gap-2">
+        <Button variant="outline" size="sm" onClick={onReview} disabled={busy} className="flex-1">
+          <Pencil className="size-3.5" />
+          Keep &amp; fix fields
+        </Button>
+        {mayDelete ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onDelete}
+            disabled={busy}
+            className="flex-1 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          >
+            <Trash2 className="size-3.5" />
+            Delete this one
+          </Button>
+        ) : null}
+      </div>
     </article>
   )
 }
 
+/** "14 March", or just "March" where only the month was ever collected. */
+function birthdayText(person: {
+  birthMonth: number | null
+  birthDay: number | null
+}): string | null {
+  if (person.birthMonth === null) return null
+  const month = MONTHS[person.birthMonth - 1] ?? null
+  if (month === null) return null
+  return person.birthDay === null ? month : `${person.birthDay} ${month}`
+}
+
 function cap(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
+}
+
+/** The fields a reviewer may type over. Mirrors EDITABLE_FIELDS on the server. */
+const EDITABLE: { key: string; label: string; of: (p: Person) => string | null }[] = [
+  { key: 'displayName', label: 'Name', of: (p) => p.displayName },
+  { key: 'phoneE164', label: 'Phone', of: (p) => p.phoneE164 },
+  { key: 'whatsappE164', label: 'WhatsApp', of: (p) => p.whatsappE164 },
+  { key: 'residentialAddress', label: 'Address', of: (p) => p.residentialAddress },
+  { key: 'invitedByText', label: 'Invited by', of: (p) => p.invitedByText },
+]
+
+/**
+ * Merge, but decide each field first.
+ *
+ * Starts from the surviving record's values, offers the other record's where
+ * they differ, and lets either be typed over — because the usual reason a
+ * reviewer is here is that neither row is right: one name is in shouting
+ * capitals, the other is misspelled.
+ *
+ * Only text fields are offered. Gender, birth month, marital status and the
+ * dates are typed columns, so a free-text box for them could only fail at
+ * save time; where those differ, choosing which record to keep is the honest
+ * answer, and the note at the bottom says so.
+ */
+function ReviewDialog({
+  keep,
+  drop,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  keep: Person
+  drop: Person
+  pending: boolean
+  onCancel: () => void
+  onConfirm: (choices: Record<string, string | null>) => void
+}) {
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(EDITABLE.map((f) => [f.key, f.of(keep) ?? f.of(drop) ?? ''])),
+  )
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onCancel()}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Keep {keep.displayName}, and fix the details</DialogTitle>
+          <DialogDescription>
+            The other record is merged into this one. Anything you change here is saved on the
+            surviving record — you are not limited to what either row says.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4 py-2">
+          {EDITABLE.map((field) => {
+            const mine = field.of(keep)
+            const theirs = field.of(drop)
+            const differs = Boolean(theirs) && theirs !== mine
+            return (
+              <div key={field.key} className="space-y-1.5">
+                <Label htmlFor={`f-${field.key}`}>{field.label}</Label>
+                <Input
+                  id={`f-${field.key}`}
+                  value={values[field.key] ?? ''}
+                  onChange={(e) => setValues((v) => ({ ...v, [field.key]: e.target.value }))}
+                  className="h-11"
+                />
+                {differs ? (
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground underline underline-offset-4"
+                    onClick={() => setValues((v) => ({ ...v, [field.key]: theirs ?? '' }))}
+                  >
+                    Use the other record&rsquo;s: {theirs}
+                  </button>
+                ) : null}
+              </div>
+            )
+          })}
+
+          <p className="rounded-lg border border-dashed p-3 text-xs leading-relaxed text-muted-foreground">
+            Gender, birthday, marital status and dates are not editable here. Where those differ,
+            keep the record that has them right — the other record&rsquo;s values are only copied in
+            where this one has none.
+          </p>
+        </div>
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            disabled={pending || (values.displayName?.trim().length ?? 0) < 2}
+            onClick={() =>
+              onConfirm(
+                Object.fromEntries(
+                  EDITABLE.map((f) => {
+                    const typed = values[f.key]?.trim()
+                    return [f.key, typed ? typed : null]
+                  }),
+                ),
+              )
+            }
+          >
+            {pending ? 'Merging…' : 'Save and merge'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/**
+ * Permanent deletion, with the cascade shown before it happens.
+ *
+ * The impact is fetched rather than assumed, because the number that matters
+ * — how many closed rolls this person is counted in — is not visible on the
+ * card. Deleting somebody who was marked present at eleven services quietly
+ * changes eleven published figures, and that has to be read before it is
+ * done, not discovered afterwards.
+ */
+function DeleteDialog({
+  memberId,
+  name,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  memberId: string
+  name: string
+  pending: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const { data: impact, isPending } = useQuery({
+    queryKey: ['deletion-impact', memberId],
+    queryFn: () => fetchDeletionImpact({ data: { memberId } }),
+  })
+
+  const [typed, setTyped] = useState('')
+  const confirmed = typed.trim().toLowerCase() === 'delete'
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onCancel()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delete {name} permanently?</DialogTitle>
+          <DialogDescription>
+            This removes the record from the database. It is not a merge and not reversible from
+            inside the app.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3 py-2">
+          {isPending ? (
+            <p className="text-sm text-muted-foreground">Checking what this would affect…</p>
+          ) : impact && impact.attendanceRows > 0 ? (
+            <p className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <span>
+                Their <strong>{impact.attendanceRows}</strong> attendance{' '}
+                {impact.attendanceRows === 1 ? 'record goes' : 'records go'} too
+                {impact.closedRolls > 0 ? (
+                  <>
+                    , including <strong>{impact.closedRolls}</strong> closed{' '}
+                    {impact.closedRolls === 1 ? 'roll' : 'rolls'} whose published figures will drop
+                    by one
+                  </>
+                ) : null}
+                . If you want to keep that history, merge instead.
+              </span>
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              They have no attendance history, so nothing else is affected.
+            </p>
+          )}
+
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            The full record is written to the activity log first, so the details can be re-entered
+            by hand. The attendance history cannot be.
+          </p>
+
+          <div className="space-y-1.5 pt-1">
+            <Label htmlFor="confirm-delete">
+              Type <span className="font-mono">delete</span> to confirm
+            </Label>
+            <Input
+              id="confirm-delete"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              className="h-11"
+              autoComplete="off"
+            />
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button variant="destructive" disabled={pending || !confirmed} onClick={onConfirm}>
+            {pending ? 'Deleting…' : 'Delete permanently'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }

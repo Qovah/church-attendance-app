@@ -799,12 +799,22 @@ export type MissingBirthdayRow = {
   phoneE164: string | null
 }
 
+/**
+ * One page is 50. Large enough that a cell is usually one page, small enough
+ * that the payload — names and phone numbers of real people — stays modest on
+ * a phone connection.
+ */
+export const MISSING_BIRTHDAYS_PAGE_SIZE = 50
+
 const missingBirthdaysInput = z
-  .object({ cellId: z.string().uuid().nullable().default(null) })
-  .default({ cellId: null })
+  .object({
+    cellId: z.string().uuid().nullable().default(null),
+    page: z.number().int().min(1).default(1),
+  })
+  .default({ cellId: null, page: 1 })
 
 /**
- * Who still has no date of birth on record.
+ * Who we know a birth month for but not the day.
  *
  * A worklist rather than a report: the output is a list of people to go and
  * ask, which is why it is filterable by cell — a leader can be handed their
@@ -828,11 +838,20 @@ export const fetchMissingBirthdays = createServerFn({ method: 'GET' })
       /** Active members with a date, out of all active members. */
       withDate: number
       total: number
+      /** How many match the current filter — the number being paged through. */
+      matching: number
+      page: number
+      pageSize: number
       canSeeContacts: boolean
     }> => {
       const onRoll = and(notMerged, eq(members.status, 'active'))
+      const filtered = and(
+        onRoll,
+        isNull(members.birthDay),
+        ...(data.cellId ? [eq(members.primaryCellId, data.cellId)] : []),
+      )
 
-      const [rows, cellRows, [withDate], [total]] = await Promise.all([
+      const [rows, cellRows, [withDate], [total], [matching]] = await Promise.all([
         db
           .select({
             id: members.id,
@@ -844,14 +863,16 @@ export const fetchMissingBirthdays = createServerFn({ method: 'GET' })
           })
           .from(members)
           .leftJoin(groups, eq(groups.id, members.primaryCellId))
-          .where(
-            and(
-              onRoll,
-              isNull(members.birthDate),
-              ...(data.cellId ? [eq(members.primaryCellId, data.cellId)] : []),
-            ),
-          )
-          .orderBy(desc(members.birthMonth), asc(byName)),
+          .where(filtered)
+          /*
+           * `members.id` breaks ties. Without it two people with the same
+           * birth month and the same name have no defined order, and Postgres
+           * is free to return them differently between pages — which shows up
+           * as somebody appearing twice, or not at all, when you page through.
+           */
+          .orderBy(desc(members.birthMonth), asc(byName), asc(members.id))
+          .limit(MISSING_BIRTHDAYS_PAGE_SIZE)
+          .offset((data.page - 1) * MISSING_BIRTHDAYS_PAGE_SIZE),
 
         db
           .select({ id: groups.id, name: groups.name })
@@ -862,9 +883,11 @@ export const fetchMissingBirthdays = createServerFn({ method: 'GET' })
         db
           .select({ value: count() })
           .from(members)
-          .where(and(onRoll, isNotNull(members.birthDate))),
+          .where(and(onRoll, isNotNull(members.birthDay))),
 
         db.select({ value: count() }).from(members).where(onRoll),
+
+        db.select({ value: count() }).from(members).where(filtered),
       ])
 
       const canSeeContacts = can(context.permissions, 'members.read.phone')
@@ -874,6 +897,9 @@ export const fetchMissingBirthdays = createServerFn({ method: 'GET' })
         cells: cellRows,
         withDate: withDate?.value ?? 0,
         total: total?.value ?? 0,
+        matching: matching?.value ?? 0,
+        page: data.page,
+        pageSize: MISSING_BIRTHDAYS_PAGE_SIZE,
         canSeeContacts,
       }
     },

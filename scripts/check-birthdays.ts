@@ -198,8 +198,9 @@ async function main() {
     .values({
       displayName: `${PREFIX} Today`,
       givenName: 'Today',
-      birthDate: `1990-${monthDay}`,
       birthMonth: Number(monthDay.slice(0, 2)),
+      birthDay: Number(monthDay.slice(3, 5)),
+      birthYear: 1990,
       phoneE164: '+233240000092',
       source: 'app',
     })
@@ -210,8 +211,9 @@ async function main() {
     .insert(members)
     .values({
       displayName: `${PREFIX} NoPhone`,
-      birthDate: `1991-${monthDay}`,
       birthMonth: Number(monthDay.slice(0, 2)),
+      birthDay: Number(monthDay.slice(3, 5)),
+      birthYear: 1991,
       source: 'app',
     })
     .returning({ id: members.id })
@@ -220,7 +222,9 @@ async function main() {
   const otherDay = monthDay === '01-01' ? '06-15' : '01-01'
   await db.insert(members).values({
     displayName: `${PREFIX} OtherDay`,
-    birthDate: `1992-${otherDay}`,
+    birthMonth: Number(otherDay.slice(0, 2)),
+    birthDay: Number(otherDay.slice(3, 5)),
+    birthYear: 1992,
     phoneE164: '+233240000091',
     source: 'app',
   })

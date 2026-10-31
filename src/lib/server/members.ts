@@ -31,6 +31,7 @@ import {
 } from '@/lib/employment'
 import { can } from '@/lib/permission-catalog'
 import { parseGhanaPhone } from '@/lib/phone'
+import { MONTH_NAMES } from '@/lib/dates'
 import { recordAudit } from './audit'
 import { requirePermission } from './middleware'
 import { notMerged, byName } from './roster-filters'
@@ -169,13 +170,15 @@ export const assignMembersToCell = createServerFn({ method: 'POST' })
 export type MemberDetail = MemberListRow & {
   /** Overlapping ministry membership, unlike the single owning cell. */
   ministries: { id: string; name: string }[]
-  birthDate: string | null
+  birthDay: number | null
+  birthYear: number | null
   employmentStatus: string | null
   educationLevel: string | null
   jobTitle: string | null
   industry: string | null
   businessType: string | null
   skills: string | null
+  otherStatus: string | null
   givenName: string | null
   familyName: string | null
   whatsappE164: string | null
@@ -216,13 +219,15 @@ export const fetchMember = createServerFn({ method: 'GET' })
         status: members.status,
         ageGroupReported: members.ageGroupReported,
         birthMonth: members.birthMonth,
-        birthDate: members.birthDate,
+        birthDay: members.birthDay,
+        birthYear: members.birthYear,
         employmentStatus: members.employmentStatus,
         educationLevel: members.educationLevel,
         jobTitle: members.jobTitle,
         industry: members.industry,
         businessType: members.businessType,
         skills: members.skills,
+        otherStatus: members.otherStatus,
         cellId: members.primaryCellId,
         cellName: groups.name,
         phoneE164: members.phoneE164,
@@ -338,24 +343,14 @@ const updateMemberInput = z.object({
   membershipStage: z.enum(['first_timer', 'visitor', 'regular', 'member']),
   status: z.enum(['active', 'inactive', 'relocated', 'deceased']),
   birthMonth: z.number().int().min(1).max(12).nullable(),
+  birthDay: z.number().int().min(1).max(31).nullable(),
   /*
-   * ISO YYYY-MM-DD. Refused if it is in the future or absurdly old: a typo in
-   * a year is the single most common way a date field goes wrong, and a
-   * birthday job would then either never fire or fire for a 150-year-old.
+   * Optional on purpose: people decline to give a year far more readily than
+   * a day, and refusing the birthday because of it would lose the part the
+   * church actually uses. The bounds catch a mistyped year rather than
+   * judging anybody's age — 1900 and "not in the future".
    */
-  birthDate: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
-    z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a real date.')
-      .refine((v) => {
-        const time = Date.parse(`${v}T00:00:00Z`)
-        if (Number.isNaN(time)) return false
-        const year = Number(v.slice(0, 4))
-        return time <= Date.now() && year >= 1900
-      }, 'That date is in the future or impossibly long ago.')
-      .nullable(),
-  ),
+  birthYear: z.number().int().min(1900).max(new Date().getUTCFullYear()).nullable(),
   cellId: z.string().uuid().nullable(),
   /*
    * Plural, because ministries overlap — someone sings in the choir AND
@@ -377,10 +372,10 @@ const updateMemberInput = z.object({
   notes: z.string().trim().max(2000).nullable(),
 
   /*
-   * Employment and education. The follow-up fields are free text because the
-   * form's own examples are not a list anybody could finish, and they are
-   * cleared server-side to match the status rather than trusted from the
-   * client — see `clearFollowUps` below.
+   * Employment and education. The follow-up fields are free text because no
+   * list of trades or industries could be finished, and they are cleared
+   * server-side to match the status rather than trusted from the client —
+   * see `clearFollowUps` below.
    */
   employmentStatus: z.enum(EMPLOYMENT_STATUSES).nullable().default(null),
   educationLevel: z.enum(EDUCATION_LEVELS).nullable().default(null),
@@ -388,7 +383,46 @@ const updateMemberInput = z.object({
   industry: z.string().trim().max(120).nullable().default(null),
   businessType: z.string().trim().max(200).nullable().default(null),
   skills: z.string().trim().max(500).nullable().default(null),
+  otherStatus: z.string().trim().max(120).nullable().default(null),
 })
+
+/**
+ * Check a birthday is one a calendar can hold.
+ *
+ * A day with no month is refused: it cannot be reported on, cannot be greeted,
+ * and there is no way to guess which month was meant.
+ *
+ * A month with no day is allowed, because most of the roster is exactly that
+ * — imported records that were only ever asked for a month. Refusing it would
+ * make those members unsaveable for a reason that has nothing to do with the
+ * edit being made. They are not greeted, and the "birthdays still to collect"
+ * worklist exists to turn them into whole birthdays one person at a time.
+ *
+ * The year is dropped unless there is something to attach it to, and the
+ * day/month pair is checked against a real calendar so 31 February cannot be
+ * stored — it would be a birthday that never arrives.
+ */
+function normaliseBirthday(data: {
+  birthDay: number | null
+  birthMonth: number | null
+  birthYear: number | null
+}) {
+  const { birthDay, birthMonth } = data
+  if (birthMonth === null) {
+    if (birthDay !== null) {
+      throw new Error('A day of birth needs a month to go with it.')
+    }
+    return { birthDay: null, birthMonth: null, birthYear: null }
+  }
+  if (birthDay !== null) {
+    /* 29 February is allowed: it is a real birthday, and the job handles it. */
+    const daysInMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][birthMonth - 1] as number
+    if (birthDay > daysInMonth) {
+      throw new Error(`${MONTH_NAMES[birthMonth]} does not have ${birthDay} days.`)
+    }
+  }
+  return { birthDay, birthMonth, birthYear: data.birthYear }
+}
 
 /**
  * Keep the branch fields consistent with the status, server-side.
@@ -407,6 +441,7 @@ function clearFollowUps<
     industry: string | null
     businessType: string | null
     skills: string | null
+    otherStatus: string | null
   },
 >(data: T) {
   const keep = followUpFor(data.employmentStatus)
@@ -417,6 +452,7 @@ function clearFollowUps<
     industry: keep.job ? data.industry : null,
     businessType: keep.business ? data.businessType : null,
     skills: keep.skills ? data.skills : null,
+    otherStatus: keep.other ? data.otherStatus : null,
   }
 }
 
@@ -454,7 +490,7 @@ export const updateMember = createServerFn({ method: 'POST' })
      * failure that would make a birthday list quietly wrong — the month report
      * covers all ~910 people and the date covers only those collected since.
      */
-    const birthMonth = data.birthDate ? Number(data.birthDate.slice(5, 7)) : data.birthMonth
+    const birthday = normaliseBirthday(data)
 
     if (data.cellId) {
       const cell = await db.query.groups.findFirst({ where: eq(groups.id, data.cellId) })
@@ -469,8 +505,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         maritalStatus: data.maritalStatus,
         membershipStage: data.membershipStage,
         status: data.status,
-        birthMonth,
-        birthDate: data.birthDate,
+        ...birthday,
         primaryCellId: data.cellId,
         phoneE164,
         email,
@@ -495,7 +530,8 @@ export const updateMember = createServerFn({ method: 'POST' })
         membershipStage: existing.membershipStage,
         status: existing.status,
         birthMonth: existing.birthMonth,
-        birthDate: existing.birthDate,
+        birthDay: existing.birthDay,
+        birthYear: existing.birthYear,
         primaryCellId: existing.primaryCellId,
         phoneE164: existing.phoneE164,
         email: existing.email,
@@ -505,6 +541,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         industry: existing.industry,
         businessType: existing.businessType,
         skills: existing.skills,
+        otherStatus: existing.otherStatus,
         residentialAddress: existing.residentialAddress,
       },
       after: {
@@ -513,8 +550,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         maritalStatus: data.maritalStatus,
         membershipStage: data.membershipStage,
         status: data.status,
-        birthMonth,
-        birthDate: data.birthDate,
+        ...birthday,
         primaryCellId: data.cellId,
         ministryIds: appliedMinistries,
         phoneE164,
@@ -572,8 +608,7 @@ export const createMember = createServerFn({ method: 'POST' })
         maritalStatus: data.maritalStatus,
         membershipStage: data.membershipStage,
         status: data.status,
-        birthMonth: data.birthDate ? Number(data.birthDate.slice(5, 7)) : data.birthMonth,
-        birthDate: data.birthDate,
+        ...normaliseBirthday(data),
         primaryCellId: cellId,
         phoneE164,
         email: data.email?.toLowerCase() ?? null,

@@ -26,6 +26,7 @@ import {
   ghanaToday,
   onRoll,
   runBirthdayGreetings,
+  hasBirthday,
 } from '@/lib/server/birthday-job'
 import { requirePermission } from '@/lib/server/middleware'
 import { readSetting, writeSetting } from '@/lib/server/settings'
@@ -103,7 +104,7 @@ export const fetchBirthdayAutomation = createServerFn({ method: 'GET' })
           })
           .from(members)
           .leftJoin(groups, eq(groups.id, members.primaryCellId))
-          .where(and(onRoll, isNotNull(members.birthDate), birthdayMatches(on))),
+          .where(and(onRoll, hasBirthday, birthdayMatches(on))),
         db
           .select({ memberId: birthdayGreetings.memberId })
           .from(birthdayGreetings)
@@ -123,7 +124,7 @@ export const fetchBirthdayAutomation = createServerFn({ method: 'GET' })
         db
           .select({ value: sql<number>`count(*)::int` })
           .from(members)
-          .where(and(onRoll, isNotNull(members.birthDate))),
+          .where(and(onRoll, hasBirthday)),
       ])
 
     const greeted = new Set(greetedRows.map((g) => g.memberId))
