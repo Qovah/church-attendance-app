@@ -1,5 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { members, roles, user as userTable, userRoles } from '@/db/schema'
@@ -268,6 +268,57 @@ export const createUser = createServerFn({ method: 'POST' })
     }
   })
 
+/**
+ * Refuse to leave a protected role with nobody holding it.
+ *
+ * An unbreakable role that nobody holds locks everyone out just as
+ * thoroughly as a deleted one, so this is the check that actually closes the
+ * hole. It covers both ways somebody ends up the last one standing: having
+ * the role taken off them, and being deactivated.
+ *
+ * Counted **per role** rather than across all protected roles together. If a
+ * second protected role is ever added, each needs its own holder — treating
+ * them as one pool would let the last holder of one be removed because
+ * somebody else holds the other.
+ *
+ * `excludeUserId` is the person being changed: they are about to stop
+ * counting, so they are left out of the tally. Deactivated accounts do not
+ * count either, since a banned user resolves to no access at all.
+ */
+async function assertProtectedRolesKeepAHolder(
+  excludeUserId: string,
+  roleIds?: readonly string[],
+): Promise<void> {
+  const atRisk = await db
+    .select({ id: roles.id, name: roles.name })
+    .from(roles)
+    .where(
+      roleIds && roleIds.length > 0
+        ? and(eq(roles.isProtected, true), inArray(roles.id, [...roleIds]))
+        : eq(roles.isProtected, true),
+    )
+
+  for (const role of atRisk) {
+    const [remaining] = await db
+      .select({ value: sql<number>`count(*)::int` })
+      .from(userRoles)
+      .innerJoin(userTable, eq(userTable.id, userRoles.userId))
+      .where(
+        and(
+          eq(userRoles.roleId, role.id),
+          ne(userRoles.userId, excludeUserId),
+          eq(userTable.banned, false),
+        ),
+      )
+
+    if ((remaining?.value ?? 0) === 0) {
+      throw new Error(
+        `Somebody has to keep the ${role.name} role. Give it to another active account first, then come back to this one.`,
+      )
+    }
+  }
+}
+
 const setRolesInput = z.object({
   userId: z.string().min(1),
   /** The complete set after the change, not a delta. */
@@ -298,7 +349,12 @@ export const setUserRoles = createServerFn({ method: 'POST' })
     const wanted =
       data.roleIds.length > 0
         ? await db
-            .select({ id: roles.id, slug: roles.slug, name: roles.name })
+            .select({
+              id: roles.id,
+              slug: roles.slug,
+              name: roles.name,
+              isProtected: roles.isProtected,
+            })
             .from(roles)
             .where(inArray(roles.id, data.roleIds))
         : []
@@ -307,10 +363,30 @@ export const setUserRoles = createServerFn({ method: 'POST' })
     }
 
     const before = await db
-      .select({ slug: roles.slug })
+      .select({ slug: roles.slug, isProtected: roles.isProtected })
       .from(userRoles)
       .innerJoin(roles, eq(roles.id, userRoles.roleId))
       .where(eq(userRoles.userId, data.userId))
+
+    /* Only when they are actually losing it — reassigning everything else is fine. */
+    /* Only the protected roles they are actually losing. */
+    const losing = before.filter((r) => r.isProtected && !wanted.some((w) => w.slug === r.slug))
+    if (losing.length > 0) {
+      await assertProtectedRolesKeepAHolder(
+        data.userId,
+        (
+          await db
+            .select({ id: roles.id })
+            .from(roles)
+            .where(
+              inArray(
+                roles.slug,
+                losing.map((r) => r.slug),
+              ),
+            )
+        ).map((r) => r.id),
+      )
+    }
 
     await db.transaction(async (tx) => {
       await tx.delete(userRoles).where(eq(userRoles.userId, data.userId))
@@ -361,6 +437,7 @@ export const setUserBanned = createServerFn({ method: 'POST' })
     if (data.userId === context.user.id) {
       throw new Error('You cannot deactivate your own account.')
     }
+    if (data.banned) await assertProtectedRolesKeepAHolder(data.userId)
 
     const target = await db.query.user.findFirst({ where: eq(userTable.id, data.userId) })
     if (!target) throw new Error('That user no longer exists.')

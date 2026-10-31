@@ -175,11 +175,23 @@ Notes that follow:
   can grant themselves anything, including on a role they already hold. That
   is inherent to letting administrators define roles, so the roles screen says
   so next to the checkbox rather than pretending otherwise.
-- Nothing is protected, by explicit choice. An administrator can remove their
-  own access and the app will then correctly refuse to let them restore it.
-  Recovery is `pnpm tsx scripts/grant-role.ts --phone … --restore-admin`,
-  which needs database credentials — the right bar for that operation. The
-  screen warns about this before it happens.
+- **Reversed the same day: there is now one protected role.** Nothing being
+  protected was the original choice, and seeing a screen full of deletable
+  roles changed Nana's mind. A _separate_ role — `superuser`, "System
+  Administrator" — rather than a lock on Administrator, so day-to-day admin
+  stays tunable without touching the safety net. It:
+  - **always carries every permission**, resolved at request time rather than
+    read from `role_permissions`, so a permission added in a later release is
+    included the moment it exists;
+  - **cannot be edited or deleted** through the app;
+  - **cannot be left with nobody holding it** — enforced per role, and
+    deactivating the last holder is refused too, since a banned account
+    resolves to no access and would leave the door shut just as firmly.
+    Granted by migration 0016 to everyone who held Administrator, because a
+    protected role nobody holds protects nothing.
+- `pnpm tsx scripts/grant-role.ts --phone … --restore-admin` still exists and
+  now restores the protected role. It should never be needed, which is the
+  point of keeping it.
 - A permission is a **plain string**, not a foreign key. The set is defined by
   the code that enforces it, not by rows an administrator can add, so a grant
   naming a permission the code no longer has is ignored rather than dangling.

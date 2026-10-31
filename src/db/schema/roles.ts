@@ -54,6 +54,21 @@ export const roles = pgTable(
      */
     isSeeded: boolean('is_seeded').notNull().default(false),
 
+    /**
+     * The one role the app refuses to break.
+     *
+     * A protected role cannot be edited, cannot be deleted, and cannot be
+     * left with nobody holding it. It also always carries EVERY permission in
+     * the catalogue — resolved at request time rather than read from
+     * `role_permissions` — so a permission added in a later release is
+     * included automatically and no row can drift out of sync.
+     *
+     * Exactly one such role is expected. Nothing enforces "only one", because
+     * a second one would be harmless: two unbreakable superusers lock nobody
+     * out.
+     */
+    isProtected: boolean('is_protected').notNull().default(false),
+
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

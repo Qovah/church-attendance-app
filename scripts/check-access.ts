@@ -19,7 +19,15 @@ import { eq, like } from 'drizzle-orm'
 import { toJSON } from 'seroval'
 import { db, pool } from '../src/db'
 import { assignRoleBySlug } from './harness-roles'
-import { appSettings, auditLog, members, user as userTable, verification } from '../src/db/schema'
+import {
+  appSettings,
+  auditLog,
+  members,
+  roles,
+  user as userTable,
+  userRoles,
+  verification,
+} from '../src/db/schema'
 import { auth, syntheticEmailForPhone } from '../src/lib/auth'
 import { DELIVERY_DEFAULT, DELIVERY_SETTING_KEY } from '../src/lib/delivery'
 
@@ -323,6 +331,70 @@ async function main() {
 
   const twice = await call('grantMemberAccess', { memberId: memberWithBoth.id, channel: null })
   check('granting twice is refused', !twice.ok, 'a second login was created for one member')
+
+  /* --- the protected role --------------------------------------------- */
+  const superuser = await db.query.roles.findFirst({ where: eq(roles.slug, 'superuser') })
+  check('a protected role exists', Boolean(superuser?.isProtected))
+
+  if (superuser) {
+    const edit = await call(
+      'updateRole',
+      {
+        id: superuser.id,
+        name: 'Hijacked',
+        description: null,
+        permissions: ['members.read'],
+      },
+      'roles',
+    )
+    check('the protected role cannot be edited', !edit.ok, 'it was edited')
+
+    const drop = await call('deleteRole', { id: superuser.id }, 'roles')
+    check('the protected role cannot be deleted', !drop.ok, 'it was deleted')
+
+    /*
+     * The check that actually closes the hole: an unbreakable role nobody
+     * holds locks everyone out exactly as thoroughly as a deleted one.
+     */
+    /*
+     * The last-holder guard, tested on a protected role of the harness's own
+     * making. The real one is held by real administrators, and a test must
+     * not take their access away to prove a point.
+     */
+    const [temp] = await db
+      .insert(roles)
+      .values({
+        slug: `${MEMBER_PREFIX}-protected`,
+        name: 'ZZ Check Protected',
+        isProtected: true,
+      })
+      .returning({ id: roles.id })
+    const admin = await db.query.user.findFirst({
+      where: eq(userTable.email, syntheticEmailForPhone(ADMIN_PHONE)),
+    })
+    if (temp && admin) {
+      await db.insert(userRoles).values({ userId: admin.id, roleId: temp.id })
+
+      const strip = await call('setUserRoles', { userId: admin.id, roleIds: [] }, 'users')
+      check(
+        'the last holder of a protected role cannot have it taken away',
+        !strip.ok,
+        'the only holder was stripped of it',
+      )
+
+      const ban = await call('setUserBanned', { userId: admin.id, banned: true }, 'users')
+      check('and the last holder cannot be deactivated', !ban.ok, 'the only holder was deactivated')
+
+      const stillHeld = await db
+        .select({ userId: userRoles.userId })
+        .from(userRoles)
+        .where(eq(userRoles.roleId, temp.id))
+      check('so the protected role still has its holder', stillHeld.length === 1)
+
+      await db.delete(userRoles).where(eq(userRoles.roleId, temp.id))
+      await db.delete(roles).where(eq(roles.id, temp.id))
+    }
+  }
 
   /* --- the capability gate -------------------------------------------- */
   await signIn(ADMIN_PHONE, 'group_leader', 'ZZ Check Access Admin')

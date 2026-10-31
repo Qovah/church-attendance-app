@@ -40,7 +40,9 @@ async function listEverything(): Promise<void> {
       .from(roles)
       .where(eq(roles.id, r.id))
       .limit(1)
-    console.info(`  ${r.slug.padEnd(16)} ${r.name.padEnd(24)} permissions=${String(perms)}`)
+    console.info(
+      `  ${r.slug.padEnd(16)} ${r.name.padEnd(24)} ${r.isProtected ? 'PROTECTED' : `permissions=${String(perms)}`}`,
+    )
   }
 
   const users = await db
@@ -89,18 +91,25 @@ async function main(): Promise<void> {
   let slug = arg('role')
 
   if (has('restore-admin')) {
-    slug = 'admin'
-    const existing = await db.query.roles.findFirst({ where: eq(roles.slug, 'admin') })
+    /*
+     * Restores the PROTECTED role, which is the one that matters: it always
+     * carries every permission, cannot be edited or deleted through the app,
+     * and cannot be left with nobody holding it. The flag name is kept as
+     * --restore-admin because that is what somebody locked out will type.
+     */
+    slug = 'superuser'
+    const existing = await db.query.roles.findFirst({ where: eq(roles.slug, 'superuser') })
     const roleId =
       existing?.id ??
       (
         await db
           .insert(roles)
           .values({
-            slug: 'admin',
-            name: 'Administrator',
+            slug: 'superuser',
+            name: 'System Administrator',
             description: 'Restored from the command line.',
             isSeeded: true,
+            isProtected: true,
           })
           .returning({ id: roles.id })
       )[0]?.id

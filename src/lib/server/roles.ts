@@ -27,6 +27,8 @@ export type RoleSummary = {
   name: string
   description: string | null
   isSeeded: boolean
+  /** Locked: cannot be edited, deleted, or left with nobody holding it. */
+  isProtected: boolean
   permissions: Permission[]
   /** How many logins hold it — what makes deleting one a decision. */
   holders: number
@@ -42,6 +44,7 @@ export const fetchRoles = createServerFn({ method: 'GET' })
         name: roles.name,
         description: roles.description,
         isSeeded: roles.isSeeded,
+        isProtected: roles.isProtected,
         holders: db.$count(userRoles, eq(userRoles.roleId, roles.id)),
       })
       .from(roles)
@@ -66,7 +69,9 @@ export const fetchRoles = createServerFn({ method: 'GET' })
       name: r.name,
       description: r.description,
       isSeeded: r.isSeeded,
-      permissions: byRole.get(r.id) ?? [],
+      isProtected: r.isProtected,
+      /* A protected role is every permission by definition, not by its rows. */
+      permissions: r.isProtected ? [...PERMISSIONS] : (byRole.get(r.id) ?? []),
       holders: Number(r.holders),
     }))
   })
@@ -140,6 +145,11 @@ export const updateRole = createServerFn({ method: 'POST' })
   .handler(async ({ data, context }) => {
     const existing = await db.query.roles.findFirst({ where: eq(roles.id, data.id) })
     if (!existing) throw new Error('That role no longer exists.')
+    if (existing.isProtected) {
+      throw new Error(
+        `${existing.name} cannot be changed. It exists so that there is always one account able to put things right, which only works if nobody can edit it — including you.`,
+      )
+    }
 
     const before = (
       await db
@@ -194,6 +204,9 @@ export const deleteRole = createServerFn({ method: 'POST' })
   .handler(async ({ data, context }) => {
     const existing = await db.query.roles.findFirst({ where: eq(roles.id, data.id) })
     if (!existing) throw new Error('That role no longer exists.')
+    if (existing.isProtected) {
+      throw new Error(`${existing.name} cannot be deleted. It is the app's way back in.`)
+    }
 
     const [holders] = await db
       .select({ value: sql<number>`count(*)::int` })
