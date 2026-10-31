@@ -37,7 +37,8 @@ cp .env.example .env            # then set BETTER_AUTH_SECRET:
 pnpm db:migrate                 # create the tables
 pnpm db:seed                    # service types, "Unassigned" cell, settings
 
-# Import the membership spreadsheet (one-time; --reset re-imports in dev)
+# Import the membership spreadsheet (--reset re-imports in dev)
+# Also available in the app: Members → Import, for anyone with "Run an import".
 pnpm import:members -- --file "/path/to/GHLC Membership sheet.xlsx"
 
 # Create the first administrator — self-signup is disabled by design
@@ -131,6 +132,7 @@ will be. Find signal and carry on.
 | `pnpm db:generate` / `db:migrate` / `db:studio` | Drizzle schema workflow                          |
 | `pnpm db:seed`                                  | Idempotent seed                                  |
 | `pnpm import:members`                           | Spreadsheet import + duplicate detection         |
+| `pnpm check:imports`                            | Import guard rails over real HTTP                |
 | `pnpm tsx scripts/check-merge.ts`               | Asserts merge invariants, then rolls back        |
 | `pnpm tsx scripts/check-phone.ts`               | Phone parser against real source values          |
 | `pnpm check:groups`                             | Group CRUD guard rails over real HTTP            |

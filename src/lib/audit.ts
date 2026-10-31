@@ -39,6 +39,8 @@ export const AUDIT_ENTITY_TYPES = [
   'birthday_run',
   /* A role, now that roles are editable data rather than code. */
   'role',
+  /* One run of the spreadsheet import, keyed by its batch. */
+  'import_batch',
 ] as const
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]
@@ -56,6 +58,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   setting: 'Setting',
   birthday_run: 'Birthday messages',
   role: 'Role',
+  import_batch: 'Spreadsheet import',
 }
 
 export const AUDIT_ACTIONS = [
@@ -125,6 +128,8 @@ export const AUDIT_ACTIONS = [
   'role.created',
   'role.updated',
   'role.deleted',
+
+  'import.ran',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
@@ -195,6 +200,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'role.created': 'Role created',
   'role.updated': 'Role permissions changed',
   'role.deleted': 'Role deleted',
+  'import.ran': 'Spreadsheet imported',
 }
 
 export function auditActionLabel(action: string): string {
