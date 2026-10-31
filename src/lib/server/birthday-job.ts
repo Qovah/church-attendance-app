@@ -28,7 +28,7 @@
  * a provider timeout — where the text may well have arrived — into a second
  * text. Failures are visible and re-sent by hand.
  */
-import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import { db } from '@/db'
 import { birthdayGreetings, members } from '@/db/schema'
 import { getSmsProvider, renderTemplate, smsProviderStatus } from '@/lib/sms'
@@ -108,14 +108,21 @@ function isLeapYear(year: number): boolean {
  */
 export function birthdayMatches(isoDate: string) {
   const year = Number(isoDate.slice(0, 4))
-  const monthDay = isoDate.slice(5)
+  const month = Number(isoDate.slice(5, 7))
+  const day = Number(isoDate.slice(8, 10))
 
-  const sameDay = sql`to_char(${members.birthDate}, 'MM-DD') = ${monthDay}`
-  if (monthDay === '02-28' && !isLeapYear(year)) {
-    return sql`(${sameDay} or to_char(${members.birthDate}, 'MM-DD') = '02-29')`
+  const sameDay = and(eq(members.birthMonth, month), eq(members.birthDay, day))
+  if (month === 2 && day === 28 && !isLeapYear(year)) {
+    return or(sameDay, and(eq(members.birthMonth, 2), eq(members.birthDay, 29)))
   }
   return sameDay
 }
+
+/**
+ * Whether we know a birthday at all. Both halves are required — the server
+ * never stores one without the other, and a month alone cannot be greeted.
+ */
+export const hasBirthday = and(isNotNull(members.birthMonth), isNotNull(members.birthDay))
 
 /** Active, not merged, not deceased — the same roster every other count uses. */
 export const onRoll = and(
@@ -205,7 +212,7 @@ export async function runBirthdayGreetings(options: RunOptions): Promise<Birthda
         phoneE164: members.phoneE164,
       })
       .from(members)
-      .where(and(onRoll, isNotNull(members.birthDate), birthdayMatches(on))),
+      .where(and(onRoll, hasBirthday, birthdayMatches(on))),
   ])
 
   /* Already greeted this year — the idempotency read, before any sending. */

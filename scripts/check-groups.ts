@@ -520,7 +520,8 @@ async function main() {
       membershipStage: 'member',
       status: 'active',
       birthMonth: null,
-      birthDate: null,
+      birthDay: null,
+      birthYear: null,
       cellId: null,
       phone: null,
       email: null,
@@ -574,6 +575,57 @@ async function main() {
         'a cell was written into group_members via the ministry field',
       )
     }
+
+    /*
+     * The birthday. A day and a month are one fact; the year is a separate,
+     * optional one. Enforced server-side because the form is not the only
+     * caller — every server function is a publicly POST-able endpoint.
+     */
+    const noYear = await call(
+      'updateMember',
+      { ...base, ministryIds: [], birthMonth: 3, birthDay: 14, birthYear: null },
+      'members',
+    )
+    check('a birthday saves without a year', noYear.ok, noYear.ok ? '' : noYear.error)
+    const bdayRow = await db.query.members.findFirst({ where: eq(members.id, subject.id) })
+    check(
+      'and the day and month are both stored',
+      bdayRow?.birthMonth === 3 && bdayRow?.birthDay === 14 && bdayRow?.birthYear === null,
+      `got ${String(bdayRow?.birthDay)}/${String(bdayRow?.birthMonth)}/${String(bdayRow?.birthYear)}`,
+    )
+
+    const dayOnly = await call(
+      'updateMember',
+      { ...base, ministryIds: [], birthMonth: null, birthDay: 14, birthYear: null },
+      'members',
+    )
+    check('a day with no month is refused', !dayOnly.ok, 'a day was stored with no month')
+
+    const impossible = await call(
+      'updateMember',
+      { ...base, ministryIds: [], birthMonth: 2, birthDay: 31, birthYear: null },
+      'members',
+    )
+    check('31 February is refused', !impossible.ok, 'a birthday that never arrives was stored')
+
+    const leap = await call(
+      'updateMember',
+      { ...base, ministryIds: [], birthMonth: 2, birthDay: 29, birthYear: null },
+      'members',
+    )
+    check('29 February is accepted', leap.ok, leap.ok ? '' : leap.error)
+
+    /* The legacy shape: ~994 imported members have a month and no day. */
+    const monthOnly = await call(
+      'updateMember',
+      { ...base, ministryIds: [], birthMonth: 7, birthDay: null, birthYear: null },
+      'members',
+    )
+    check(
+      'a month with no day still saves, so imported members stay editable',
+      monthOnly.ok,
+      monthOnly.ok ? '' : monthOnly.error,
+    )
 
     /*
      * The employment branch. The form hides what does not apply, but every

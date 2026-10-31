@@ -84,8 +84,8 @@ function BirthdayAutomationPage() {
       <header className="mt-4">
         <h1 className="font-display text-3xl font-light">Birthday messages</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          One text, on the day, to anybody whose exact date of birth we have. Nobody is ever texted
-          twice for the same year, even if the job runs twice.
+          One text, on the day, to anybody whose birthday we know the day of. A month on its own is
+          not enough. Nobody is ever texted twice for the same year, even if the job runs twice.
         </p>
       </header>
 
@@ -212,8 +212,8 @@ function BirthdayAutomationPage() {
         {data.today.length === 0 ? (
           <p className="mt-3 flex items-center gap-3 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
             <CakeSlice className="size-4 shrink-0 text-accent" />
-            Nobody with a recorded date of birth has a birthday today. {data.withDate} active{' '}
-            {data.withDate === 1 ? 'member has' : 'members have'} an exact date so far —{' '}
+            Nobody has a birthday today. {data.withDate} active{' '}
+            {data.withDate === 1 ? 'member has' : 'members have'} a day and month recorded so far —{' '}
             <Link to="/reports/missing-birthdays" className="underline underline-offset-4">
               collect more
             </Link>

@@ -70,9 +70,28 @@ export const members = pgTable(
 
     gender: genderEnum('gender'),
 
-    /** 1-12. All the legacy data has — the Google Form never asked for a date. */
+    /**
+     * A birthday is a day and a month. The year is a separate, optional fact.
+     *
+     * Three integers rather than a `date`, because a date cannot express the
+     * common case: people will give the day they were born on and decline the
+     * year, and a record of "14 March, year not given" has to be storable. It
+     * is also what every consumer actually wants — the birthday job, the
+     * monthly report and the segment builder all ask month-and-day questions
+     * and none of them has ever needed a year.
+     *
+     * Both `birthDay` and `birthMonth` are present or both are absent; the
+     * server enforces that. `birthYear` is only meaningful alongside them.
+     */
     birthMonth: integer('birth_month'),
-    /** Captured for new registrations only. Age is uncomputable for imported members. */
+    birthDay: integer('birth_day'),
+    birthYear: integer('birth_year'),
+    /**
+     * Superseded by the three columns above, which the migration backfilled
+     * from it. Still here only so a deploy that lands before the migration
+     * does not read a dropped column; nothing writes it. Drop it once prod
+     * has been on the new columns for a release.
+     */
     birthDate: date('birth_date'),
 
     maritalStatus: maritalStatusEnum('marital_status'),

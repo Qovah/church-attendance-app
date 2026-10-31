@@ -19,7 +19,7 @@ import { DELIVERY_DESCRIPTIONS, DELIVERY_LABELS, type DeliveryChannel } from '@/
 import { educationLabel, employmentLabel } from '@/lib/employment'
 import { isRecordGone } from '@/lib/errors'
 import { formatPhoneForDisplay } from '@/lib/phone'
-import { formatServiceDate } from '@/lib/dates'
+import { formatBirthday, formatServiceDate } from '@/lib/dates'
 import { memberQueryOptions, membersQueryOptions } from '@/lib/queries/members'
 import { memberHistoryQueryOptions } from '@/lib/queries/reports'
 import { sessionQueryOptions } from '@/lib/queries/session'
@@ -82,7 +82,8 @@ function MemberDetailPage() {
     membershipStage: member.membershipStage as MemberFormValues['membershipStage'],
     status: member.status as MemberFormValues['status'],
     birthMonth: member.birthMonth,
-    birthDate: member.birthDate,
+    birthDay: member.birthDay,
+    birthYear: member.birthYear,
     cellId: member.cellId,
     ministryIds: member.ministries.map((m) => m.id),
     phone: member.phoneE164,
@@ -149,19 +150,17 @@ function MemberDetailPage() {
           />
           <Row label="Gender" value={member.gender} />
           <Row label="Marital status" value={member.maritalStatus} />
-          <Row
-            label="Date of birth"
-            value={member.birthDate ? formatServiceDate(member.birthDate) : null}
-          />
-          <Row
-            label="Birth month"
-            value={member.birthMonth ? (MONTHS[member.birthMonth - 1] ?? null) : null}
-          />
+          {/*
+           * One row, because it is one fact. A month on its own is still
+           * worth showing — it is what most of the roster has — but it reads
+           * as a half-answer rather than as a birthday, which it is.
+           */}
+          <Row label="Birthday" value={formatBirthday(member)} />
           {/*
            * The age bracket is shown exactly as it was reported and never
            * turned into an age: the brackets overlap between form versions,
            * and a bracket rots as the person ages. Kept visible but no longer
-           * collected — a date of birth answers the same question properly —
+           * collected — a birth year answers the same question properly —
            * so it is only here for the ~1,000 records that have one.
            */}
           <Row label="Age group (as reported)" value={member.ageGroupReported} />

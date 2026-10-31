@@ -49,6 +49,7 @@ type Person = {
   displayName: string
   gender: string | null
   birthMonth: number | null
+  birthDay: number | null
   maritalStatus: string | null
   ageGroupReported: string | null
   phoneE164: string | null
@@ -287,9 +288,14 @@ function PersonCard({
       differs: person.gender !== other.gender,
     },
     {
-      label: 'Birth month',
-      value: person.birthMonth ? (MONTHS[person.birthMonth] ?? null) : null,
-      differs: person.birthMonth !== other.birthMonth,
+      label: 'Birthday',
+      /*
+       * Shown with the day when there is one. Two records for the same person
+       * often differ by one having collected the day and the other not, and a
+       * month-only comparison hides exactly that difference.
+       */
+      value: birthdayText(person),
+      differs: birthdayText(person) !== birthdayText(other),
     },
     {
       label: 'Age group',
@@ -388,6 +394,17 @@ function PersonCard({
   )
 }
 
+/** "14 March", or just "March" where only the month was ever collected. */
+function birthdayText(person: {
+  birthMonth: number | null
+  birthDay: number | null
+}): string | null {
+  if (person.birthMonth === null) return null
+  const month = MONTHS[person.birthMonth - 1] ?? null
+  if (month === null) return null
+  return person.birthDay === null ? month : `${person.birthDay} ${month}`
+}
+
 function cap(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
 }
@@ -470,7 +487,7 @@ function ReviewDialog({
           })}
 
           <p className="rounded-lg border border-dashed p-3 text-xs leading-relaxed text-muted-foreground">
-            Gender, birth month, marital status and dates are not editable here. Where those differ,
+            Gender, birthday, marital status and dates are not editable here. Where those differ,
             keep the record that has them right — the other record&rsquo;s values are only copied in
             where this one has none.
           </p>

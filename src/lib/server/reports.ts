@@ -814,7 +814,7 @@ const missingBirthdaysInput = z
   .default({ cellId: null, page: 1 })
 
 /**
- * Who still has no date of birth on record.
+ * Who we know a birth month for but not the day.
  *
  * A worklist rather than a report: the output is a list of people to go and
  * ask, which is why it is filterable by cell — a leader can be handed their
@@ -847,7 +847,7 @@ export const fetchMissingBirthdays = createServerFn({ method: 'GET' })
       const onRoll = and(notMerged, eq(members.status, 'active'))
       const filtered = and(
         onRoll,
-        isNull(members.birthDate),
+        isNull(members.birthDay),
         ...(data.cellId ? [eq(members.primaryCellId, data.cellId)] : []),
       )
 
@@ -883,7 +883,7 @@ export const fetchMissingBirthdays = createServerFn({ method: 'GET' })
         db
           .select({ value: count() })
           .from(members)
-          .where(and(onRoll, isNotNull(members.birthDate))),
+          .where(and(onRoll, isNotNull(members.birthDay))),
 
         db.select({ value: count() }).from(members).where(onRoll),
 

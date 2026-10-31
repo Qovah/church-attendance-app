@@ -51,7 +51,7 @@ function MissingBirthdaysPage() {
       <header className="mt-4">
         <h1 className="font-display text-3xl font-light">Birthdays still to collect</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          {data.withDate} of {data.total} active members have an exact date of birth.{' '}
+          {data.withDate} of {data.total} active members have a day and month recorded.{' '}
           {missing === 1 ? 'One person does' : `${missing} do`} not, so a birthday message has
           nobody to reach. Add a date on the member&rsquo;s own page.
         </p>
@@ -78,8 +78,8 @@ function MissingBirthdaysPage() {
         <p className="mt-6 flex items-center gap-3 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
           <CakeSlice className="size-4 shrink-0 text-accent" />
           {search.cell
-            ? 'Everyone in this cell has a date of birth recorded.'
-            : 'Everyone active has a date of birth recorded.'}
+            ? 'Everyone in this cell has a full birthday recorded.'
+            : 'Everyone active has a full birthday recorded.'}
         </p>
       ) : (
         <>

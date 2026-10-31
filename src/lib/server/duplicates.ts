@@ -14,6 +14,7 @@ const memberSummary = {
   familyName: members.familyName,
   gender: members.gender,
   birthMonth: members.birthMonth,
+  birthDay: members.birthDay,
   maritalStatus: members.maritalStatus,
   ageGroupReported: members.ageGroupReported,
   phoneE164: members.phoneE164,
