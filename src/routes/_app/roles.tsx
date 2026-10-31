@@ -32,7 +32,14 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { PERMISSION_GROUPS, type Permission } from '@/lib/permission-catalog'
+import {
+  PERMISSION_GROUPS,
+  type Permission,
+  PERMISSION_LABELS,
+  isRequiredBy,
+  requiredBy,
+  withPrerequisites,
+} from '@/lib/permission-catalog'
 import { rolesQueryOptions } from '@/lib/queries/roles'
 import { sessionQueryOptions } from '@/lib/queries/session'
 import { createRole, deleteRole, updateRole } from '@/lib/server/roles'
@@ -242,6 +249,25 @@ function RolesPage() {
  * the page can tell two roles apart, and "Attendance, Members, Reports" does
  * that where a wall of `members.read.phone` does not.
  */
+/**
+ * Why a permission is ticked when nobody ticked it.
+ *
+ * Names the cause rather than saying "something else needs this", because an
+ * administrator who cannot see which tick did it has to hunt through ten
+ * groups to find out. Reads as a sentence either way round: one cause or
+ * several, "that one" or "those".
+ */
+function describeImplied(causes: Permission[]): string {
+  const names = causes.map((c) => `\u201C${PERMISSION_LABELS[c]}\u201D`)
+  const list =
+    names.length <= 1
+      ? (names[0] ?? 'another permission')
+      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return names.length <= 1
+    ? `Turned on automatically — ${list} cannot work without it. Untick that one to remove this.`
+    : `Turned on automatically — ${list} cannot work without it. Untick those to remove this.`
+}
+
 function PermissionSummary({ permissions }: { permissions: Permission[] }) {
   const held = new Set(permissions)
   const touched = PERMISSION_GROUPS.filter((g) => g.permissions.some((p) => held.has(p.id)))
@@ -284,19 +310,40 @@ function RoleDialog({
 }) {
   const held = new Set(draft.permissions)
 
+  /*
+   * What is only here because something else needs it.
+   *
+   * Shown ticked and locked rather than hidden: an administrator should be
+   * able to see that "Mark people present" also lets this role see the list
+   * of gatherings, because that is a real thing the role can now do.
+   */
+  const chosen = draft.permissions.filter((p) => !isRequiredBy(p, draft.permissions))
+  /*
+   * Each included permission mapped to what pulled it in, so the note can
+   * name it. Built once per render rather than per checkbox — `requiredBy`
+   * walks the whole set, and there are 47 of them.
+   */
+  const impliedBy = new Map<Permission, Permission[]>(
+    draft.permissions
+      .map((p) => [p, requiredBy(p, draft.permissions)] as const)
+      .filter(([, causes]) => causes.length > 0)
+      .map(([p, causes]) => [p, [...causes]]),
+  )
+
+  /*
+   * Ticking pulls in prerequisites; unticking drops anything that was only
+   * being held up by what just went. Recomputing the closure from the
+   * remaining explicit choices does both, and cannot drift from the server,
+   * which runs the same function on save.
+   */
+  const apply = (explicit: Permission[]) =>
+    setDraft({ ...draft, permissions: withPrerequisites(explicit) })
+
   const toggle = (id: Permission, on: boolean) =>
-    setDraft({
-      ...draft,
-      permissions: on ? [...draft.permissions, id] : draft.permissions.filter((p) => p !== id),
-    })
+    apply(on ? [...chosen, id] : chosen.filter((p) => p !== id))
 
   const toggleGroup = (ids: Permission[], on: boolean) =>
-    setDraft({
-      ...draft,
-      permissions: on
-        ? [...new Set([...draft.permissions, ...ids])]
-        : draft.permissions.filter((p) => !ids.includes(p)),
-    })
+    apply(on ? [...new Set([...chosen, ...ids])] : chosen.filter((p) => !ids.includes(p)))
 
   return (
     <Dialog open onOpenChange={(open) => !open && setDraft(null)}>
@@ -362,11 +409,18 @@ function RoleDialog({
                         type="checkbox"
                         className="mt-1"
                         checked={held.has(permission.id)}
+                        disabled={impliedBy.has(permission.id)}
                         onChange={(e) => toggle(permission.id, e.target.checked)}
                       />
                       <span className="min-w-0">
                         <span>{permission.label}</span>
-                        {permission.description ? (
+                        {/* Muted, not primary: primary is red here, and this
+                            is an explanation rather than a problem. */}
+                        {impliedBy.has(permission.id) ? (
+                          <span className="mt-0.5 block text-xs text-muted-foreground italic">
+                            {describeImplied(impliedBy.get(permission.id) ?? [])}
+                          </span>
+                        ) : permission.description ? (
                           <span className="mt-0.5 block text-xs text-muted-foreground">
                             {permission.description}
                           </span>

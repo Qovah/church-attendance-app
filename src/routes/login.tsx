@@ -2,7 +2,7 @@
 // sign somebody in. Focusing the first field is what makes it usable
 // one-handed, and a screen-reader user lands on a labelled input.
 import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Logo } from '@/components/brand'
@@ -45,6 +45,7 @@ function authMessage(error: { code?: string; message?: string }, fallback: strin
 
 function LoginPage() {
   const router = useRouter()
+  const queryClient = useQueryClient()
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
 
@@ -75,6 +76,14 @@ function LoginPage() {
       if (error) throw new Error(authMessage(error, 'Could not sign you in.'))
     },
     onSuccess: async () => {
+      /*
+       * Drop whatever the last session left behind before any loader runs.
+       * The session query is cached for 60s, so without this the app shell
+       * greets the new arrival with the previous user's name, menu and
+       * permissions until that window expires — and then fails on whichever
+       * page they are already looking at.
+       */
+      queryClient.clear()
       await router.invalidate()
       /*
        * Always to the dashboard. The forced password change is enforced by the

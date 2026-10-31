@@ -546,3 +546,135 @@ export const SEEDED_ROLES: {
     ],
   },
 ]
+
+/* ------------------------------------------------------------------ */
+/* What a permission cannot work without                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Permissions each permission needs in order to actually function.
+ *
+ * Every screen loads something before it can show anything, and that load is
+ * a server function with its own capability check. "Mark people present"
+ * without `services.read` is a menu entry that opens an error page: the
+ * person was given the thing they were meant to do, and nothing they need to
+ * do it with.
+ *
+ * So these are not a hierarchy or a convenience — they are the difference
+ * between a permission working and a permission looking like it works. They
+ * are applied when a role is saved (see `withPrerequisites`), on the server
+ * as well as in the editor, because a role saved any other way would have the
+ * same hole.
+ *
+ * Only genuine needs belong here. Granting more than was asked for is its own
+ * failure on a roster of real people, so `members.read.phone` and
+ * `members.read.address` are deliberately absent from every entry: the roll
+ * is legible without contact details, and about a third of it are minors.
+ */
+export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
+  /* Writing anything first means seeing it. */
+  'members.create': ['members.read'],
+  'members.update': ['members.read'],
+  'members.delete': ['members.read'],
+  'groups.create': ['groups.read'],
+  'groups.update': ['groups.read'],
+  'groups.delete': ['groups.read'],
+  'service_types.create': ['service_types.read'],
+  'service_types.update': ['service_types.read'],
+  'service_types.delete': ['service_types.read'],
+  /*
+   * Not `service_types.read`: opening a gathering does need to know the kinds
+   * of gathering, but `fetchServices` already returns them. That permission
+   * is the admin Services screen, and a cell leader opening Sunday's roll has
+   * no business editing what services the church holds.
+   */
+  'services.create': ['services.read'],
+  'services.update': ['services.read'],
+  'services.delete': ['services.read'],
+  'segments.create': ['segments.read'],
+  'segments.update': ['segments.read'],
+  'segments.delete': ['segments.read'],
+  'roles.create': ['roles.read'],
+  'roles.update': ['roles.read'],
+  'roles.delete': ['roles.read'],
+  'settings.update': ['settings.read'],
+  'imports.create': ['imports.read'],
+
+  /*
+   * The attendance screen lists the gatherings to mark against and the people
+   * to tick off. Without both it is an error page.
+   */
+  'attendance.read': ['services.read', 'members.read'],
+  'attendance.create': ['attendance.read', 'services.read', 'members.read'],
+  'attendance.update': ['attendance.read', 'services.read', 'members.read'],
+  'attendance.delete': ['attendance.read', 'services.read', 'members.read'],
+  'attendance.approve': ['attendance.read', 'services.read', 'members.read'],
+
+  /* The duplicate queue compares two member records side by side. */
+  'duplicates.read': ['members.read'],
+  'duplicates.resolve': ['duplicates.read', 'members.read'],
+
+  /* Drafting a text means choosing who it goes to. */
+  'sms.create': ['sms.read', 'members.read'],
+  'sms.send': ['sms.read', 'members.read'],
+
+  /* Reports are built from attendance against the roll. */
+  'reports.export': ['reports.read'],
+
+  /*
+   * The Users screen loads the roles to assign and the password-delivery
+   * setting in the same breath as the list of logins.
+   */
+  'users.read': ['roles.read', 'settings.read'],
+  'users.create': ['users.read', 'roles.read', 'settings.read', 'members.read'],
+  'users.update': ['users.read', 'roles.read', 'settings.read'],
+  'users.delete': ['users.read', 'roles.read', 'settings.read'],
+}
+
+/**
+ * Close a set of permissions over what each one needs.
+ *
+ * Transitive and order-independent: asking for `users.create` pulls in
+ * `users.read`, which pulls in `roles.read` and `settings.read`. Loops cannot
+ * hang it — anything already added is never expanded twice.
+ */
+export function withPrerequisites(chosen: Iterable<Permission>): Permission[] {
+  const out = new Set<Permission>()
+  const queue = [...chosen]
+  while (queue.length > 0) {
+    const next = queue.pop() as Permission
+    if (out.has(next)) continue
+    out.add(next)
+    for (const needed of PERMISSION_REQUIRES[next] ?? []) {
+      if (!out.has(needed)) queue.push(needed)
+    }
+  }
+  /* Catalogue order, so a saved role reads the same as the editor. */
+  return PERMISSIONS.filter((p) => out.has(p))
+}
+
+/**
+ * Which of these permissions are the reason this one is switched on.
+ *
+ * Used by the roles editor to say *what* pulled a permission in, by name.
+ * "Included because something else needs it" leaves an administrator hunting
+ * through ten groups for the tick that did it; naming it ends the hunt.
+ *
+ * Transitive, so `settings.read` is reported as required by `users.create`
+ * even though only `users.read` names it directly. Empty when nothing else
+ * requires it, which is how the editor tells a deliberate choice from a
+ * consequence.
+ */
+export function requiredBy(permission: Permission, among: Iterable<Permission>): Permission[] {
+  const causes: Permission[] = []
+  for (const other of among) {
+    if (other === permission) continue
+    if (withPrerequisites([other]).includes(permission)) causes.push(other)
+  }
+  return causes
+}
+
+/** Whether anything else in the set is holding this permission up. */
+export function isRequiredBy(permission: Permission, among: Iterable<Permission>): boolean {
+  return requiredBy(permission, among).length > 0
+}

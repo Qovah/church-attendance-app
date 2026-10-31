@@ -6,6 +6,7 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { Suspense } from 'react'
 import {
   BarChart3,
@@ -89,7 +90,20 @@ type NavItem = {
   label: string
   short: string
   icon: typeof LayoutDashboard
-  permission: Permission
+  /**
+   * Everything the destination needs in order to open — not the one
+   * permission that names it.
+   *
+   * A page loads before it shows anything, and each of those loads
+   * re-authorises on its own. Gating the menu on a single permission put
+   * people in front of screens that then failed: "Mark people present"
+   * without `services.read` is a link to an error page, and the person has
+   * no way to tell that from a bug.
+   *
+   * Every permission here is one a loader on that route actually requires,
+   * so the rule is simply: if the menu offers it, it opens.
+   */
+  permissions: Permission[]
 }
 
 const NAV: NavItem[] = [
@@ -98,7 +112,7 @@ const NAV: NavItem[] = [
     label: 'Dashboard',
     short: 'Home',
     icon: LayoutDashboard,
-    permission: 'reports.read',
+    permissions: ['reports.read', 'members.read'],
   },
   {
     to: '/attendance',
@@ -108,70 +122,70 @@ const NAV: NavItem[] = [
        costs more than the space it saves. */
     short: 'Attendance',
     icon: ClipboardCheck,
-    permission: 'attendance.create',
+    permissions: ['attendance.read', 'services.read', 'members.read'],
   },
   {
     to: '/members',
     label: 'Members',
     short: 'Members',
     icon: Users,
-    permission: 'members.read',
+    permissions: ['members.read'],
   },
   {
     to: '/reports',
     label: 'Reports',
     short: 'Reports',
     icon: BarChart3,
-    permission: 'reports.read',
+    permissions: ['reports.read', 'services.read', 'members.read'],
   },
   {
     to: '/groups',
     label: 'Cells & Ministries',
     short: 'Groups',
     icon: Network,
-    permission: 'groups.update',
+    permissions: ['groups.read'],
   },
   {
     to: '/sms',
     label: 'SMS',
     short: 'SMS',
     icon: MessageSquare,
-    permission: 'sms.create',
+    permissions: ['sms.read'],
   },
   {
     to: '/duplicates',
     label: 'Duplicates',
     short: 'Duplicates',
     icon: GitMerge,
-    permission: 'members.update',
+    permissions: ['duplicates.read', 'members.read'],
   },
   {
     to: '/services',
     label: 'Services',
     short: 'Services',
     icon: CalendarCog,
-    permission: 'services.create',
+    permissions: ['service_types.read'],
   },
   {
     to: '/roles',
     label: 'Roles',
     short: 'Roles',
     icon: KeyRound,
-    permission: 'roles.read',
+    permissions: ['roles.read'],
   },
   {
     to: '/users',
     label: 'Users',
     short: 'Users',
     icon: CircleUserRound,
-    permission: 'users.update',
+    permissions: ['users.read', 'roles.read', 'settings.read'],
   },
   {
     to: '/audit',
     label: 'Activity log',
     short: 'Log',
     icon: ScrollText,
-    permission: 'audit.read',
+    permissions: ['audit.read'],
   },
 ]
 
@@ -212,12 +226,13 @@ function usePageTitle(): string {
 function AppLayout() {
   const { session } = Route.useLoaderData()
   const router = useRouter()
+  const queryClient = useQueryClient()
 
   const pageTitle = usePageTitle()
 
-  const allowed = NAV.filter((item) =>
-    (session.permissions as Permission[]).includes(item.permission),
-  )
+  const held = new Set(session.permissions as Permission[])
+  /* Every one, not any — see NavItem.permissions. */
+  const allowed = NAV.filter((item) => item.permissions.every((p) => held.has(p)))
 
   /*
    * The bottom bar divides the width between its items, so it degrades
@@ -235,6 +250,20 @@ function AppLayout() {
 
   const signOut = async () => {
     await authClient.signOut()
+    /*
+     * Empty the cache, not just the router.
+     *
+     * `router.invalidate()` re-runs loaders, but those loaders read through
+     * React Query — and the session is cached for 60s, so the next person to
+     * sign in on this device was handed the previous one's session: their
+     * name in the corner, their permissions in the menu, and every page they
+     * had opened still in memory. On a shared office machine that is one
+     * person seeing another's roster.
+     *
+     * `clear()` rather than invalidating the session alone, because every
+     * other cached query belongs to whoever has just left.
+     */
+    queryClient.clear()
     await router.invalidate()
     router.navigate({ to: '/login' })
   }

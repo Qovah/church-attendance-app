@@ -17,7 +17,7 @@ import { asc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { rolePermissions, roles, userRoles } from '@/db/schema'
-import { PERMISSIONS, type Permission } from '@/lib/permission-catalog'
+import { PERMISSIONS, type Permission, withPrerequisites } from '@/lib/permission-catalog'
 import { recordAudit } from '@/lib/server/audit'
 import { requirePermission } from '@/lib/server/middleware'
 
@@ -120,10 +120,17 @@ export const createRole = createServerFn({ method: 'POST' })
         .returning({ id: roles.id })
       if (!row) throw new Error('Could not create that role.')
 
-      if (data.permissions.length > 0) {
+      /*
+       * Closed over prerequisites here, not only in the editor. A role saved
+       * by any other caller would otherwise grant a permission that cannot
+       * function — which does not fail as "not allowed", it fails as an error
+       * page on a screen the person was told they could use.
+       */
+      const granted = withPrerequisites(data.permissions)
+      if (granted.length > 0) {
         await tx
           .insert(rolePermissions)
-          .values(data.permissions.map((permission) => ({ roleId: row.id, permission })))
+          .values(granted.map((permission) => ({ roleId: row.id, permission })))
       }
       return row
     })
@@ -133,7 +140,7 @@ export const createRole = createServerFn({ method: 'POST' })
       action: 'role.created',
       entityType: 'role',
       entityId: created.id,
-      after: { name: data.name, permissions: data.permissions },
+      after: { name: data.name, permissions: withPrerequisites(data.permissions) },
     })
 
     return { ok: true as const, id: created.id }
@@ -174,10 +181,11 @@ export const updateRole = createServerFn({ method: 'POST' })
        * interleave into a combination neither of them chose.
        */
       await tx.delete(rolePermissions).where(eq(rolePermissions.roleId, data.id))
-      if (data.permissions.length > 0) {
+      const granted = withPrerequisites(data.permissions)
+      if (granted.length > 0) {
         await tx
           .insert(rolePermissions)
-          .values(data.permissions.map((permission) => ({ roleId: data.id, permission })))
+          .values(granted.map((permission) => ({ roleId: data.id, permission })))
       }
     })
 
@@ -192,7 +200,7 @@ export const updateRole = createServerFn({ method: 'POST' })
       entityType: 'role',
       entityId: data.id,
       before: { name: existing.name, permissions: before.toSorted() },
-      after: { name: data.name, permissions: [...data.permissions].toSorted() },
+      after: { name: data.name, permissions: withPrerequisites(data.permissions).toSorted() },
     })
 
     return { ok: true as const }
