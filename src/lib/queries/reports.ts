@@ -53,7 +53,7 @@ export const birthdaysQueryOptions = (month: number | null) => ({
   queryFn: () => fetchBirthdays({ data: { month } }),
 })
 
-export const missingBirthdaysQueryOptions = (cellId: string | null) => ({
-  queryKey: ['report', 'missing-birthdays', cellId] as const,
-  queryFn: () => fetchMissingBirthdays({ data: { cellId } }),
+export const missingBirthdaysQueryOptions = (cellId: string | null, page = 1) => ({
+  queryKey: ['report', 'missing-birthdays', cellId, page] as const,
+  queryFn: () => fetchMissingBirthdays({ data: { cellId, page } }),
 })

@@ -11,14 +11,17 @@
  */
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
-import { CakeSlice, ChevronLeft } from 'lucide-react'
+import { CakeSlice, ChevronLeft, ChevronRight } from 'lucide-react'
 import { z } from 'zod'
 import { MONTHS } from '@/components/member-form'
 import { Button } from '@/components/ui/button'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { missingBirthdaysQueryOptions } from '@/lib/queries/reports'
 
-const searchSchema = z.object({ cell: z.string().uuid().optional() })
+const searchSchema = z.object({
+  cell: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).optional(),
+})
 
 export const Route = createFileRoute('/_app/reports/missing-birthdays')({
   validateSearch: searchSchema,
@@ -30,7 +33,9 @@ export const Route = createFileRoute('/_app/reports/missing-birthdays')({
 function MissingBirthdaysPage() {
   const search = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
-  const { data } = useSuspenseQuery(missingBirthdaysQueryOptions(search.cell ?? null))
+  const page = search.page ?? 1
+  const { data } = useSuspenseQuery(missingBirthdaysQueryOptions(search.cell ?? null, page))
+  const lastPage = Math.max(1, Math.ceil(data.matching / data.pageSize))
 
   const missing = data.total - data.withDate
 
@@ -105,6 +110,45 @@ function MissingBirthdaysPage() {
               </li>
             ))}
           </ul>
+
+          {lastPage > 1 ? (
+            <nav
+              aria-label="Pages"
+              className="mt-4 flex items-center justify-between gap-3 text-sm"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() =>
+                  navigate({
+                    search: { ...(search.cell ? { cell: search.cell } : {}), page: page - 1 },
+                  })
+                }
+              >
+                <ChevronLeft className="size-4" />
+                Previous
+              </Button>
+
+              <span className="text-xs text-muted-foreground tabular-nums">
+                Page {page} of {lastPage}
+              </span>
+
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= lastPage}
+                onClick={() =>
+                  navigate({
+                    search: { ...(search.cell ? { cell: search.cell } : {}), page: page + 1 },
+                  })
+                }
+              >
+                Next
+                <ChevronRight className="size-4" />
+              </Button>
+            </nav>
+          ) : null}
         </>
       )}
     </div>
