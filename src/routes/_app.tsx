@@ -1,4 +1,11 @@
-import { Link, Outlet, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
+import {
+  Link,
+  Outlet,
+  createFileRoute,
+  redirect,
+  useRouter,
+  useRouterState,
+} from '@tanstack/react-router'
 import { Suspense } from 'react'
 import {
   BarChart3,
@@ -168,9 +175,45 @@ const NAV: NavItem[] = [
   },
 ]
 
+/**
+ * Pages the mobile header needs a name for that are not nav destinations.
+ *
+ * Everything else comes from NAV by longest-prefix match, so a sub-page like
+ * /reports/birthdays shows "Reports" — the section it belongs to. The page's
+ * own heading says which report it is, and repeating that in the bar would
+ * push it to two lines on a 375px screen for no new information.
+ */
+const EXTRA_TITLES: Record<string, string> = {
+  '/change-password': 'Your password',
+}
+
+/**
+ * What to call the page the user is currently on.
+ *
+ * Longest prefix wins so `/members/$memberId` resolves to Members rather than
+ * to whichever shorter path happens to match first. Falls back to the app's
+ * own name: this started as an attendance app, but it is becoming the
+ * church's management system, so a header that always says "Attendance" is
+ * wrong everywhere except one section.
+ */
+function usePageTitle(): string {
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+
+  const extra = Object.entries(EXTRA_TITLES).find(([path]) => pathname.startsWith(path))
+  if (extra) return extra[1]
+
+  const match = NAV.filter((item) => pathname.startsWith(item.to)).toSorted(
+    (a, b) => b.to.length - a.to.length,
+  )[0]
+
+  return match?.label ?? 'GHLC'
+}
+
 function AppLayout() {
   const { session } = Route.useLoaderData()
   const router = useRouter()
+
+  const pageTitle = usePageTitle()
 
   const allowed = NAV.filter((item) =>
     (session.permissions as Permission[]).includes(item.permission),
@@ -273,7 +316,12 @@ function AppLayout() {
       <div className="flex min-h-dvh flex-col">
         {/* Mobile top bar */}
         <header className="flex items-center justify-between border-b border-border bg-card px-5 py-3.5 lg:hidden">
-          <p className="font-display text-xl font-light">Attendance</p>
+          {/*
+           * The page, not the app. `truncate` because "Cells & Ministries"
+           * is wider than a narrow phone once the account button has taken
+           * its corner.
+           */}
+          <p className="min-w-0 truncate font-display text-xl font-light">{pageTitle}</p>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" aria-label="Account">
