@@ -67,6 +67,22 @@ That requires shell and database access, which is the only authorisation it can
 meaningfully check. It flags the account so the holder must still choose their
 own password, and signs out any existing sessions.
 
+For an empty database whose migrations are already applied (including after a
+full data reset), scaffold the first System Administrator instead:
+
+```bash
+DATABASE_URL="$PRODUCTION_DATABASE_URL" pnpm tsx scripts/scaffold.ts \
+  --name "Your Name" --phone 0244123456
+```
+
+Set `PRODUCTION_DATABASE_URL` securely to the intended database first; without
+an explicit override scripts use the local `.env`. `BETTER_AUTH_SECRET` must
+also be set (the local `.env` supplies it when running locally). The script
+restores the built-in roles and Unassigned cell, prints a generated password
+once, and requires a password change on first sign-in. It refuses a database
+that already has logins. After a full reset, create the gathering types under
+Services before opening the first gathering.
+
 ### Services
 
 The kinds of gathering you take attendance for are **data, not code** — set

@@ -209,12 +209,14 @@
    *   setting that costs real money and reaches real phones, so it is pinned
    *   in both places rather than defaulted in one.
    *
-   * CAVEAT worth knowing: secrets are not per-preview, so a preview sees the
-   * production DATABASE_URL. src/db/index.ts prefers the Hyperdrive binding
-   * and only falls back to that secret, so in practice previews use the
-   * preview branch — but if Hyperdrive resolution ever failed, a preview would
-   * quietly land on the production database instead of failing loudly. If that
-   * matters more than uptime later, make the fallback conditional.
+   * Preview secrets are SEPARATE from production secrets. BETTER_AUTH_SECRET
+   * must be configured on the Preview base config (for future builds) and on
+   * any existing preview deployment. Without it auth.ts throws at import and
+   * every dynamic route returns 500. Use `wrangler preview base-config secret
+   * put BETTER_AUTH_SECRET` and `wrangler preview secret put
+   * BETTER_AUTH_SECRET --name <branch>`; use a separate preview-only value.
+   * Do not copy the production DATABASE_URL into previews: their database is
+   * the preview Hyperdrive binding below.
    *
    * - BETTER_AUTH_URL is left to the preview's own origin at runtime. A
    *   preview gets a generated hostname that cannot be known here, and
