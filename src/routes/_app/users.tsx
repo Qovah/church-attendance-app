@@ -1,9 +1,9 @@
 // oxlint-disable jsx-a11y/no-autofocus -- Focusing the first field of a dialog
 // the user deliberately opened is expected behaviour, and keeps "Add a person"
 // to a single tap before typing.
-import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { Send, ShieldCheck, UserPlus } from 'lucide-react'
+import { RefreshCw, Send, ShieldCheck, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -27,10 +27,17 @@ import {
 } from '@/lib/delivery'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { MIN_PASSWORD_LENGTH } from '@/lib/passwords'
+import { MemberCombobox } from '@/components/member-combobox'
+import { generateTemporaryPassword } from '@/lib/passwords'
 import { rolesQueryOptions } from '@/lib/queries/roles'
-import { deliverySettingQueryOptions, usersQueryOptions } from '@/lib/queries/users'
+import {
+  deliverySettingQueryOptions,
+  grantableMembersQueryOptions,
+  usersQueryOptions,
+} from '@/lib/queries/users'
 import {
   createUser,
+  grantMemberAccess,
   resetUserPassword,
   setDeliverySetting,
   setUserBanned,
@@ -271,6 +278,19 @@ function DeliverySetting() {
   )
 }
 
+/**
+ * Add a person, two ways.
+ *
+ * Almost everybody who needs a login is already a member — a cell leader, the
+ * secretary — so searching the roll is the common path and comes first.
+ * Typing a name and number by hand creates a member record that duplicates
+ * one already on the roll, which is how the duplicate queue fills up.
+ *
+ * The two tabs are genuinely different operations, not one form with a
+ * toggle: the member path links the login to the existing record and lets the
+ * app deliver the password the way the church configured, while the manual
+ * path creates a standalone account whose password is read out on the spot.
+ */
 function NewUserDialog({
   onCreated,
   roles,
@@ -279,10 +299,32 @@ function NewUserDialog({
   roles: { id: string; name: string; description: string | null }[]
 }) {
   const [open, setOpen] = useState(false)
+  const [tab, setTab] = useState<'member' | 'manual'>('member')
+  const [memberId, setMemberId] = useState<string | null>(null)
+  const [granted, setGranted] = useState<{ name: string; password: string | null } | null>(null)
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [roleIds, setRoleIds] = useState<string[]>([])
   const [password, setPassword] = useState('')
+
+  const { data: grantable } = useQuery({
+    ...grantableMembersQueryOptions,
+    /* Only fetched once the dialog is open: ~900 rows nobody has asked for. */
+    enabled: open,
+  })
+
+  const chosen = grantable?.find((m) => m.id === memberId)
+
+  const grant = useMutation({
+    mutationFn: () => grantMemberAccess({ data: { memberId: memberId as string, roleIds } }),
+    onSuccess: async (result) => {
+      setGranted({ name: result.name, password: result.password })
+      setMemberId(null)
+      setRoleIds([])
+      await onCreated()
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
 
   const create = useMutation({
     mutationFn: () => createUser({ data: { name, phone, roleIds, password } }),
@@ -301,127 +343,264 @@ function NewUserDialog({
   })
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        /*
+         * Closing clears the one-time password panel too. It is the only
+         * place that password exists, so leaving it on screen for the next
+         * person to open the dialog is a credential left lying about.
+         */
+        if (!next) {
+          setGranted(null)
+          setMemberId(null)
+        }
+      }}
+    >
       <DialogTrigger asChild>
         <Button className="h-11">
           <UserPlus className="size-4" />
           Add a person
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            create.mutate()
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle className="font-display text-2xl font-light">Add a person</DialogTitle>
-            <DialogDescription>
-              They will sign in with this phone number and the password you set below. Make sure the
-              number is the one they actually use.
-            </DialogDescription>
-          </DialogHeader>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="font-display text-2xl font-light">Add a person</DialogTitle>
+          <DialogDescription>
+            {tab === 'member'
+              ? 'Find them on the roll. Their login is linked to that record, so you are never typing a name the app already knows.'
+              : 'For somebody who is not on the roll at all. This creates an account only — no member record.'}
+          </DialogDescription>
+        </DialogHeader>
 
-          <div className="mt-6 space-y-5">
-            <div className="space-y-2">
-              <Label htmlFor="new-name">Full name</Label>
-              <Input
-                id="new-name"
-                required
-                autoFocus
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Grace Tetteh"
-                className="h-12"
-              />
-            </div>
+        {/* Two operations, not one form with a switch. */}
+        <div className="mt-4 flex gap-1 rounded-lg bg-muted p-1">
+          {(['member', 'manual'] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                tab === key ? 'bg-card shadow-sm' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {key === 'member' ? 'From the roll' : 'Someone new'}
+            </button>
+          ))}
+        </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="new-phone">Phone number</Label>
-              <Input
-                id="new-phone"
-                required
-                type="tel"
-                inputMode="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="024 123 4567"
-                className="h-12 tabular-nums"
-              />
-            </div>
-
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">Roles</legend>
-              <div className="space-y-1.5">
-                {roles.map((r) => (
-                  <label
-                    key={r.id}
-                    aria-label={r.name}
-                    className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 text-sm has-checked:border-primary has-checked:bg-primary/5"
-                  >
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      checked={roleIds.includes(r.id)}
-                      onChange={(e) =>
-                        setRoleIds((prev) =>
-                          e.target.checked ? [...prev, r.id] : prev.filter((id) => id !== r.id),
-                        )
-                      }
-                    />
-                    <span className="min-w-0">
-                      <span className="font-medium">{r.name}</span>
-                      {r.description ? (
-                        <span className="mt-0.5 block text-xs text-muted-foreground">
-                          {r.description}
-                        </span>
-                      ) : null}
-                    </span>
-                  </label>
-                ))}
-              </div>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Permissions from every role they hold are combined. Without at least one, the
-                account can sign in and do nothing.
+        {granted ? (
+          <div className="mt-4 space-y-3 rounded-xl border bg-card p-4">
+            <p className="text-sm font-medium">{granted.name} can now sign in.</p>
+            {granted.password ? (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Read this out now — it is not saved anywhere and cannot be shown again.
+                </p>
+                <p className="rounded-lg border bg-muted/50 px-4 py-3 text-center font-mono text-lg tracking-wide select-all">
+                  {granted.password}
+                </p>
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Their password was sent to them. It is not shown here.
               </p>
-            </fieldset>
-
-            <div className="space-y-2">
-              <Label htmlFor="new-password">Temporary password</Label>
-              <Input
-                id="new-password"
-                required
-                /*
-                 * Deliberately not type="password". You are about to read this
-                 * aloud or type it into WhatsApp, so hiding it from the person
-                 * choosing it only invites a typo that locks somebody out —
-                 * and it is a throwaway credential by design.
-                 */
-                autoComplete="off"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="at least 10 characters"
-                className="h-12"
-              />
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Read this out to them. They will have to choose their own password the first time
-                they sign in, so it stops working straight away.
-              </p>
-            </div>
+            )}
+            <Button variant="outline" className="w-full" onClick={() => setGranted(null)}>
+              Add somebody else
+            </Button>
           </div>
+        ) : tab === 'member' ? (
+          <div className="mt-5 space-y-5">
+            <div className="space-y-2">
+              <Label htmlFor="grant-member">Who</Label>
+              <MemberCombobox
+                id="grant-member"
+                value={memberId}
+                onChange={setMemberId}
+                options={(grantable ?? []).map((m) => ({
+                  id: m.id,
+                  name: m.name,
+                  cellName: m.cellName,
+                  membershipStage: m.membershipStage,
+                }))}
+                emptyLabel="Search the roll…"
+              />
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Only members without a login are listed.
+                {chosen && !chosen.hasPhone && !chosen.hasEmail
+                  ? ' This one has no phone number and no email, so they have nothing to sign in with — add one to their record first.'
+                  : ''}
+              </p>
+            </div>
 
-          <DialogFooter className="mt-7">
-            <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={create.isPending}>
-              {create.isPending ? 'Adding…' : 'Add person'}
-            </Button>
-          </DialogFooter>
-        </form>
+            <RoleChecklist roles={roles} roleIds={roleIds} setRoleIds={setRoleIds} />
+
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Their first password is generated and sent the way you set on this screen, or shown
+              once here if it cannot be sent.
+            </p>
+
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={
+                  grant.isPending ||
+                  !memberId ||
+                  roleIds.length === 0 ||
+                  Boolean(chosen && !chosen.hasPhone && !chosen.hasEmail)
+                }
+                onClick={() => grant.mutate()}
+              >
+                {grant.isPending ? 'Giving access…' : 'Give access'}
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              create.mutate()
+            }}
+          >
+            <div className="mt-5 space-y-5">
+              <div className="space-y-2">
+                <Label htmlFor="new-name">Full name</Label>
+                <Input
+                  id="new-name"
+                  required
+                  autoFocus
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Grace Tetteh"
+                  className="h-12"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="new-phone">Phone number</Label>
+                <Input
+                  id="new-phone"
+                  required
+                  type="tel"
+                  inputMode="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="024 123 4567"
+                  className="h-12 tabular-nums"
+                />
+              </div>
+
+              <RoleChecklist roles={roles} roleIds={roleIds} setRoleIds={setRoleIds} />
+
+              <div className="space-y-2">
+                <Label htmlFor="new-password">Temporary password</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="new-password"
+                    required
+                    /*
+                     * Deliberately not type="password". You are about to read this
+                     * aloud or type it into WhatsApp, so hiding it from the person
+                     * choosing it only invites a typo that locks somebody out —
+                     * and it is a throwaway credential by design.
+                     */
+                    autoComplete="off"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="at least 10 characters"
+                    className="h-12 flex-1"
+                  />
+                  {/*
+                   * One tap beats inventing one. An administrator making up
+                   * passwords on the spot picks a weak one and then reuses it
+                   * across people, which is the whole reason this button exists.
+                   */}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-12 shrink-0"
+                    onClick={() => setPassword(generateTemporaryPassword())}
+                  >
+                    <RefreshCw className="size-4" />
+                    Generate
+                  </Button>
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Read this out to them. They will have to choose their own password the first time
+                  they sign in, so it stops working straight away.
+                </p>
+              </div>
+            </div>
+
+            <DialogFooter className="mt-7">
+              <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={create.isPending}>
+                {create.isPending ? 'Adding…' : 'Add person'}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * The roles to give somebody, as checkboxes.
+ *
+ * Shared by both tabs of the dialog because the question is identical whether
+ * the person came off the roll or was typed in from scratch, and two copies of
+ * it drifted apart the first time this screen changed.
+ */
+function RoleChecklist({
+  roles,
+  roleIds,
+  setRoleIds,
+}: {
+  roles: { id: string; name: string; description: string | null }[]
+  roleIds: string[]
+  setRoleIds: React.Dispatch<React.SetStateAction<string[]>>
+}) {
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">Roles</legend>
+      <div className="space-y-1.5">
+        {roles.map((r) => (
+          <label
+            key={r.id}
+            aria-label={r.name}
+            className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 text-sm has-checked:border-primary has-checked:bg-primary/5"
+          >
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={roleIds.includes(r.id)}
+              onChange={(e) =>
+                setRoleIds((prev) =>
+                  e.target.checked ? [...prev, r.id] : prev.filter((id) => id !== r.id),
+                )
+              }
+            />
+            <span className="min-w-0">
+              <span className="font-medium">{r.name}</span>
+              {r.description ? (
+                <span className="mt-0.5 block text-xs text-muted-foreground">{r.description}</span>
+              ) : null}
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Permissions from every role they hold are combined. Without at least one, the account can
+        sign in and do nothing.
+      </p>
+    </fieldset>
   )
 }
 

@@ -2,9 +2,9 @@ import { createServerFn } from '@tanstack/react-start'
 import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { members, roles, user as userTable, userRoles } from '@/db/schema'
+import { groups, members, roles, user as userTable, userRoles } from '@/db/schema'
 import { auth, syntheticEmailForPhone } from '@/lib/auth'
-import { MIN_PASSWORD_LENGTH } from '@/lib/passwords'
+import { MIN_PASSWORD_LENGTH, generateTemporaryPassword } from '@/lib/passwords'
 import { parseGhanaPhone } from '@/lib/phone'
 import {
   DELIVERY_CHANNELS,
@@ -154,23 +154,6 @@ async function provisionUser(input: {
   }
 
   return { id: created.id, phoneE164, email: accountEmail }
-}
-
-/**
- * A first password nobody chose and nobody needs to remember.
- *
- * Read aloud or sent by SMS and then replaced on first sign-in, so it is built
- * to survive being spoken: no characters that sound or look alike (0/O, 1/l/I)
- * and grouped in fours. `crypto.getRandomValues`, not `Math.random`, because
- * this is a credential — and the groups are generated, never a fixed stem, so
- * two accounts created in the same minute do not get related passwords.
- */
-function generatePassword(): string {
-  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789'
-  const bytes = new Uint32Array(12)
-  crypto.getRandomValues(bytes)
-  const chars = [...bytes].map((n) => alphabet[n % alphabet.length])
-  return `${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}-${chars.slice(8, 12).join('')}`
 }
 
 export const fetchUsers = createServerFn({ method: 'GET' })
@@ -566,6 +549,45 @@ export const changeOwnPassword = createServerFn({ method: 'POST' })
     return { ok: true as const }
   })
 
+/**
+ * Members who could be given a login.
+ *
+ * Only those without one: granting twice is refused anyway, so offering
+ * somebody who already has an account is offering a dead end. Carries whether
+ * they have a phone or an email, because one of the two is what they would
+ * sign in with — and about 70 members have neither, which the picker has to
+ * be able to say before somebody chooses one of them.
+ *
+ * The whole list, like the leader picker: ~900 names is one modest payload
+ * and instant local filtering beats a round trip per keystroke.
+ */
+export const fetchGrantableMembers = createServerFn({ method: 'GET' })
+  .middleware([requirePermission('users.create')])
+  .handler(async () => {
+    const rows = await db
+      .select({
+        id: members.id,
+        name: members.displayName,
+        cellName: groups.name,
+        membershipStage: members.membershipStage,
+        phoneE164: members.phoneE164,
+        email: members.email,
+      })
+      .from(members)
+      .leftJoin(groups, eq(groups.id, members.primaryCellId))
+      .where(and(isNull(members.mergedIntoId), isNull(members.userId)))
+      .orderBy(asc(members.displayName))
+
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      cellName: r.cellName,
+      membershipStage: r.membershipStage,
+      hasPhone: r.phoneE164 !== null,
+      hasEmail: r.email !== null,
+    }))
+  })
+
 const grantAccessInput = z.object({
   memberId: z.string().uuid(),
   /**
@@ -704,7 +726,7 @@ export const grantMemberAccess = createServerFn({ method: 'POST' })
       roleIds = [fallback.id]
     }
 
-    const password = generatePassword()
+    const password = generateTemporaryPassword()
     const created = await provisionUser({
       name: member.displayName,
       phone: member.phoneE164 ?? undefined,

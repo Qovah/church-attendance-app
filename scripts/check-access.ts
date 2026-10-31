@@ -242,6 +242,35 @@ async function main() {
     .returning({ id: members.id })
   if (!memberWithBoth || !memberWithNeither) throw new Error('Could not create test members.')
 
+  /*
+   * The picker behind the "From the roll" tab. It decides what an
+   * administrator is even offered, so getting it wrong is how somebody ends up
+   * granting a second login to a member who already has one.
+   */
+  const grantable = await callGet('fetchGrantableMembers', undefined)
+  check('the roll can be listed for granting', grantable.ok, grantable.ok ? '' : grantable.error)
+  /*
+   * Asserted on the wire text rather than a parsed array: the server-function
+   * response is TanStack's own serialisation (`{"t":2,"s":2}` for a boolean),
+   * and a check that hard-codes those tags would break on an upgrade for no
+   * reason. What matters is which members appear and that the two flags differ
+   * between somebody reachable and somebody not.
+   */
+  if (grantable.ok) {
+    const segmentFor = (id: string) => grantable.value.split(id)[1]?.slice(0, 220) ?? ''
+    check(
+      'a member with no login is offered',
+      grantable.value.includes(memberWithBoth.id) && grantable.value.includes(memberWithNeither.id),
+    )
+    const bothFlags = segmentFor(memberWithBoth.id)
+    const neitherFlags = segmentFor(memberWithNeither.id)
+    check(
+      'and the picker distinguishes who has something to sign in with',
+      bothFlags !== '' && neitherFlags !== '' && bothFlags.slice(-40) !== neitherFlags.slice(-40),
+      'both members serialised identically, so hasPhone/hasEmail are not being reported',
+    )
+  }
+
   const neither = await call('grantMemberAccess', {
     memberId: memberWithNeither.id,
     channel: null,
@@ -267,6 +296,13 @@ async function main() {
     'an unconfigured channel falls back to showing the password on screen',
     granted.ok && granted.value.includes('screen'),
     granted.ok ? granted.value.slice(0, 200) : granted.error,
+  )
+
+  const afterGrant = await callGet('fetchGrantableMembers', undefined)
+  check(
+    'and they drop off the picker once they have a login',
+    afterGrant.ok && !afterGrant.value.includes(memberWithBoth.id),
+    'a member who already has an account was still offered a second one',
   )
   check(
     'and it says WHY nothing was sent',
@@ -406,6 +442,12 @@ async function main() {
     'a cell leader cannot grant app access (needs user:manage)',
     !asLeader.ok,
     'a cell leader created a login',
+  )
+  const leaderList = await callGet('fetchGrantableMembers', undefined)
+  check(
+    'a cell leader cannot even list the roll for granting',
+    !leaderList.ok,
+    'a cell leader read the grantable list',
   )
   const leaderSetting = await call('setDeliverySetting', { channel: 'sms' })
   check('a cell leader cannot change the delivery default', !leaderSetting.ok)
