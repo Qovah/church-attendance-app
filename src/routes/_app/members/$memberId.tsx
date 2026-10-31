@@ -93,6 +93,7 @@ function MemberDetailPage() {
     industry: member.industry,
     businessType: member.businessType,
     skills: member.skills,
+    otherStatus: member.otherStatus,
     residentialAddress: member.residentialAddress,
     notes: member.notes,
   }
@@ -171,6 +172,7 @@ function MemberDetailPage() {
           <Row label="Industry" value={member.industry} />
           <Row label="Business or services" value={member.businessType} />
           <Row label="Skills" value={member.skills} />
+          <Row label="What they do" value={member.otherStatus} />
           {list.canSeeContacts ? (
             <Row
               label="Phone"

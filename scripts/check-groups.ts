@@ -576,6 +576,38 @@ async function main() {
     }
 
     /*
+     * The employment branch. The form hides what does not apply, but every
+     * server function is a publicly POST-able endpoint, so the clearing has
+     * to happen server-side — otherwise a record says "student" while
+     * carrying a job title nothing displays and nothing corrects.
+     */
+    const asOther = await call(
+      'updateMember',
+      { ...base, ministryIds: [], employmentStatus: 'other', otherStatus: 'Retired' },
+      'members',
+    )
+    check('"Other" can carry what it actually is', asOther.ok, asOther.ok ? '' : asOther.error)
+    const otherRow = await db.query.members.findFirst({ where: eq(members.id, subject.id) })
+    check(
+      'and that text is stored',
+      otherRow?.otherStatus === 'Retired',
+      `got ${String(otherRow?.otherStatus)}`,
+    )
+
+    const asStudent = await call(
+      'updateMember',
+      { ...base, ministryIds: [], employmentStatus: 'student', otherStatus: 'Retired' },
+      'members',
+    )
+    check('the status can be changed away from Other', asStudent.ok)
+    const studentRow = await db.query.members.findFirst({ where: eq(members.id, subject.id) })
+    check(
+      'and the Other text is cleared, not left stranded on a student',
+      studentRow?.otherStatus === null,
+      `got ${String(studentRow?.otherStatus)}`,
+    )
+
+    /*
      * No explicit cleanup of the subject's rows: deleting every
      * `group_members` row for this member would wipe real memberships the
      * moment the church starts using ministries. Dropping the test GROUPS in

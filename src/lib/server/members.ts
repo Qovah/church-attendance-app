@@ -176,6 +176,7 @@ export type MemberDetail = MemberListRow & {
   industry: string | null
   businessType: string | null
   skills: string | null
+  otherStatus: string | null
   givenName: string | null
   familyName: string | null
   whatsappE164: string | null
@@ -223,6 +224,7 @@ export const fetchMember = createServerFn({ method: 'GET' })
         industry: members.industry,
         businessType: members.businessType,
         skills: members.skills,
+        otherStatus: members.otherStatus,
         cellId: members.primaryCellId,
         cellName: groups.name,
         phoneE164: members.phoneE164,
@@ -377,10 +379,10 @@ const updateMemberInput = z.object({
   notes: z.string().trim().max(2000).nullable(),
 
   /*
-   * Employment and education. The follow-up fields are free text because the
-   * form's own examples are not a list anybody could finish, and they are
-   * cleared server-side to match the status rather than trusted from the
-   * client — see `clearFollowUps` below.
+   * Employment and education. The follow-up fields are free text because no
+   * list of trades or industries could be finished, and they are cleared
+   * server-side to match the status rather than trusted from the client —
+   * see `clearFollowUps` below.
    */
   employmentStatus: z.enum(EMPLOYMENT_STATUSES).nullable().default(null),
   educationLevel: z.enum(EDUCATION_LEVELS).nullable().default(null),
@@ -388,6 +390,7 @@ const updateMemberInput = z.object({
   industry: z.string().trim().max(120).nullable().default(null),
   businessType: z.string().trim().max(200).nullable().default(null),
   skills: z.string().trim().max(500).nullable().default(null),
+  otherStatus: z.string().trim().max(120).nullable().default(null),
 })
 
 /**
@@ -407,6 +410,7 @@ function clearFollowUps<
     industry: string | null
     businessType: string | null
     skills: string | null
+    otherStatus: string | null
   },
 >(data: T) {
   const keep = followUpFor(data.employmentStatus)
@@ -417,6 +421,7 @@ function clearFollowUps<
     industry: keep.job ? data.industry : null,
     businessType: keep.business ? data.businessType : null,
     skills: keep.skills ? data.skills : null,
+    otherStatus: keep.other ? data.otherStatus : null,
   }
 }
 
@@ -505,6 +510,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         industry: existing.industry,
         businessType: existing.businessType,
         skills: existing.skills,
+        otherStatus: existing.otherStatus,
         residentialAddress: existing.residentialAddress,
       },
       after: {

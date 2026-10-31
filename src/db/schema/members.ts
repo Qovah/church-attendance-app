@@ -78,18 +78,16 @@ export const members = pgTable(
     maritalStatus: maritalStatusEnum('marital_status'),
 
     /**
-     * Employment and education — the registration form's second section,
-     * which never made it into the app, so every one of these is empty for
-     * the ~1,000 imported records.
+     * Employment and education.
      *
-     * The three free-text fields are branch-specific in the form: a job title
+     * The free-text fields are branch-specific: a job title
      * and industry are asked of the employed, a business description of the
      * self-employed, and skills of the unemployed. They are kept as separate
      * columns rather than one "occupation" blob because they answer different
      * questions — "who works in healthcare" and "who can do plumbing" are
      * both things a church gets asked, and one merged field answers neither.
      *
-     * Free text, not enums: the form's own examples ("Construction, car
+     * Free text, not enums: industries and trades ("construction, car
      * repairs, sewing, fashion, civil engineering, banking") are not a list
      * anybody could finish, and a wrong-but-tidy dropdown would lose the
      * detail that makes the answer useful.
@@ -103,6 +101,11 @@ export const members = pgTable(
     businessType: text('business_type'),
     /** Unemployed: what they can do, and would like to work with. */
     skills: text('skills'),
+    /**
+     * Other: the status in their own words. "Other" on its own records that
+     * none of the five fit and nothing more, which is the same as not asking.
+     */
+    otherStatus: text('other_status'),
 
     /**
      * The age bracket as reported at signup, stored verbatim (e.g. '13 to 19').

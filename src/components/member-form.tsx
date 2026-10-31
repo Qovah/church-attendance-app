@@ -88,6 +88,7 @@ export type MemberFormValues = {
   industry: string | null
   businessType: string | null
   skills: string | null
+  otherStatus: string | null
   residentialAddress: string | null
   notes: string | null
 }
@@ -110,6 +111,7 @@ export const EMPTY_MEMBER: MemberFormValues = {
   industry: null,
   businessType: null,
   skills: null,
+  otherStatus: null,
   residentialAddress: null,
   notes: null,
 }
@@ -221,7 +223,7 @@ export function MemberForm({
           hint={
             values.birthDate
               ? 'Taken from the date of birth.'
-              : 'Month only — all the old records have. Fine on its own, but a birthday message needs the day.'
+              : 'Use this only when the exact day is unknown. A birthday message needs the day.'
           }
         >
           <Picker
@@ -338,7 +340,7 @@ export function MemberForm({
             <Field
               label="Email"
               htmlFor="email"
-              hint="Almost nobody has one on record. Only needed if they should get their sign-in details by email."
+              hint="Only needed if they should get their sign-in details by email."
             >
               <Input
                 id="email"
@@ -368,17 +370,15 @@ export function MemberForm({
       ) : null}
 
       {/*
-       * Employment and education, branching exactly as the old registration
-       * form did: one status, then the follow-up that status actually implies.
-       * Showing all four follow-ups at once would ask a student about their
-       * industry and an employee about the skills they would like to work
-       * with, which is how a form teaches people to ignore it.
+       * One status, then only the follow-up that status implies. The branching
+       * lives in `followUpFor` so the form, the detail page and the server all
+       * agree on what each status asks for.
        */}
       <div className="grid gap-5 sm:grid-cols-2">
         <Field
           label="Employment or academic status"
           htmlFor="employmentStatus"
-          hint="Empty for everyone imported — the old form asked, the app never stored it."
+          hint="What they do — this decides which follow-up question is asked."
         >
           <Picker
             id="employmentStatus"
@@ -400,6 +400,7 @@ export function MemberForm({
               }
               if (!keep.business) set('businessType', null)
               if (!keep.skills) set('skills', null)
+              if (!keep.other) set('otherStatus', null)
             }}
             placeholder="Not recorded"
             options={EMPLOYMENT_STATUSES.map((v) => ({
@@ -475,6 +476,22 @@ export function MemberForm({
               onChange={(e) => set('skills', e.target.value || null)}
               className="h-11"
               placeholder="What they can do"
+            />
+          </Field>
+        ) : null}
+
+        {followUpFor(values.employmentStatus).other ? (
+          <Field
+            label="What they do"
+            htmlFor="otherStatus"
+            hint="In their own words. Saving “Other” on its own records nothing."
+          >
+            <Input
+              id="otherStatus"
+              value={values.otherStatus ?? ''}
+              onChange={(e) => set('otherStatus', e.target.value || null)}
+              className="h-11"
+              placeholder="e.g. Retired, National Service"
             />
           </Field>
         ) : null}

@@ -54,24 +54,29 @@ export const EDUCATION_LEVEL_LABELS: Record<EducationLevel, string> = {
 }
 
 /**
- * Which follow-up the form asks, given a status.
+ * Which follow-up question a status implies.
  *
- * The branching is the form's, reproduced here so one place decides it: the
- * input form uses it to show fields, and the detail page uses it to decide
- * what is worth displaying. `other` deliberately has no follow-up — the form
- * asked nothing either.
+ * One place decides it: the form uses it to show fields, the detail page uses
+ * it to decide what is worth displaying, and the server uses it to clear what
+ * no longer applies. Asking all five at once would ask a student about their
+ * industry and an employee about the skills they would like to work with,
+ * which is how a form teaches people to ignore it.
+ *
+ * "Other" asks what it is, because "Other" on its own records nothing.
  */
 export function followUpFor(status: EmploymentStatus | null): {
   education: boolean
   job: boolean
   business: boolean
   skills: boolean
+  other: boolean
 } {
   return {
     education: status === 'student',
     job: status === 'employed',
     business: status === 'self_employed',
     skills: status === 'unemployed',
+    other: status === 'other',
   }
 }
 

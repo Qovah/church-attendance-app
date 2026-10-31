@@ -265,6 +265,7 @@ const FIELD_LABELS: Record<string, string> = {
   educationLevel: 'Level of education',
   jobTitle: 'Job title',
   businessType: 'Business or services',
+  otherStatus: 'What they do',
   residentialAddress: 'Home address',
   primaryCellId: 'Cell',
   cellId: 'Cell',
