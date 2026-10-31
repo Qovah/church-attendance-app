@@ -302,10 +302,15 @@ function NewUserDialog({
   const [tab, setTab] = useState<'member' | 'manual'>('member')
   const [memberId, setMemberId] = useState<string | null>(null)
   const [granted, setGranted] = useState<{ name: string; password: string | null } | null>(null)
+  /* Null means "use the saved default", which is the normal case. */
+  const [channel, setChannel] = useState<DeliveryChannel | null>(null)
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [roleIds, setRoleIds] = useState<string[]>([])
   const [password, setPassword] = useState('')
+
+  const { data: delivery } = useQuery(deliverySettingQueryOptions)
+  const deliveryDefault = delivery?.channel ?? null
 
   const { data: grantable } = useQuery({
     ...grantableMembersQueryOptions,
@@ -316,11 +321,13 @@ function NewUserDialog({
   const chosen = grantable?.find((m) => m.id === memberId)
 
   const grant = useMutation({
-    mutationFn: () => grantMemberAccess({ data: { memberId: memberId as string, roleIds } }),
+    mutationFn: () =>
+      grantMemberAccess({ data: { memberId: memberId as string, roleIds, channel } }),
     onSuccess: async (result) => {
       setGranted({ name: result.name, password: result.password })
       setMemberId(null)
       setRoleIds([])
+      setChannel(null)
       await onCreated()
     },
     onError: (e: Error) => toast.error(e.message),
@@ -437,10 +444,46 @@ function NewUserDialog({
 
             <RoleChecklist roles={roles} roleIds={roleIds} setRoleIds={setRoleIds} />
 
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Their first password is generated and sent the way you set on this screen, or shown
-              once here if it cannot be sent.
-            </p>
+            {/*
+             * The password itself is generated on the server and never typed
+             * here — this is the only decision left: send it, or read it out.
+             * "Show on screen" is not an edge case; with SMS in dry run and
+             * nobody on the roll holding an email, it is today's normal path.
+             */}
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Their first password</legend>
+              <div className="space-y-1.5">
+                <ChannelChoice
+                  checked={channel === null}
+                  onSelect={() => setChannel(null)}
+                  label="However this screen is set"
+                  description={
+                    deliveryDefault
+                      ? `Currently ${DELIVERY_LABELS[deliveryDefault].toLowerCase()}.`
+                      : 'Uses the saved default.'
+                  }
+                />
+                {DELIVERY_CHANNELS.map((c) => (
+                  <ChannelChoice
+                    key={c}
+                    checked={channel === c}
+                    onSelect={() => setChannel(c)}
+                    label={DELIVERY_LABELS[c]}
+                    description={DELIVERY_DESCRIPTIONS[c]}
+                    warning={
+                      (c === 'sms' && delivery && !delivery.smsConfigured) ||
+                      (c === 'email' && delivery && !delivery.emailConfigured)
+                        ? 'Not available yet, so the password will be shown to you here instead.'
+                        : null
+                    }
+                  />
+                ))}
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                It is generated for them, and they must choose their own the first time they sign
+                in.
+              </p>
+            </fieldset>
 
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
@@ -601,6 +644,44 @@ function RoleChecklist({
         sign in and do nothing.
       </p>
     </fieldset>
+  )
+}
+
+/**
+ * One way of getting the first password to the person.
+ *
+ * A radio rather than a select because there are four and each needs a line of
+ * explanation — "Text message" and "Email" both silently fall back to the
+ * other, and that is exactly the thing somebody needs told before they pick.
+ */
+function ChannelChoice({
+  checked,
+  onSelect,
+  label,
+  description,
+  warning,
+}: {
+  checked: boolean
+  onSelect: () => void
+  label: string
+  description: string
+  warning?: string | null
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 text-sm has-checked:border-primary has-checked:bg-primary/5">
+      <input
+        type="radio"
+        name="grant-delivery"
+        className="mt-1"
+        checked={checked}
+        onChange={onSelect}
+      />
+      <span className="min-w-0">
+        <span className="font-medium">{label}</span>
+        <span className="mt-0.5 block text-xs text-muted-foreground">{description}</span>
+        {warning ? <span className="mt-1 block text-xs text-destructive">{warning}</span> : null}
+      </span>
+    </label>
   )
 }
 
