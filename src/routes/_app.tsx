@@ -8,21 +8,7 @@ import {
 } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { Suspense } from 'react'
-import {
-  BarChart3,
-  CalendarCog,
-  CircleUserRound,
-  ClipboardCheck,
-  GitMerge,
-  LayoutDashboard,
-  KeyRound,
-  LogOut,
-  MessageSquare,
-  MoreHorizontal,
-  Network,
-  ScrollText,
-  Users,
-} from 'lucide-react'
+import { CircleUserRound, KeyRound, LogOut, MoreHorizontal } from 'lucide-react'
 import { Mark } from '@/components/brand'
 import { RoutePending } from '@/components/route-states'
 import { Button } from '@/components/ui/button'
@@ -35,11 +21,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { authClient } from '@/lib/auth-client'
-import type { Permission } from '@/lib/permission-catalog'
+import { NAV, allowedPages } from '@/lib/navigation'
 import { sessionQueryOptions } from '@/lib/queries/session'
 
 export const Route = createFileRoute('/_app')({
-  beforeLoad: async ({ location, context }) => {
+  beforeLoad: async ({ context, location }) => {
     /*
      * Through the query cache, not `fetchSession()` directly.
      *
@@ -51,12 +37,10 @@ export const Route = createFileRoute('/_app')({
      * a 1 KB session response, blocking a 2,941ms members query, for ~4.4s to
      * move between two tabs.
      *
-     * `ensureQueryData` respects the 60s staleTime on sessionQueryOptions, so
-     * normal navigation reads from cache and the round trip disappears
-     * entirely. It still hits the network when stale, so sign-out and session
-     * expiry are noticed; the 60s is the window in which a revoked session
-     * could still navigate, which is acceptable precisely because this is a UX
-     * guard — every server function re-authorises on its own (CLAUDE.md §2).
+     * `ensureQueryData` reuses cached session data. Sign-in and sign-out clear
+     * it; password changes explicitly refetch it before navigating. This is
+     * only a UX guard — every server function re-authorises on its own
+     * (CLAUDE.md §2).
      */
     const session = await context.queryClient.ensureQueryData(sessionQueryOptions)
     if (!session.user) throw redirect({ to: '/login' })
@@ -74,132 +58,22 @@ export const Route = createFileRoute('/_app')({
      * authorises independently. What it protects is accountability: actions in
      * the audit log should be attributable to one person.
      */
-    if (session.user.mustChangePassword && location.pathname !== '/change-password') {
+    if (session.user.mustChangePassword) {
       throw redirect({ to: '/change-password' })
     }
 
     // UX only — every server function re-checks authorisation independently.
+    const page = NAV.find(
+      (item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`),
+    )
+    if (page && !allowedPages(session.permissions).some((item) => item.to === page.to)) {
+      throw redirect({ to: '/' })
+    }
     return { session }
   },
   loader: ({ context }) => ({ session: context.session }),
   component: AppLayout,
 })
-
-type NavItem = {
-  to: string
-  label: string
-  short: string
-  icon: typeof LayoutDashboard
-  /**
-   * Everything the destination needs in order to open — not the one
-   * permission that names it.
-   *
-   * A page loads before it shows anything, and each of those loads
-   * re-authorises on its own. Gating the menu on a single permission put
-   * people in front of screens that then failed: "Mark people present"
-   * without `services.read` is a link to an error page, and the person has
-   * no way to tell that from a bug.
-   *
-   * Every permission here is one a loader on that route actually requires,
-   * so the rule is simply: if the menu offers it, it opens.
-   */
-  permissions: Permission[]
-}
-
-const NAV: NavItem[] = [
-  {
-    to: '/dashboard',
-    label: 'Dashboard',
-    short: 'Home',
-    icon: LayoutDashboard,
-    permissions: ['reports.read', 'members.read'],
-  },
-  {
-    to: '/attendance',
-    label: 'Attendance',
-    /* Same word as the desktop sidebar. `short` exists for the mobile bar,
-       where space is tight, but a different word for the same destination
-       costs more than the space it saves. */
-    short: 'Attendance',
-    icon: ClipboardCheck,
-    permissions: ['attendance.read', 'services.read', 'members.read'],
-  },
-  {
-    to: '/members',
-    label: 'Members',
-    short: 'Members',
-    icon: Users,
-    permissions: ['members.read'],
-  },
-  {
-    to: '/reports',
-    label: 'Reports',
-    short: 'Reports',
-    icon: BarChart3,
-    permissions: ['reports.read', 'services.read', 'members.read'],
-  },
-  {
-    to: '/groups',
-    label: 'Cells & Ministries',
-    short: 'Groups',
-    icon: Network,
-    permissions: ['groups.read'],
-  },
-  {
-    to: '/sms',
-    label: 'SMS',
-    short: 'SMS',
-    icon: MessageSquare,
-    permissions: ['sms.read'],
-  },
-  {
-    to: '/duplicates',
-    label: 'Duplicates',
-    short: 'Duplicates',
-    icon: GitMerge,
-    permissions: ['duplicates.read', 'members.read'],
-  },
-  {
-    to: '/services',
-    label: 'Services',
-    short: 'Services',
-    icon: CalendarCog,
-    permissions: ['service_types.read'],
-  },
-  {
-    to: '/roles',
-    label: 'Roles',
-    short: 'Roles',
-    icon: KeyRound,
-    permissions: ['roles.read'],
-  },
-  {
-    to: '/users',
-    label: 'Users',
-    short: 'Users',
-    icon: CircleUserRound,
-    permissions: ['users.read', 'roles.read', 'settings.read'],
-  },
-  {
-    to: '/audit',
-    label: 'Activity log',
-    short: 'Log',
-    icon: ScrollText,
-    permissions: ['audit.read'],
-  },
-]
-
-/**
- * Pages the mobile header needs a name for that are not nav destinations.
- *
- * Everything else comes from NAV by longest-prefix match, so a sub-page like
- * /reports/birthdays shows "Reports" — the section it belongs to. The page's
- * own heading says which report it is, and repeating that in the bar would
- * push it to two lines on a 375px screen for no new information.
- */
-const EXTRA_TITLES: Record<string, string> = {
-  '/change-password': 'Your password',
-}
 
 /**
  * What to call the page the user is currently on.
@@ -212,9 +86,6 @@ const EXTRA_TITLES: Record<string, string> = {
  */
 function usePageTitle(): string {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
-
-  const extra = Object.entries(EXTRA_TITLES).find(([path]) => pathname.startsWith(path))
-  if (extra) return extra[1]
 
   const match = NAV.filter((item) => pathname.startsWith(item.to)).toSorted(
     (a, b) => b.to.length - a.to.length,
@@ -230,9 +101,7 @@ function AppLayout() {
 
   const pageTitle = usePageTitle()
 
-  const held = new Set(session.permissions as Permission[])
-  /* Every one, not any — see NavItem.permissions. */
-  const allowed = NAV.filter((item) => item.permissions.every((p) => held.has(p)))
+  const allowed = allowedPages(session.permissions)
 
   /*
    * The bottom bar divides the width between its items, so it degrades

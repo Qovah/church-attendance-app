@@ -91,9 +91,9 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
           Try again
         </Button>
         <Button asChild variant="outline" className="h-11">
-          <Link to="/dashboard">
+          <Link to="/">
             <ArrowLeft className="size-4" />
-            Back to dashboard
+            Back to home
           </Link>
         </Button>
       </div>
@@ -150,9 +150,9 @@ export function RouteNotFound({ what }: { what?: string }) {
 
       <div className="flex flex-wrap gap-2">
         <Button asChild className="h-11">
-          <Link to="/dashboard">
+          <Link to="/">
             <ArrowLeft className="size-4" />
-            Back to dashboard
+            Back to home
           </Link>
         </Button>
         <Button asChild variant="outline" className="h-11">

@@ -37,6 +37,8 @@ pnpm-debug.log*
 # Local scratch
 .scratch/
 *.local
+.playwright-cli/
+output/playwright/
 
 # Real member data — names, phone numbers and home addresses of ~1,000 people,
 # roughly a third of them minors. Ghana's Data Protection Act applies and git
