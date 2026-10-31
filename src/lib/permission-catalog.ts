@@ -20,35 +20,21 @@
  *
  * ## What is NOT in here
  *
- * **Scope.** "Their own cell" versus "the whole church" is a property of the
- * role, not of the permission (see `RoleScope`), so `members.read` means
- * different things for a cell leader and a pastor and there is exactly one
- * checkbox for it. The alternative — paired `members.read.all` and
- * `members.read.own` permissions — doubles the list and makes granting both a
- * silent misconfiguration.
+ * **Scope.** There was briefly a per-role "their own cell" vs "the whole
+ * church" setting. It was removed (DECISIONS.md §5) because it narrowed
+ * nothing: every query returned the whole church regardless, so the roles
+ * screen was promising something the server did not keep. The old
+ * `member:read:group` capability it was modelled on never filtered either.
+ *
+ * If per-cell limiting is wanted later it should be a permission that is
+ * actually enforced at each query — `members.read.own_cell` alongside
+ * `members.read` — not a flag that every future query has to remember to
+ * consult.
  *
  * **Anything with no code behind it.** Every id below is enforced somewhere.
  * A permission that grants nothing is worse than a missing one: it reads as a
  * promise on the roles screen.
  */
-
-/* ------------------------------------------------------------------ */
-/* Scope                                                              */
-/* ------------------------------------------------------------------ */
-
-export const ROLE_SCOPES = ['all', 'own_cell'] as const
-export type RoleScope = (typeof ROLE_SCOPES)[number]
-
-export const ROLE_SCOPE_LABELS: Record<RoleScope, string> = {
-  all: 'The whole church',
-  own_cell: 'Only their own cell',
-}
-
-export const ROLE_SCOPE_DESCRIPTIONS: Record<RoleScope, string> = {
-  all: 'Every member, every gathering, every report.',
-  own_cell:
-    'Only members of the cell they lead. Note attendance is never scoped — see the note on the attendance permissions.',
-}
 
 /* ------------------------------------------------------------------ */
 /* Permissions                                                        */
@@ -434,18 +420,6 @@ export function canAll(permissions: PermissionSet, wanted: readonly Permission[]
   return wanted.every((p) => permissions.has(p))
 }
 
-/**
- * The effective scope when somebody holds several roles.
- *
- * The widest wins: a person who is both a cell leader (own cell) and a pastor
- * (whole church) sees the whole church. Taking the narrowest instead would
- * mean adding a role could silently take access away, which is the opposite of
- * what granting a role means.
- */
-export function widestScope(scopes: readonly RoleScope[]): RoleScope {
-  return scopes.includes('all') ? 'all' : 'own_cell'
-}
-
 /* ------------------------------------------------------------------ */
 /* The roles this church started with                                 */
 /* ------------------------------------------------------------------ */
@@ -477,21 +451,18 @@ export const SEEDED_ROLES: {
   slug: string
   name: string
   description: string
-  scope: RoleScope
   permissions: readonly Permission[]
 }[] = [
   {
     slug: 'admin',
     name: 'Administrator',
     description: 'Full access, including logins, roles and imports.',
-    scope: 'all',
     permissions: PERMISSIONS,
   },
   {
     slug: 'pastor',
     name: 'Pastor / Leadership',
     description: 'Reads every report and sends SMS. Cannot edit member records.',
-    scope: 'all',
     permissions: [
       'members.read',
       'members.read.phone',
@@ -527,7 +498,6 @@ export const SEEDED_ROLES: {
     slug: 'group_leader',
     name: 'Cell Leader',
     description: 'Takes attendance and sees their own cell.',
-    scope: 'own_cell',
     permissions: [
       'members.read',
       'members.read.phone',
@@ -551,7 +521,6 @@ export const SEEDED_ROLES: {
     slug: 'secretary',
     name: 'Church Secretary',
     description: 'Keeps the membership roll and takes attendance.',
-    scope: 'all',
     permissions: [
       'members.read',
       'members.read.phone',

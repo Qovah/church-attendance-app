@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ghlc-birthday-cron",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "account_id": "86ca482ea79df400f44531881f6326e3",
+
+  /*
+   * Hourly, on the hour. The app decides whether this is the hour greetings
+   * should go out, from the `birthdays.sendHour` setting — so the church can
+   * change the time themselves without touching this file.
+   */
+  "triggers": {
+    "crons": ["0 * * * *"],
+  },
+
+  "vars": {
+    /* Production. A preview of this Worker would text real people. */
+    "TARGET_URL": "https://ghlc-attendance.qovah.workers.dev/api/birthdays/run",
+  },
+
+  "observability": {
+    "enabled": true,
+  },
+}

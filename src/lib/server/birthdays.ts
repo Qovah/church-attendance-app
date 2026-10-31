@@ -16,6 +16,8 @@ import { recordAudit } from '@/lib/server/audit'
 import {
   BIRTHDAY_CAP_DEFAULT,
   BIRTHDAY_CAP_KEY,
+  BIRTHDAY_HOUR_DEFAULT,
+  BIRTHDAY_HOUR_KEY,
   BIRTHDAY_ENABLED_KEY,
   BIRTHDAY_TEMPLATE_DEFAULT,
   BIRTHDAY_TEMPLATE_KEY,
@@ -61,6 +63,8 @@ export const sendBirthdayGreetingsNow = createServerFn({ method: 'POST' })
 export type BirthdayAutomationStatus = {
   enabled: boolean
   dailyCap: number
+  /** Hour of the Accra day, 0-23. */
+  sendHour: number
   template: string
   smsConfigured: boolean
   smsReason: string | null
@@ -85,10 +89,11 @@ export const fetchBirthdayAutomation = createServerFn({ method: 'GET' })
     const year = Number(on.slice(0, 4))
     const status = smsProviderStatus()
 
-    const [enabled, dailyCap, template, todayRows, greetedRows, recent, [withDate]] =
+    const [enabled, dailyCap, sendHour, template, todayRows, greetedRows, recent, [withDate]] =
       await Promise.all([
         readSetting<boolean>(BIRTHDAY_ENABLED_KEY, false),
         readSetting<number>(BIRTHDAY_CAP_KEY, BIRTHDAY_CAP_DEFAULT),
+        readSetting<number>(BIRTHDAY_HOUR_KEY, BIRTHDAY_HOUR_DEFAULT),
         readSetting<string>(BIRTHDAY_TEMPLATE_KEY, BIRTHDAY_TEMPLATE_DEFAULT),
         db
           .select({
@@ -126,6 +131,7 @@ export const fetchBirthdayAutomation = createServerFn({ method: 'GET' })
     return {
       enabled,
       dailyCap,
+      sendHour,
       template,
       smsConfigured: status.configured,
       smsReason: status.reason ?? null,
@@ -138,6 +144,8 @@ export const fetchBirthdayAutomation = createServerFn({ method: 'GET' })
 const settingsInput = z.object({
   enabled: z.boolean(),
   dailyCap: z.number().int().min(1).max(500),
+  /** Accra hour, 0-23. The scheduler runs hourly and this picks which one. */
+  sendHour: z.number().int().min(0).max(23),
   template: z.string().trim().min(10).max(480),
 })
 
@@ -156,6 +164,7 @@ export const setBirthdayAutomation = createServerFn({ method: 'POST' })
     const before = {
       enabled: await readSetting<boolean>(BIRTHDAY_ENABLED_KEY, false),
       dailyCap: await readSetting<number>(BIRTHDAY_CAP_KEY, BIRTHDAY_CAP_DEFAULT),
+      sendHour: await readSetting<number>(BIRTHDAY_HOUR_KEY, BIRTHDAY_HOUR_DEFAULT),
       template: await readSetting<string>(BIRTHDAY_TEMPLATE_KEY, BIRTHDAY_TEMPLATE_DEFAULT),
     }
 
@@ -166,6 +175,12 @@ export const setBirthdayAutomation = createServerFn({ method: 'POST' })
       'Whether the daily job sends birthday messages without being asked.',
     )
     await writeSetting(BIRTHDAY_CAP_KEY, data.dailyCap, context.user.id, 'Max greetings per day.')
+    await writeSetting(
+      BIRTHDAY_HOUR_KEY,
+      data.sendHour,
+      context.user.id,
+      'Hour of the Accra day that birthday messages go out (0-23).',
+    )
     await writeSetting(
       BIRTHDAY_TEMPLATE_KEY,
       data.template,

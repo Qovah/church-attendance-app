@@ -1,5 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
-import type { Permission, RoleScope } from '@/lib/permission-catalog'
+import type { Permission } from '@/lib/permission-catalog'
 import { sessionMiddleware } from './middleware'
 
 export type SessionPayload = {
@@ -17,8 +17,6 @@ export type SessionPayload = {
    * function re-checks, because each one is a publicly POST-able endpoint.
    */
   permissions: Permission[]
-  /** The widest scope across the roles held. */
-  scope: RoleScope
   /**
    * The roles themselves, for display — "Cell Leader, Media Team" under the
    * user's name, and so somebody looking at their own account can see where
@@ -38,7 +36,7 @@ export const fetchSession = createServerFn({ method: 'GET' })
   .middleware([sessionMiddleware])
   .handler(({ context }): SessionPayload => {
     if (!context.user || context.user.banned) {
-      return { user: null, permissions: [], scope: 'own_cell', roles: [] }
+      return { user: null, permissions: [], roles: [] }
     }
 
     return {
@@ -50,7 +48,6 @@ export const fetchSession = createServerFn({ method: 'GET' })
         mustChangePassword: context.user.mustChangePassword,
       },
       permissions: [...context.access.permissions],
-      scope: context.access.scope,
       roles: context.access.roles,
     }
   })

@@ -40,9 +40,7 @@ async function listEverything(): Promise<void> {
       .from(roles)
       .where(eq(roles.id, r.id))
       .limit(1)
-    console.info(
-      `  ${r.slug.padEnd(16)} ${r.name.padEnd(24)} scope=${r.scope} permissions=${String(perms)}`,
-    )
+    console.info(`  ${r.slug.padEnd(16)} ${r.name.padEnd(24)} permissions=${String(perms)}`)
   }
 
   const users = await db
@@ -102,7 +100,6 @@ async function main(): Promise<void> {
             slug: 'admin',
             name: 'Administrator',
             description: 'Restored from the command line.',
-            scope: 'all',
             isSeeded: true,
           })
           .returning({ id: roles.id })

@@ -287,6 +287,7 @@ const FIELD_LABELS: Record<string, string> = {
   overCap: 'Held back by the daily cap',
   forced: 'Sent by hand',
   dailyCap: 'Daily cap',
+  sendHour: 'Sends at (Accra)',
   permissions: 'Permissions',
   scope: 'Sees',
   roles: 'Roles',

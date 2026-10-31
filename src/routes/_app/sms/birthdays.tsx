@@ -30,12 +30,17 @@ function BirthdayAutomationPage() {
 
   const [template, setTemplate] = useState(data.template)
   const [cap, setCap] = useState(String(data.dailyCap))
+  const [hour, setHour] = useState(String(data.sendHour))
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['birthday-automation'] })
 
   const save = useMutation({
-    mutationFn: (next: { enabled: boolean; dailyCap: number; template: string }) =>
-      setBirthdayAutomation({ data: next }),
+    mutationFn: (next: {
+      enabled: boolean
+      dailyCap: number
+      sendHour: number
+      template: string
+    }) => setBirthdayAutomation({ data: next }),
     onSuccess: async (_result, next) => {
       toast.success(
         next.enabled ? 'Birthday messages are on' : 'Birthday messages are off — nothing will send',
@@ -93,7 +98,7 @@ function BirthdayAutomationPage() {
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
               {data.enabled
-                ? 'The daily job sends these without anyone pressing anything.'
+                ? `The daily job sends these at ${String(data.sendHour).padStart(2, '0')}:00 Accra time, without anyone pressing anything.`
                 : 'Nothing is sent on its own. You can still send today’s by hand below.'}
             </p>
           </div>
@@ -104,6 +109,7 @@ function BirthdayAutomationPage() {
               save.mutate({
                 enabled: !data.enabled,
                 dailyCap: Number(cap) || data.dailyCap,
+                sendHour: Number(hour),
                 template,
               })
             }
@@ -137,6 +143,26 @@ function BirthdayAutomationPage() {
         </p>
 
         <div className="mt-5 max-w-xs space-y-2">
+          <Label htmlFor="hour">Send at</Label>
+          <select
+            id="hour"
+            value={hour}
+            onChange={(e) => setHour(e.target.value)}
+            className="h-11 w-full rounded-lg border bg-background px-3 text-sm"
+          >
+            {Array.from({ length: 24 }, (_, h) => (
+              <option key={h} value={String(h)}>
+                {String(h).padStart(2, '0')}:00
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-muted-foreground">
+            Accra time. The job checks every hour and sends only on this one, so changing it here
+            takes effect the same day — no deploy needed.
+          </p>
+        </div>
+
+        <div className="mt-5 max-w-xs space-y-2">
           <Label htmlFor="cap">Most messages per day</Label>
           <Input
             id="cap"
@@ -159,7 +185,12 @@ function BirthdayAutomationPage() {
           variant="outline"
           disabled={save.isPending}
           onClick={() =>
-            save.mutate({ enabled: data.enabled, dailyCap: Number(cap) || 1, template })
+            save.mutate({
+              enabled: data.enabled,
+              dailyCap: Number(cap) || 1,
+              sendHour: Number(hour),
+              template,
+            })
           }
         >
           {save.isPending ? 'Saving…' : 'Save message and limit'}

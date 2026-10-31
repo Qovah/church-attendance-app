@@ -17,7 +17,7 @@ import { asc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { rolePermissions, roles, userRoles } from '@/db/schema'
-import { PERMISSIONS, ROLE_SCOPES, type Permission, type RoleScope } from '@/lib/permission-catalog'
+import { PERMISSIONS, type Permission } from '@/lib/permission-catalog'
 import { recordAudit } from '@/lib/server/audit'
 import { requirePermission } from '@/lib/server/middleware'
 
@@ -26,7 +26,6 @@ export type RoleSummary = {
   slug: string
   name: string
   description: string | null
-  scope: RoleScope
   isSeeded: boolean
   permissions: Permission[]
   /** How many logins hold it — what makes deleting one a decision. */
@@ -42,7 +41,6 @@ export const fetchRoles = createServerFn({ method: 'GET' })
         slug: roles.slug,
         name: roles.name,
         description: roles.description,
-        scope: roles.scope,
         isSeeded: roles.isSeeded,
         holders: db.$count(userRoles, eq(userRoles.roleId, roles.id)),
       })
@@ -67,7 +65,6 @@ export const fetchRoles = createServerFn({ method: 'GET' })
       slug: r.slug,
       name: r.name,
       description: r.description,
-      scope: r.scope === 'own_cell' ? 'own_cell' : 'all',
       isSeeded: r.isSeeded,
       permissions: byRole.get(r.id) ?? [],
       holders: Number(r.holders),
@@ -92,7 +89,6 @@ function slugify(name: string): string {
 const roleInput = z.object({
   name: z.string().trim().min(2, 'Give the role a name.').max(60),
   description: z.string().trim().max(300).nullable().default(null),
-  scope: z.enum(ROLE_SCOPES),
   permissions: z.array(z.enum(PERMISSIONS)).max(PERMISSIONS.length),
 })
 
@@ -114,7 +110,6 @@ export const createRole = createServerFn({ method: 'POST' })
           slug,
           name: data.name,
           description: data.description,
-          scope: data.scope,
           createdBy: context.user.id,
         })
         .returning({ id: roles.id })
@@ -133,11 +128,7 @@ export const createRole = createServerFn({ method: 'POST' })
       action: 'role.created',
       entityType: 'role',
       entityId: created.id,
-      after: {
-        name: data.name,
-        scope: data.scope,
-        permissions: data.permissions,
-      },
+      after: { name: data.name, permissions: data.permissions },
     })
 
     return { ok: true as const, id: created.id }
@@ -163,7 +154,6 @@ export const updateRole = createServerFn({ method: 'POST' })
         .set({
           name: data.name,
           description: data.description,
-          scope: data.scope,
           updatedAt: new Date(),
         })
         .where(eq(roles.id, data.id))
@@ -191,16 +181,8 @@ export const updateRole = createServerFn({ method: 'POST' })
       action: 'role.updated',
       entityType: 'role',
       entityId: data.id,
-      before: {
-        name: existing.name,
-        scope: existing.scope,
-        permissions: before.toSorted(),
-      },
-      after: {
-        name: data.name,
-        scope: data.scope,
-        permissions: [...data.permissions].toSorted(),
-      },
+      before: { name: existing.name, permissions: before.toSorted() },
+      after: { name: data.name, permissions: [...data.permissions].toSorted() },
     })
 
     return { ok: true as const }
@@ -239,7 +221,7 @@ export const deleteRole = createServerFn({ method: 'POST' })
       action: 'role.deleted',
       entityType: 'role',
       entityId: data.id,
-      before: { name: existing.name, scope: existing.scope },
+      before: { name: existing.name },
     })
 
     return { ok: true as const }

@@ -271,6 +271,23 @@ Collected while building this; most cost real debugging time.
     log visible from the API. Reproduce a CI install with
     `git clone /path/to/repo /tmp/x && cd /tmp/x && pnpm install --frozen-lockfile`.
 
+### The birthday scheduler
+
+`workers/birthday-cron` is a second Worker with an hourly cron trigger that
+calls `POST /api/birthdays/run` on the app. Deploy it from its own directory
+(`npx wrangler deploy --config ./wrangler.jsonc` — the explicit `--config` is
+needed because the repo root has a generated `.wrangler/deploy/config.json`
+from the Nitro build, which otherwise confuses wrangler).
+
+It fires hourly on purpose: the hour greetings go out is an admin setting on
+the app's SMS screen, so the church can change it without a deploy. The app
+skips any hour that is not the configured one, and the per-member-per-year
+claim means extra invocations cannot double-text anybody.
+
+`BIRTHDAY_CRON_SECRET` must be set, and identical, on **both** Workers. A
+missing secret makes the endpoint answer 503 — it fails closed, because that
+route spends SMS credits.
+
 ### If nobody can manage roles any more
 
 No role is protected: an administrator can remove their own ability to edit
