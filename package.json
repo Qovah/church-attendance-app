@@ -28,6 +28,7 @@
     "check:sms": "tsx scripts/check-sms.ts",
     "check:access": "tsx scripts/check-access.ts",
     "check:birthdays": "tsx scripts/check-birthdays.ts",
+    "check:duplicates": "tsx scripts/check-duplicates.ts",
     "check:client": "tsx scripts/check-client-bundle.ts",
     "auth:set-password": "tsx scripts/set-password.ts"
   },

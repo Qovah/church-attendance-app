@@ -65,6 +65,7 @@ export const AUDIT_ACTIONS = [
 
   'duplicate.merged',
   'duplicate.kept_separate',
+  'member.deleted',
 
   'group.created',
   'group.updated',
@@ -144,6 +145,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'report.exported': 'Report downloaded as PDF',
 
   'duplicate.merged': 'Duplicate records merged',
+  'member.deleted': 'Member permanently deleted',
   'duplicate.kept_separate': 'Duplicates kept separate',
 
   'group.created': 'Group created',
@@ -307,6 +309,9 @@ const FIELD_LABELS: Record<string, string> = {
   keptId: 'Record kept',
   tombstonedId: 'Record retired',
   filledFields: 'Fields filled in',
+  editedFields: 'Fields set by hand',
+  attendanceRowsRemoved: 'Attendance records destroyed',
+  permanent: 'Permanent',
   memberAId: 'First record',
   memberBId: 'Second record',
 }
