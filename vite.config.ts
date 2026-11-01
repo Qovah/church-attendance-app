@@ -71,6 +71,9 @@ export default defineConfig({
        * throwing stub rather than an empty module.
        */
       alias: {
+        // ExcelJS's legacy stream package expects a CommonJS Stream constructor.
+        // Use Workers' native Node-compatible streams instead.
+        'readable-stream': 'node:stream',
         'pg-native': fileURLToPath(new URL('./shims/pg-native-stub.mjs', import.meta.url)),
       },
       /*
