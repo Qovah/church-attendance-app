@@ -101,8 +101,8 @@ export function ImportMembersDialog({ onImported }: { onImported: () => Promise<
         <DialogHeader>
           <DialogTitle className="font-display text-2xl font-light">Import members</DialogTitle>
           <DialogDescription>
-            The membership submission spreadsheet, as exported from the form. Everybody arrives in
-            the Unassigned cell; nothing is merged and nobody is replaced.
+            Add members from a spreadsheet. Imported members are added to the Unassigned cell for
+            you to assign later.
           </DialogDescription>
         </DialogHeader>
 
@@ -138,8 +138,7 @@ export function ImportMembersDialog({ onImported }: { onImported: () => Promise<
                 }}
               />
               <p className="text-xs leading-relaxed text-muted-foreground">
-                An .xlsx with the form&rsquo;s own columns. Checking it first tells you what is in
-                it; nothing is written until you press Import.
+                Choose an .xlsx file, then check it to review the members before importing.
               </p>
             </div>
 

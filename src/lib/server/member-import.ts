@@ -21,7 +21,9 @@
  *   - NOTHING is ever auto-merged. Suspected duplicates go to
  *     `merge_candidates` for somebody who knows the congregation to decide.
  */
-import ExcelJS from 'exceljs'
+// Load the document API without ExcelJS's Node-only streaming/archive entry.
+import type ExcelJS from 'exceljs'
+import Workbook from 'exceljs/lib/doc/workbook.js'
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '@/db'
 import { groups, importBatches, importRows, members, mergeCandidates } from '@/db/schema'
@@ -142,7 +144,7 @@ export async function parseMemberSheet(
   file: ArrayBuffer | Buffer,
   unassignedCellId: string,
 ): Promise<ParsedSheet> {
-  const workbook = new ExcelJS.Workbook()
+  const workbook = new Workbook()
   const buffer = file instanceof ArrayBuffer ? Buffer.from(file) : file
   await workbook.xlsx.load(buffer as unknown as ArrayBuffer)
 
