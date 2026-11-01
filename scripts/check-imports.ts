@@ -4,6 +4,10 @@
  *   pnpm dev                              # in another terminal
  *   pnpm tsx scripts/check-imports.ts
  *
+ * For a built workerd server, set CHECK_BUILT=true and BETTER_AUTH_URL.
+ * CHECK_IMPORT_FILE optionally checks a private workbook against loopback only.
+ * Use an isolated database: this harness clears the duplicate review queue.
+ *
  * Builds its own small workbook in memory rather than reading the real
  * membership sheet: that file holds a thousand real people and is gitignored
  * for exactly that reason, so a test must not depend on it being present.
@@ -18,6 +22,7 @@
  *   - that a duplicate goes to the review queue and is never merged.
  */
 import 'dotenv/config'
+import { globSync, readFileSync } from 'node:fs'
 import ExcelJS from 'exceljs'
 import { eq, like } from 'drizzle-orm'
 import { toJSON } from 'seroval'
@@ -52,6 +57,16 @@ function check(label: string, condition: boolean, detail = '') {
 }
 
 function serverFnUrl(name: string, file: string): string {
+  if (process.env.CHECK_BUILT === 'true') {
+    for (const path of globSync('.output/server/**/*.mjs')) {
+      const source = readFileSync(path, 'utf8')
+      const match = new RegExp(
+        `id:"([a-f0-9]+)",name:"${name}",filename:"src/lib/server/${file}\\.ts"`,
+      ).exec(source)
+      if (match?.[1]) return `${BASE}/_serverFn/${match[1]}`
+    }
+    throw new Error(`No built server function found for ${file}.${name}. Run pnpm build first.`)
+  }
   const id = Buffer.from(
     JSON.stringify({
       file: `/src/lib/server/${file}.ts?tss-serverfn-split`,
@@ -302,10 +317,12 @@ async function main() {
   )
   check('and their phone is left empty rather than guessed', broken?.phoneE164 === null)
 
-  const rowsKept = await db
-    .select({ id: importRows.id, error: importRows.error })
-    .from(importRows)
-    .where(eq(importRows.memberId, broken?.id ?? ''))
+  const rowsKept = broken
+    ? await db
+        .select({ id: importRows.id, error: importRows.error })
+        .from(importRows)
+        .where(eq(importRows.memberId, broken.id))
+    : []
   check(
     'the problem is recorded against the row',
     rowsKept.some((r) => (r.error ?? '').includes('phone')),
@@ -348,6 +365,29 @@ async function main() {
     !wrongColumns.ok && wrongColumns.error.toLowerCase().includes('membership sheet'),
     wrongColumns.ok ? 'it was accepted' : wrongColumns.error,
   )
+
+  // Optional local-only regression against the original workbook. It contains
+  // member data, so only send it to a loopback test server and never commit it.
+  if (process.env.CHECK_IMPORT_FILE) {
+    if (!['localhost', '127.0.0.1'].includes(new URL(BASE).hostname)) {
+      throw new Error('The original workbook regression requires a local server.')
+    }
+    const beforeOriginal = await db.$count(members)
+    const original = await call('importMembers', {
+      filename: 'original-membership.xlsx',
+      content: readFileSync(process.env.CHECK_IMPORT_FILE).toString('base64'),
+      dryRun: true,
+    })
+    check(
+      'the original membership workbook can be checked without writing',
+      original.ok,
+      original.ok ? '' : original.error,
+    )
+    check(
+      'checking the original workbook writes no members',
+      (await db.$count(members)) === beforeOriginal,
+    )
+  }
 
   const removed = await cleanup()
   console.info(`\nCleaned up ${removed} test member(s) and the harness account.`)
