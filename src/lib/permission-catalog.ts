@@ -598,7 +598,12 @@ export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
   'roles.update': ['roles.read'],
   'roles.delete': ['roles.read'],
   'settings.update': ['settings.read'],
-  'imports.create': ['imports.read'],
+  /*
+   * An import creates members, so it needs the permission that creates them —
+   * and the one that reads them, since it compares every new row against the
+   * roster to build the duplicate queue.
+   */
+  'imports.create': ['imports.read', 'members.read', 'members.create'],
 
   /*
    * The attendance screen lists the gatherings to mark against and the people

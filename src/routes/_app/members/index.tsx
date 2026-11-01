@@ -75,6 +75,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { ImportMembersDialog } from '@/components/import-members-dialog'
+import type { Permission } from '@/lib/permission-catalog'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { membersQueryOptions } from '@/lib/queries/members'
 import { type MemberListRow, assignMembersToCell } from '@/lib/server/members'
@@ -123,6 +125,14 @@ const helper = createColumnHelper<typeof features, MemberListRow>()
 function MembersPage() {
   const { data } = useSuspenseQuery(membersQueryOptions)
   const queryClient = useQueryClient()
+  const { session } = Route.useRouteContext()
+
+  /*
+   * UX only. `importMembers` checks the same capability itself, because a
+   * server function is a publicly POST-able endpoint — this just keeps a
+   * button out of the way of people who cannot use it.
+   */
+  const mayImport = (session.permissions as Permission[]).includes('imports.create')
 
   const [selectedIds, setSelectedIds] = useState<Record<string, true>>({})
   const [assigning, setAssigning] = useState(false)
@@ -242,12 +252,19 @@ function MembersPage() {
               : ''}
           </p>
         </div>
-        <Button asChild>
-          <Link to="/members/new">
-            <UserPlus className="size-4" />
-            Add a member
-          </Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          {mayImport ? (
+            <ImportMembersDialog
+              onImported={() => queryClient.invalidateQueries({ queryKey: ['members'] })}
+            />
+          ) : null}
+          <Button asChild>
+            <Link to="/members/new">
+              <UserPlus className="size-4" />
+              Add a member
+            </Link>
+          </Button>
+        </div>
       </header>
 
       {inBucket + unassignedCount > 0 ? (
