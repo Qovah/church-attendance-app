@@ -594,6 +594,40 @@ async function main() {
       `got ${String(bdayRow?.birthDay)}/${String(bdayRow?.birthMonth)}/${String(bdayRow?.birthYear)}`,
     )
 
+    /*
+     * A year inside the allowed range must be accepted.
+     *
+     * The bound used to be `.max(new Date().getUTCFullYear())`, evaluated when
+     * the module loaded. On Workers that is before any I/O, so the clock reads
+     * the Unix epoch and the bound became 1970 — every modern birth year was
+     * refused in production while Node development saw nothing wrong. Run this
+     * suite against `pnpm start` as well as `pnpm dev` for it to mean anything.
+     */
+    const thisYear = new Date().getUTCFullYear()
+    const withYear = await call(
+      'updateMember',
+      { ...base, ministryIds: [], birthMonth: 3, birthDay: 14, birthYear: thisYear - 25 },
+      'members',
+    )
+    check(
+      'a birth year in living memory is accepted',
+      withYear.ok,
+      withYear.ok ? '' : withYear.error,
+    )
+    const yearRow = await db.query.members.findFirst({ where: eq(members.id, subject.id) })
+    check(
+      'and it is stored as given',
+      yearRow?.birthYear === thisYear - 25,
+      `got ${String(yearRow?.birthYear)}`,
+    )
+
+    const nextYear = await call(
+      'updateMember',
+      { ...base, ministryIds: [], birthMonth: 3, birthDay: 14, birthYear: thisYear + 1 },
+      'members',
+    )
+    check('a birth year in the future is refused', !nextYear.ok, 'a future year was stored')
+
     const dayOnly = await call(
       'updateMember',
       { ...base, ministryIds: [], birthMonth: null, birthDay: 14, birthYear: null },
