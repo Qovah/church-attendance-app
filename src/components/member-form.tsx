@@ -27,9 +27,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-/** Caps the year field: nobody on this roll is born next year. */
-const THIS_YEAR = new Date().getFullYear()
-
 export const MONTHS = [
   'January',
   'February',
@@ -142,6 +139,24 @@ export function MemberForm({
 }) {
   const [values, setValues] = useState(initial)
 
+  /*
+   * The year cap, read once per mount rather than once per module.
+   *
+   * It cannot be a module constant: this component is server-rendered, and on
+   * Workers a module-scope `new Date()` is the Unix epoch — module evaluation
+   * runs before any I/O and workerd advances the clock only on I/O, so as a
+   * file-level constant this shipped `max="1970"` into the HTML.
+   *
+   * Nor can it be a bare `new Date()` in the body: that is an impure render,
+   * and React may call a render any number of times. A lazy state initialiser
+   * is both — evaluated during the first render, which on the server is
+   * inside a request and therefore after I/O, and never re-evaluated.
+   *
+   * It is only a spinner bound either way. A future year is actually refused
+   * by the server validator, which re-checks on every request.
+   */
+  const [thisYear] = useState(() => new Date().getFullYear())
+
   const set = <K extends keyof MemberFormValues>(key: K, value: MemberFormValues[K]) =>
     setValues((v) => ({ ...v, [key]: value }))
 
@@ -236,7 +251,7 @@ export function MemberForm({
             type="number"
             inputMode="numeric"
             min={1900}
-            max={THIS_YEAR}
+            max={thisYear}
             value={values.birthYear ?? ''}
             onChange={(e) => set('birthYear', e.target.value ? Number(e.target.value) : null)}
             placeholder="e.g. 1994"

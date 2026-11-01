@@ -350,7 +350,26 @@ const updateMemberInput = z.object({
    * church actually uses. The bounds catch a mistyped year rather than
    * judging anybody's age — 1900 and "not in the future".
    */
-  birthYear: z.number().int().min(1900).max(new Date().getUTCFullYear()).nullable(),
+  /*
+   * The upper bound is checked in a `refine`, not in `.max()`.
+   *
+   * `.max(new Date().getUTCFullYear())` reads the clock once, when the module
+   * is evaluated — and on Workers there is no clock yet at that point.
+   * workerd advances time only on I/O, and module scope runs before any, so
+   * `new Date()` there is the Unix epoch and the bound compiles to 1970.
+   * Every birthday after it was rejected in production with "expected number
+   * to be <=1970", while `pnpm dev` on Node was perfectly happy.
+   *
+   * A refine runs per request, which is to say after I/O, so it sees the real
+   * year. Anything that bakes `Date.now()` into a module-scope constant has
+   * this bug.
+   */
+  birthYear: z
+    .number()
+    .int()
+    .min(1900)
+    .refine((y) => y <= new Date().getUTCFullYear(), 'That year is in the future.')
+    .nullable(),
   cellId: z.string().uuid().nullable(),
   /*
    * Plural, because ministries overlap — someone sings in the choir AND
