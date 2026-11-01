@@ -28,7 +28,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '@/db'
 import { groups, importBatches, importRows, members, mergeCandidates } from '@/db/schema'
 import { nameMatchKey, nameSimilarity, parseFullName } from '@/lib/names'
-import { parseGhanaPhone } from '@/lib/phone'
+import { parsePhone } from '@/lib/phone'
 
 /** The tab Google Forms writes its responses to. */
 export const SHEET_NAME = 'Form Responses 1'
@@ -214,7 +214,7 @@ export async function parseMemberSheet(
     if (parsedName.ambiguous) problems.push('name split needs review')
 
     const phoneRawValue = get(COL.phone)
-    const phone = parseGhanaPhone(phoneRawValue)
+    const phone = parsePhone(phoneRawValue)
     if (!phone.ok) {
       if (phone.reason !== 'empty') problems.push(`phone unparseable: ${phone.reason}`)
       note(`phone: ${phone.reason}`)
@@ -223,7 +223,7 @@ export async function parseMemberSheet(
       note('phone: suspicious prefix')
     }
 
-    const whatsapp = parseGhanaPhone(get(COL.whatsapp))
+    const whatsapp = parsePhone(get(COL.whatsapp))
     const joinedAt = toDateOnly(row.getCell(COL.timestamp).value)
 
     const profileExtra: Record<string, string> = {}

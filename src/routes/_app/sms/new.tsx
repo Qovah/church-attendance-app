@@ -73,6 +73,8 @@ function ComposePage() {
   })
 
   const recipients = preview.data?.recipients.length ?? 0
+  const internationalCount =
+    preview.data?.recipients.filter((r) => !r.phoneE164.startsWith('+233')).length ?? 0
   const estimate = estimateUnits(message, recipients)
   const blocked = describeBlockedSend(status)
 
@@ -225,6 +227,13 @@ function ComposePage() {
                * and a text cannot be recalled once delivered.
                */}
               <div className="space-y-2 text-sm">
+                {internationalCount > 0 ? (
+                  <p>
+                    {internationalCount} international{' '}
+                    {internationalCount === 1 ? 'number is' : 'numbers are'} included. International
+                    delivery rates may differ.
+                  </p>
+                ) : null}
                 <p>
                   This will spend about{' '}
                   <strong className="text-foreground">{estimate.totalUnits} SMS units</strong> and
@@ -275,6 +284,7 @@ function Audience({
 
   const { matched, recipients, excluded, possibleMinors, missingFamilyName } = preview
   const usesLastName = message.includes('{lastname}')
+  const international = recipients.filter((r) => !r.phoneE164.startsWith('+233'))
 
   return (
     <div className="mt-6 rounded-xl border bg-card p-5">
@@ -286,6 +296,23 @@ function Audience({
       <p className="mt-2 text-sm text-muted-foreground">
         {matched} {matched === 1 ? 'person matches' : 'people match'} these filters.
       </p>
+
+      {international.length > 0 ? (
+        <details className="mt-3 rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            {international.length} international {international.length === 1 ? 'number' : 'numbers'}{' '}
+            included
+          </summary>
+          <p className="mt-2 text-muted-foreground">International delivery rates may differ.</p>
+          <ul className="mt-2 space-y-1">
+            {international.map((recipient) => (
+              <li key={recipient.memberId}>
+                {recipient.displayName} · {recipient.phoneE164}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       {/*
        * Exclusions are listed, never netted off silently. "841 recipients"

@@ -16,7 +16,7 @@ import { eq } from 'drizzle-orm'
 import { db, pool } from '../src/db'
 import { user as userTable } from '../src/db/schema'
 import { auth, syntheticEmailForPhone } from '../src/lib/auth'
-import { parseGhanaPhone } from '../src/lib/phone'
+import { parsePhone } from '../src/lib/phone'
 
 function arg(flag: string): string | undefined {
   const argv = process.argv.slice(2)
@@ -42,9 +42,11 @@ async function main() {
    */
   if (password.length < 10) throw new Error('Password must be at least 10 characters.')
 
-  const phone = parseGhanaPhone(rawPhone)
+  const phone = parsePhone(rawPhone)
   if (!phone.ok) {
-    throw new Error(`Could not parse "${rawPhone}" as a Ghana phone number (${phone.reason}).`)
+    throw new Error(
+      `Could not parse "${rawPhone}" as a phone number (include the country code for foreign numbers) (${phone.reason}).`,
+    )
   }
 
   const email = emailArg ?? syntheticEmailForPhone(phone.e164)

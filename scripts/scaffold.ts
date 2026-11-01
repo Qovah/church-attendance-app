@@ -22,7 +22,7 @@ import { db, pool } from '../src/db'
 import { groups, rolePermissions, roles, user as userTable, userRoles } from '../src/db/schema'
 import { auth, syntheticEmailForPhone } from '../src/lib/auth'
 import { generateTemporaryPassword } from '../src/lib/passwords'
-import { parseGhanaPhone } from '../src/lib/phone'
+import { parsePhone } from '../src/lib/phone'
 import { PERMISSIONS, SEEDED_ROLES, withPrerequisites } from '../src/lib/permission-catalog'
 
 function arg(flag: string): string | null {
@@ -53,9 +53,11 @@ async function main() {
     return
   }
 
-  const parsed = parseGhanaPhone(phoneRaw)
+  const parsed = parsePhone(phoneRaw)
   if (!parsed.ok) {
-    console.error(`"${phoneRaw}" is not a valid Ghana phone number (${parsed.reason}).`)
+    console.error(
+      `"${phoneRaw}" is not a valid phone number. For foreign numbers, include the country code (${parsed.reason}).`,
+    )
     process.exitCode = 1
     return
   }
