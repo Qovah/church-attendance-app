@@ -343,10 +343,10 @@ async function main() {
     present: true,
   })
   check('second service attendance succeeds', promoted.ok, promoted.ok ? '' : promoted.error)
-  check('second attendance promotes first timer to visitor', (await stage(ids[0]!)) === 'visitor')
-  check('an established member is not changed to visitor', (await stage(ids[1]!)) === 'member')
+  check('second attendance promotes first timer to regular', (await stage(ids[0]!)) === 'regular')
+  check('an established member is not changed to regular', (await stage(ids[1]!)) === 'member')
   await call('markAttendance', { serviceId: second.id, memberIds: [ids[0]!], present: false })
-  check('unmarking does not demote a visitor', (await stage(ids[0]!)) === 'visitor')
+  check('unmarking does not demote a regular', (await stage(ids[0]!)) === 'regular')
   const [third] = await db
     .insert(services)
     .values({ serviceTypeId: type.id, serviceDate: '2019-01-20' })
@@ -366,7 +366,7 @@ async function main() {
     'concurrent attendance requests succeed',
     concurrent.every((r) => r.ok),
   )
-  check('concurrent services promote to visitor', (await stage(ids[2]!)) === 'visitor')
+  check('concurrent services promote to regular', (await stage(ids[2]!)) === 'regular')
   const promotions = await db
     .select()
     .from(auditLog)

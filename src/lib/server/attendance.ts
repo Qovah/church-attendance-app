@@ -427,7 +427,7 @@ export const markAttendance = createServerFn({ method: 'POST' })
 
           const promoted = await tx
             .update(members)
-            .set({ membershipStage: 'visitor', updatedAt: new Date() })
+            .set({ membershipStage: 'regular', updatedAt: new Date() })
             .where(
               and(
                 inArray(members.id, validIds),
@@ -445,7 +445,7 @@ export const markAttendance = createServerFn({ method: 'POST' })
                 entityId: member.id,
                 before: { membershipStage: 'first_timer' },
                 after: {
-                  membershipStage: 'visitor',
+                  membershipStage: 'regular',
                   reason: 'second_attendance',
                   serviceId: data.serviceId,
                 },
