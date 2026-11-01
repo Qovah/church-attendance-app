@@ -345,7 +345,7 @@ export function MemberForm({
             <Field
               label="Phone"
               htmlFor="phone"
-              hint="Leave blank if they have none — better blank than wrong."
+              hint="For foreign numbers, include the country code, e.g. +44. Leave blank if they have none."
             >
               <Input
                 id="phone"

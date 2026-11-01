@@ -1,19 +1,5 @@
-/**
- * Ghana phone number normalisation.
- *
- * Shared by the spreadsheet import and by phone-based login, so the number a
- * member registered with is guaranteed to match the number they log in with.
- *
- * Every case handled below was observed in the real source data (1,003 rows):
- *   848  clean local, `0244123456`
- *    44  blank
- *    35  containing spaces, `0246 081 847`
- *    20  two numbers in one cell, `0268855759/0558126267`
- *    10  international, `+233244139107`
- *     7  nine digits, leading zero lost, `545301415`
- *     1  destroyed by Excel into `2.72651E+18` — unrecoverable, must be re-collected
- *        plus free text such as "Same as above" and "N/A"
- */
+/** Phone normalisation: Ghana local numbers or explicit international numbers. */
+import { parsePhoneNumberFromString } from 'libphonenumber-js/max'
 
 /**
  * Ghana mobile prefixes in active use, as the two digits after the trunk `0`.
@@ -73,7 +59,15 @@ const GH_PREFIXES_EXTENDED = new Set([
 const NON_NUMERIC_PLACEHOLDERS = /^(n\/?a|none|nil|null|same|same as above|no number|unknown|-+)$/i
 
 export type PhoneParseResult =
-  | { ok: true; e164: string; national: string; extras: string[]; suspicious: boolean }
+  | {
+      ok: true
+      e164: string
+      national: string
+      extras: string[]
+      suspicious: boolean
+      /** Whether this is a Ghana number, regardless of input format. */
+      isGhana: boolean
+    }
   | { ok: false; reason: PhoneParseFailure; extras: string[] }
 
 export type PhoneParseFailure =
@@ -83,6 +77,7 @@ export type PhoneParseFailure =
   | 'too_short'
   | 'too_long'
   | 'unknown_prefix'
+  | 'unknown_country'
 
 /**
  * Split a raw cell into candidate numbers. Some cells hold two numbers
@@ -111,6 +106,28 @@ function normaliseOne(input: string): PhoneParseResult {
 
   let digits = trimmed.replace(/\D/g, '')
 
+  const international = trimmed.startsWith('+') || trimmed.startsWith('00')
+  const internationalDigits = trimmed.startsWith('00') ? digits.slice(2) : digits
+  if (international && !internationalDigits.startsWith('233')) {
+    if (internationalDigits.length > 15) return { ok: false, reason: 'too_long', extras: [] }
+    // Do not silently turn words, extensions, or a misplaced '+' into a number.
+    if (!/^(?:\+|00)[\d\s().-]+$/.test(trimmed)) {
+      return { ok: false, reason: 'unknown_country', extras: [] }
+    }
+    const phone = parsePhoneNumberFromString(`+${internationalDigits}`)
+    if (!phone || !phone.isValid()) {
+      return { ok: false, reason: 'unknown_country', extras: [] }
+    }
+    return {
+      ok: true,
+      e164: phone.number,
+      national: phone.formatNational(),
+      extras: [],
+      suspicious: false,
+      isGhana: false,
+    }
+  }
+
   // Strip the country code in any of its forms: +233…, 233…, 00233…
   if (digits.startsWith('00233')) digits = digits.slice(5)
   else if (digits.startsWith('233')) digits = digits.slice(3)
@@ -132,16 +149,17 @@ function normaliseOne(input: string): PhoneParseResult {
     national: `0${digits}`,
     extras: [],
     suspicious: !isCore,
+    isGhana: true,
   }
 }
 
 /**
- * Normalise a raw phone cell to E.164 (`+233XXXXXXXXX`).
+ * Normalise a raw phone cell to E.164. Local numbers default to Ghana.
  *
  * Returns the first parseable number as primary; any further numbers in the
  * same cell come back in `extras`.
  */
-export function parseGhanaPhone(raw: string | null | undefined): PhoneParseResult {
+export function parsePhone(raw: string | null | undefined): PhoneParseResult {
   if (raw == null) return { ok: false, reason: 'empty', extras: [] }
 
   const whole = String(raw).trim()
@@ -178,7 +196,7 @@ export function parseGhanaPhone(raw: string | null | undefined): PhoneParseResul
 
 /** Convenience: E.164 or null. Use when the failure reason doesn't matter. */
 export function toE164(raw: string | null | undefined): string | null {
-  const result = parseGhanaPhone(raw)
+  const result = parsePhone(raw)
   return result.ok ? result.e164 : null
 }
 

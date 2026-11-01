@@ -296,6 +296,7 @@ async function main() {
       row(`${PREFIX} Ama Mensah`, '0240000004'),
       /* Deliberately unparseable: this person must still be imported. */
       row(`${PREFIX} Kofi Broken`, 'not a phone number'),
+      row(`${PREFIX} Foreign`, '+44 7911 123456'),
       /* Same name, same phone, same month as the first: a duplicate. */
       row(`${PREFIX} Ama Mensah`, '0240000004'),
     ]),
@@ -307,7 +308,12 @@ async function main() {
     .select({ id: members.id, displayName: members.displayName, phoneE164: members.phoneE164 })
     .from(members)
     .where(like(members.displayName, `${PREFIX}%`))
-  check('every row with a name became a member', imported.length === 3, `got ${imported.length}`)
+  check('every row with a name became a member', imported.length === 4, `got ${imported.length}`)
+
+  check(
+    'an international phone survives spreadsheet import',
+    imported.find((m) => m.displayName.endsWith('Foreign'))?.phoneE164 === '+447911123456',
+  )
 
   const broken = imported.find((m) => m.displayName.includes('Kofi Broken'))
   check(
@@ -337,7 +343,7 @@ async function main() {
   )
   check(
     'and nothing was merged',
-    imported.every((m) => m.displayName.length > 0) && imported.length === 3,
+    imported.every((m) => m.displayName.length > 0) && imported.length === 4,
     'an import merged records on its own',
   )
 

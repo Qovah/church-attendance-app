@@ -12,11 +12,12 @@
  * under test.
  *
  * It creates its own throwaway users and its own service on a date far in the
- * past, marks real members present, and deletes everything it made on the way
+ * past, marks synthetic members present, and deletes everything it made on the way
  * out. It never closes a roll for a real service.
  */
 import 'dotenv/config'
-import { and, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
+import { globSync, readFileSync } from 'node:fs'
+import { and, eq, inArray, isNotNull } from 'drizzle-orm'
 import { toJSON } from 'seroval'
 import { db, pool } from '../src/db'
 import { assignRoleBySlug } from './harness-roles'
@@ -57,6 +58,16 @@ function check(label: string, condition: boolean, detail = '') {
 }
 
 function serverFnUrl(exportName: string): string {
+  if (process.env.CHECK_BUILT === 'true') {
+    for (const path of globSync('.output/server/**/*.mjs')) {
+      const source = readFileSync(path, 'utf8')
+      const match = new RegExp(
+        `id:"([a-f0-9]+)",name:"${exportName}",filename:"src/lib/server/attendance\\.ts"`,
+      ).exec(source)
+      if (match?.[1]) return `${BASE}/_serverFn/${match[1]}`
+    }
+    throw new Error(`No built server function found for ${exportName}.`)
+  }
   const id = Buffer.from(
     JSON.stringify({
       file: '/src/lib/server/attendance.ts?tss-serverfn-split',
@@ -186,6 +197,21 @@ async function cleanup() {
     await db.delete(services).where(eq(services.id, s.id))
   }
   await db.delete(serviceTypes).where(eq(serviceTypes.name, TEST_TYPE))
+  const testPeople = await db
+    .select({ id: members.id })
+    .from(members)
+    .where(
+      inArray(members.displayName, [
+        'ZZ Attendance Check A',
+        'ZZ Attendance Check B',
+        'ZZ Attendance Check C',
+      ]),
+    )
+  if (testPeople.length) {
+    const testIds = testPeople.map((p) => p.id)
+    await db.delete(auditLog).where(inArray(auditLog.entityId, testIds))
+    await db.delete(members).where(inArray(members.id, testIds))
+  }
 
   for (const phone of [ADMIN_PHONE, LEADER_PHONE]) {
     const email = syntheticEmailForPhone(phone)
@@ -209,13 +235,17 @@ async function main() {
     .returning({ id: serviceTypes.id })
   if (!type) throw new Error('Could not create the test service type.')
 
-  /* Three real markable members to mark. */
+  /* Synthetic members: attendance may now change their membership stage. */
   const people = await db
-    .select({ id: members.id, name: members.displayName })
-    .from(members)
-    .where(and(isNull(members.mergedIntoId), ne(members.status, 'deceased')))
-    .limit(3)
-  if (people.length < 3) throw new Error('Need at least 3 members in the database.')
+    .insert(members)
+    .values(
+      ['A', 'B', 'C'].map((suffix, i) => ({
+        displayName: `ZZ Attendance Check ${suffix}`,
+        phoneE164: `+23324000008${i}`,
+      })),
+    )
+    .returning({ id: members.id, name: members.displayName })
+
   const ids = people.map((p) => p.id)
 
   /* ---------------- as a cell leader ---------------- */
@@ -287,6 +317,61 @@ async function main() {
     viaGroupId: null,
   })
   check('a cell leader can mark any member present', marked.ok, marked.ok ? '' : marked.error)
+
+  const stage = async (id: string) =>
+    (
+      await db.query.members.findFirst({
+        where: eq(members.id, id),
+        columns: { membershipStage: true },
+      })
+    )?.membershipStage
+  check(
+    'first attendance leaves the member a first timer',
+    (await stage(ids[0]!)) === 'first_timer',
+  )
+  await call('markAttendance', { serviceId, memberIds: ids, present: true })
+  check('a retry at the same service does not promote', (await stage(ids[0]!)) === 'first_timer')
+  const [second] = await db
+    .insert(services)
+    .values({ serviceTypeId: type.id, serviceDate: '2019-01-13' })
+    .returning()
+  if (!second) throw new Error('Could not create second service.')
+  await db.update(members).set({ membershipStage: 'member' }).where(eq(members.id, ids[1]!))
+  const promoted = await call('markAttendance', {
+    serviceId: second.id,
+    memberIds: ids.slice(0, 2),
+    present: true,
+  })
+  check('second service attendance succeeds', promoted.ok, promoted.ok ? '' : promoted.error)
+  check('second attendance promotes first timer to visitor', (await stage(ids[0]!)) === 'visitor')
+  check('an established member is not changed to visitor', (await stage(ids[1]!)) === 'member')
+  await call('markAttendance', { serviceId: second.id, memberIds: [ids[0]!], present: false })
+  check('unmarking does not demote a visitor', (await stage(ids[0]!)) === 'visitor')
+  const [third] = await db
+    .insert(services)
+    .values({ serviceTypeId: type.id, serviceDate: '2019-01-20' })
+    .returning()
+  if (!third) throw new Error('Could not create third service.')
+  // This member has one attendance; two concurrent requests must promote exactly once.
+  const concurrent = await Promise.all(
+    [second.id, third.id].map((id) =>
+      call('markAttendance', {
+        serviceId: id,
+        memberIds: [ids[2]!],
+        present: true,
+      }),
+    ),
+  )
+  check(
+    'concurrent attendance requests succeed',
+    concurrent.every((r) => r.ok),
+  )
+  check('concurrent services promote to visitor', (await stage(ids[2]!)) === 'visitor')
+  const promotions = await db
+    .select()
+    .from(auditLog)
+    .where(and(eq(auditLog.entityId, ids[2]!), eq(auditLog.action, 'member.updated')))
+  check('automatic promotion is audited exactly once', promotions.length === 1)
 
   const rows1 = await db
     .select({ id: attendance.id })
@@ -569,7 +654,7 @@ async function main() {
     )[0]?.a ?? null
   check(
     'a cell leader DOES receive phone numbers',
-    (leaderDirectory.match(/\+233\d{9}/g) ?? []).length > 10,
+    leaderDirectory.includes('+233240000080'),
     'no phone numbers reached a cell leader',
   )
   check(

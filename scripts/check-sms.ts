@@ -21,6 +21,7 @@
  * discovering mid-test that it has texted real people.
  */
 import 'dotenv/config'
+import { globSync, readFileSync } from 'node:fs'
 import { eq, inArray, like } from 'drizzle-orm'
 import { fromCrossJSON, toJSON } from 'seroval'
 import { db, pool } from '../src/db'
@@ -43,7 +44,7 @@ import { estimateUnits, isGsm7, renderTemplate } from '../src/lib/sms/types'
 
 const BASE = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'
 
-const ADMIN_PHONE = '+233240000087'
+const ADMIN_PHONE = '+12025550123'
 const NAME_PREFIX = 'ZZSms'
 const CELL_NAME = 'ZZSms Cell'
 const SEGMENT_PREFIX = 'ZZSms'
@@ -59,7 +60,7 @@ const PEOPLE = [
   { name: `${NAME_PREFIX} Kofi`, phone: '+233200000701', gender: 'male' as const },
   { name: `${NAME_PREFIX} Esi`, phone: '+233200000702', gender: 'female' as const },
   { name: `${NAME_PREFIX} Yaw`, phone: null, gender: 'male' as const },
-  { name: `${NAME_PREFIX} Adwoa`, phone: '+233200000703', gender: 'female' as const },
+  { name: `${NAME_PREFIX} Adwoa`, phone: '+447911123456', gender: 'female' as const },
 ]
 
 /* Only ever used against a local dev database. */
@@ -80,6 +81,15 @@ function check(label: string, condition: boolean, detail = '') {
 }
 
 function serverFnUrl(file: string, exportName: string): string {
+  if (process.env.CHECK_BUILT === 'true') {
+    for (const path of globSync('.output/server/**/*.mjs')) {
+      const match = new RegExp(
+        `id:"([a-f0-9]+)",name:"${exportName}",filename:"src/lib/server/${file}\\.ts"`,
+      ).exec(readFileSync(path, 'utf8'))
+      if (match?.[1]) return `${BASE}/_serverFn/${match[1]}`
+    }
+    throw new Error(`No built server function found for ${file}.${exportName}.`)
+  }
   const id = Buffer.from(
     JSON.stringify({
       file: `/src/lib/server/${file}.ts?tss-serverfn-split`,
@@ -322,12 +332,16 @@ async function main() {
   } else {
     const preview = decode<{
       matched: number
-      recipients: { displayName: string; sharesHandsetWith: string[] }[]
+      recipients: { displayName: string; phoneE164: string; sharesHandsetWith: string[] }[]
       excluded: { noPhone: number; sharedHandset: number }
       description: string[]
       sample: unknown[]
     }>(previewRes.value)
 
+    check(
+      'international numbers are included in the campaign preview',
+      preview.recipients.some((r) => r.phoneE164 === '+447911123456'),
+    )
     check('all five match the cell filter', preview.matched === 5, String(preview.matched))
     check(
       'only three handsets receive it',

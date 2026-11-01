@@ -5,7 +5,7 @@ import { db } from '@/db'
 import { groups, members, roles, user as userTable, userRoles } from '@/db/schema'
 import { auth, syntheticEmailForPhone } from '@/lib/auth'
 import { MIN_PASSWORD_LENGTH, generateTemporaryPassword } from '@/lib/passwords'
-import { parseGhanaPhone } from '@/lib/phone'
+import { parsePhone } from '@/lib/phone'
 import {
   DELIVERY_CHANNELS,
   DELIVERY_DEFAULT,
@@ -77,10 +77,10 @@ async function provisionUser(input: {
 }): Promise<{ id: string; phoneE164: string | null; email: string }> {
   let phoneE164: string | null = null
   if (input.phone) {
-    const phone = parseGhanaPhone(input.phone)
+    const phone = parsePhone(input.phone)
     if (!phone.ok) {
       throw new Error(
-        `"${input.phone}" is not a valid Ghana phone number. They sign in with this, so it has to be right.`,
+        `"${input.phone}" is not a valid phone number. For foreign numbers, include the country code. They sign in with this, so it has to be right.`,
       )
     }
     phoneE164 = phone.e164

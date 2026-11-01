@@ -396,52 +396,90 @@ export const markAttendance = createServerFn({ method: 'POST' })
      * trusting the ids. Without this a merged-away member could be marked
      * present and would then be counted twice under two names.
      */
-    const valid = await db
-      .select({ id: members.id })
-      .from(members)
-      .where(and(inArray(members.id, data.memberIds), markable))
-    const validIds = valid.map((v) => v.id)
+    await db.transaction(async (tx) => {
+      // Lock in a stable order: simultaneous marks at different services must
+      // see each other before deciding whether this is the second attendance.
+      const valid = await tx
+        .select({ id: members.id })
+        .from(members)
+        .where(and(inArray(members.id, data.memberIds), markable))
+        .orderBy(asc(members.id))
+        .for('update')
+      const validIds = valid.map((v) => v.id)
 
-    if (validIds.length > 0) {
-      if (data.present) {
-        await db
-          .insert(attendance)
-          .values(
-            validIds.map((memberId) => ({
-              serviceId: data.serviceId,
-              memberId,
-              viaGroupId: data.viaGroupId,
-              method: 'group_leader' as const,
-              recordedBy: context.user.id,
-            })),
-          )
-          /* Idempotent: a retry or a double-tap must not error. */
-          .onConflictDoNothing({
-            target: [attendance.serviceId, attendance.memberId],
-          })
-      } else {
-        await db
-          .delete(attendance)
-          .where(
-            and(eq(attendance.serviceId, data.serviceId), inArray(attendance.memberId, validIds)),
-          )
-      }
+      if (validIds.length > 0) {
+        if (data.present) {
+          await tx
+            .insert(attendance)
+            .values(
+              validIds.map((memberId) => ({
+                serviceId: data.serviceId,
+                memberId,
+                viaGroupId: data.viaGroupId,
+                method: 'group_leader' as const,
+                recordedBy: context.user.id,
+              })),
+            )
+            /* Idempotent: a retry or a double-tap must not error. */
+            .onConflictDoNothing({
+              target: [attendance.serviceId, attendance.memberId],
+            })
 
-      /*
-       * Audited only when the roll was already closed — that is history being
-       * rewritten, and it is the case anyone will later want explained. Logging
-       * every ordinary tap would bury it under thousands of rows.
-       */
-      if (service.rollClosedAt) {
-        await recordAudit({
-          actorUserId: context.user.id,
-          action: data.present ? 'attendance.amended.marked' : 'attendance.amended.unmarked',
-          entityType: 'service',
-          entityId: data.serviceId,
-          after: { memberIds: validIds, count: validIds.length },
-        })
+          const promoted = await tx
+            .update(members)
+            .set({ membershipStage: 'visitor', updatedAt: new Date() })
+            .where(
+              and(
+                inArray(members.id, validIds),
+                eq(members.membershipStage, 'first_timer'),
+                sql`(select count(*) from ${attendance} where ${attendance.memberId} = ${members.id}) >= 2`,
+              ),
+            )
+            .returning({ id: members.id })
+          for (const member of promoted) {
+            await recordAudit(
+              {
+                actorUserId: context.user.id,
+                action: 'member.updated',
+                entityType: 'member',
+                entityId: member.id,
+                before: { membershipStage: 'first_timer' },
+                after: {
+                  membershipStage: 'visitor',
+                  reason: 'second_attendance',
+                  serviceId: data.serviceId,
+                },
+              },
+              tx,
+            )
+          }
+        } else {
+          await tx
+            .delete(attendance)
+            .where(
+              and(eq(attendance.serviceId, data.serviceId), inArray(attendance.memberId, validIds)),
+            )
+        }
+
+        /*
+         * Audited only when the roll was already closed — that is history being
+         * rewritten, and it is the case anyone will later want explained. Logging
+         * every ordinary tap would bury it under thousands of rows.
+         */
+        if (service.rollClosedAt) {
+          await recordAudit(
+            {
+              actorUserId: context.user.id,
+              action: data.present ? 'attendance.amended.marked' : 'attendance.amended.unmarked',
+              entityType: 'service',
+              entityId: data.serviceId,
+              after: { memberIds: validIds, count: validIds.length },
+            },
+            tx,
+          )
+        }
       }
-    }
+    })
 
     const [total] = await db
       .select({ value: count() })
