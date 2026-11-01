@@ -44,7 +44,7 @@ broken test suite and blocks every merge until the spending limit is raised.
 Only `main` and `staging` may run deployments. Each environment's build runs:
 
 ```bash
-pnpm check:client && pnpm typecheck && pnpm lint && pnpm format:check
+pnpm check:client && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build
 ```
 
 The deploy command is `pnpm deploy:ci`. Each environment pins `DEPLOY_BRANCH`
@@ -58,12 +58,28 @@ session advisory lock covers migration and upload, serializing concurrent runs
 against the same database. Use the direct endpoint, not Neon's `-pooler` endpoint.
 Database credentials are removed from the uploader's environment.
 
-The build connection is a Cloudflare GitHub App installation, and it does not
-follow a repository between GitHub accounts. After the move to `Qovah` the app
-has to be installed on the organisation and each Worker's build re-pointed at
-`Qovah/church-attendance-app`, in the dashboard — there is no Wrangler command
-for it. Until that is done, pushes build nothing and the deployed Workers
-simply stay on their last version.
+All three Workers are connected to `Qovah/church-attendance-app` through Workers
+Builds. The app Workers track `main` and `staging`, respectively. Both build from
+the repository root, use Node 24, and run the checks above before `pnpm deploy:ci`.
+Automatic builds are enabled and preview builds are disabled on every Worker.
+Build configuration can be managed through the Cloudflare Workers Builds API;
+it requires a user-scoped token with Workers Builds Configuration edit access.
+
+`ghlc-birthday-cron` tracks `main` and watches `workers/birthday-cron/*`,
+`package.json`, and `pnpm-lock.yaml`. Its build command is:
+
+```bash
+pnpm exec wrangler deploy --dry-run --config workers/birthday-cron/wrangler.jsonc
+```
+
+Its deploy command checks the branch before publishing the scheduler:
+
+```bash
+test "$WORKERS_CI_BRANCH" = main && pnpm exec wrangler deploy --config workers/birthday-cron/wrangler.jsonc
+```
+
+The scheduler retains its existing runtime secret and hourly cron. It has no
+database migration credential and no staging deployment.
 
 Do not put a migration URL in the shared Preview build base configuration or
 enable automatic feature previews. Feature migrations must first be tested in a
