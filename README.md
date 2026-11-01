@@ -292,6 +292,17 @@ Collected while building this; most cost real debugging time.
     log visible from the API. Reproduce a CI install with
     `git clone /path/to/repo /tmp/x && cd /tmp/x && pnpm install --frozen-lockfile`.
 
+21. **`Date.now()` is the Unix epoch at module scope on Workers.** workerd
+    advances its clock only on I/O, and module evaluation happens before any,
+    so a file-level `new Date()` reads 1970 — while `pnpm dev` on Node reads
+    the real time and looks fine. A Zod bound built this way,
+    `.max(new Date().getUTCFullYear())`, shipped to production as "must be
+    <= 1970" and rejected every modern birth year; the same constant in a
+    component server-rendered `max="1970"` into the HTML. Read the clock
+    inside the request: a `.refine()` rather than `.max()`, a value computed
+    in the component body rather than beside it. Reproduce with
+    `pnpm build && pnpm start`, never with `pnpm dev`.
+
 ### The birthday scheduler
 
 `workers/birthday-cron` is a second Worker with an hourly cron trigger that

@@ -27,9 +27,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-/** Caps the year field: nobody on this roll is born next year. */
-const THIS_YEAR = new Date().getFullYear()
-
 export const MONTHS = [
   'January',
   'February',
@@ -142,6 +139,17 @@ export function MemberForm({
 }) {
   const [values, setValues] = useState(initial)
 
+  /*
+   * Read inside the component, not as a module constant.
+   *
+   * This renders on the server too, and on Workers a module-scope
+   * `new Date()` is the Unix epoch — module evaluation happens before any
+   * I/O, and workerd only advances the clock on I/O. As a file-level constant
+   * this shipped `max="1970"` in the server-rendered HTML. Rendering happens
+   * during a request, so here it is the real year.
+   */
+  const thisYear = new Date().getFullYear()
+
   const set = <K extends keyof MemberFormValues>(key: K, value: MemberFormValues[K]) =>
     setValues((v) => ({ ...v, [key]: value }))
 
@@ -236,7 +244,7 @@ export function MemberForm({
             type="number"
             inputMode="numeric"
             min={1900}
-            max={THIS_YEAR}
+            max={thisYear}
             value={values.birthYear ?? ''}
             onChange={(e) => set('birthYear', e.target.value ? Number(e.target.value) : null)}
             placeholder="e.g. 1994"
