@@ -37,6 +37,8 @@ import { useId, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { STAGES } from '@/components/member-form'
+import { createSearcher } from '@/lib/search'
+import type { SearchFields } from '@/lib/search'
 
 export type MemberChoice = {
   id: string
@@ -71,31 +73,20 @@ const STAGE_LABELS: Record<string, string> = Object.fromEntries(
 )
 
 /**
- * Every search term has to appear somewhere in the row.
+ * What of each row is searchable, for the shared ranked matcher.
  *
- * Token-wise rather than as one substring, so "ama dansoman" finds Ama in the
- * Dansoman cell — which is exactly how someone disambiguates a duplicate name
- * when they can see two of them.
+ * The number is included when present, so "ama 0244" finds the right Ama —
+ * searching by number is how somebody with a phone in their hand actually
+ * identifies a member. `phoneDisplay` is the already-redacted value, so a
+ * viewer who may not see numbers cannot match on them either; absent or
+ * redacted numbers contribute nothing and the row still matches on name.
  */
-function matches(option: MemberChoice, terms: string[]): boolean {
-  if (terms.length === 0) return true
-  /*
-   * The number joins the haystack when present, so "ama 0244" finds the right
-   * Ama. Searching by number is how somebody with a phone in their hand
-   * actually identifies a member. Absent or redacted numbers contribute an
-   * empty string and so still match on name alone.
-   */
-  const haystack = `${option.name} ${option.cellName ?? ''} ${
-    STAGE_LABELS[option.membershipStage] ?? option.membershipStage
-  } ${option.phoneDisplay ?? ''}`.toLowerCase()
-  /* Digits-only copy, so "0244123456" matches a number shown as "024 412 3456". */
-  const digits = (option.phoneDisplay ?? '').replaceAll(/\D/g, '')
-  return terms.every((t) => {
-    if (haystack.includes(t)) return true
-    const termDigits = t.replaceAll(/\D/g, '')
-    return termDigits.length >= 3 && digits.includes(termDigits)
-  })
-}
+const searchFields = (option: MemberChoice): SearchFields => ({
+  name: option.name,
+  cellName: option.cellName,
+  extra: STAGE_LABELS[option.membershipStage] ?? option.membershipStage,
+  phoneDisplay: option.phoneDisplay,
+})
 
 export function MemberCombobox({
   value,
@@ -121,14 +112,16 @@ export function MemberCombobox({
     [options, value],
   )
 
+  /* Tokenised once per option list, not once per keystroke. */
+  const searcher = useMemo(() => createSearcher(options, searchFields), [options])
+
   const { visible, hiddenCount } = useMemo(() => {
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-    const found = options.filter((o) => matches(o, terms))
+    const found = searcher(query)
     return {
       visible: found.slice(0, MAX_VISIBLE),
       hiddenCount: Math.max(0, found.length - MAX_VISIBLE),
     }
-  }, [options, query])
+  }, [searcher, query])
 
   function pick(option: MemberChoice) {
     onChange(option.id)

@@ -155,7 +155,6 @@ export function MemberForm({
    * It is only a spinner bound either way. A future year is actually refused
    * by the server validator, which re-checks on every request.
    */
-  const [thisYear] = useState(() => new Date().getFullYear())
 
   const set = <K extends keyof MemberFormValues>(key: K, value: MemberFormValues[K]) =>
     setValues((v) => ({ ...v, [key]: value }))
@@ -241,24 +240,20 @@ export function MemberForm({
           </div>
         </Field>
 
-        <Field
-          label="Year of birth"
-          htmlFor="birthYear"
-          hint="Optional. Leave blank if they would rather not say."
-        >
-          <Input
-            id="birthYear"
-            type="number"
-            inputMode="numeric"
-            min={1900}
-            max={thisYear}
-            value={values.birthYear ?? ''}
-            onChange={(e) => set('birthYear', e.target.value ? Number(e.target.value) : null)}
-            placeholder="e.g. 1994"
-            className="h-11 w-32 tabular-nums"
-          />
-        </Field>
-
+        {/*
+         * Year of birth is deliberately not asked for here.
+         *
+         * Nothing in the app uses it: the birthday job, the monthly report and
+         * the segment builder all ask month-and-day questions. It was also the
+         * one field that could be filled in and silently lost — the server
+         * nulls `birthYear` unless a month is present, so "born 1994, day not
+         * given" saved cleanly and kept nothing.
+         *
+         * `birthYear` stays in `MemberFormValues` and is still submitted, so a
+         * year already on a record survives an edit untouched. Removing it
+         * from the type would send `null` on every save and quietly erase the
+         * years the import captured.
+         */}
         <Field label="Cell" htmlFor="cell" hint="Whoever leads this cell looks after them.">
           <Picker
             id="cell"
