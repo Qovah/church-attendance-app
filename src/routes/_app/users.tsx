@@ -442,6 +442,12 @@ function NewUserDialog({
                   name: m.name,
                   cellName: m.cellName,
                   membershipStage: m.membershipStage,
+                  /*
+                   * Passed here and not in the leader pickers: this is the
+                   * flow that mails a first password to whoever is chosen, so
+                   * picking the wrong duplicate has a credential consequence.
+                   */
+                  phoneDisplay: m.phoneDisplay,
                 }))}
                 emptyLabel="Search the roll…"
               />
