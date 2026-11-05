@@ -61,12 +61,12 @@ function LoginPage() {
        * they have never seen. Asking them to pick a method first would be
        * asking a question they cannot answer.
        *
-       * An "@" is the only thing that can disambiguate: a Ghana number never
+       * An "@" is the only thing that can disambiguate: a phone number never
        * contains one, and an email always does.
        */
       const asPhone = entry.includes('@') ? null : toE164(entry)
       if (!asPhone && !entry.includes('@')) {
-        throw new Error('That does not look like a Ghana phone number or an email address.')
+        throw new Error('That does not look like a phone number or an email address.')
       }
 
       const { error } = asPhone

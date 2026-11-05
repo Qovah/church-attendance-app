@@ -355,3 +355,16 @@ src/
 scripts/            Import, seed, admin bootstrap, checks
 docs/               Architecture, duplicate review CSV
 ```
+
+### Phone numbers and membership stages
+
+Local phone numbers default to Ghana. For other countries, enter the full number
+with `+` or `00` and the country code. Imports, member records, staff accounts,
+and sign-in share this normalisation. SMS campaigns include international
+numbers and list them separately in the preview; the send confirmation repeats
+the international count. Delivery and international charges depend on the SMS provider.
+
+Marking a first timer present at a second distinct service changes their stage
+to Regular and records the change in the audit log. Repeated marks at one service
+count once. Later stages are preserved, and unmarking attendance does not reverse
+a stage change. No database migration is required.

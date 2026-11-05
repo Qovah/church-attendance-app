@@ -150,7 +150,11 @@ function MarkAttendancePage() {
      * Re-read once the burst has settled, then drop the optimistic overlay for
      * anything the server now agrees with.
      */
-    await queryClient.invalidateQueries({ queryKey: ['attendance', serviceId] })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['attendance', serviceId] }),
+      queryClient.invalidateQueries({ queryKey: ['members'] }),
+      queryClient.invalidateQueries({ queryKey: ['member'] }),
+    ])
   }, [cellFilter, queryClient, serviceId])
 
   /* Don't leave a queued batch behind on navigation. */

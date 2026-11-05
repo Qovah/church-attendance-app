@@ -30,7 +30,7 @@ import {
   followUpFor,
 } from '@/lib/employment'
 import { can } from '@/lib/permission-catalog'
-import { parseGhanaPhone } from '@/lib/phone'
+import { parsePhone } from '@/lib/phone'
 import { MONTH_NAMES } from '@/lib/dates'
 import { recordAudit } from './audit'
 import { requirePermission } from './middleware'
@@ -493,9 +493,11 @@ export const updateMember = createServerFn({ method: 'POST' })
      */
     let phoneE164: string | null = null
     if (data.phone) {
-      const parsed = parseGhanaPhone(data.phone)
+      const parsed = parsePhone(data.phone)
       if (!parsed.ok) {
-        throw new Error(`"${data.phone}" is not a valid Ghana phone number (${parsed.reason}).`)
+        throw new Error(
+          `"${data.phone}" is not a valid phone number. For foreign numbers, include the country code (${parsed.reason}).`,
+        )
       }
       phoneE164 = parsed.e164
     }
@@ -590,9 +592,11 @@ export const createMember = createServerFn({ method: 'POST' })
   .handler(async ({ data, context }) => {
     let phoneE164: string | null = null
     if (data.phone) {
-      const parsed = parseGhanaPhone(data.phone)
+      const parsed = parsePhone(data.phone)
       if (!parsed.ok) {
-        throw new Error(`"${data.phone}" is not a valid Ghana phone number (${parsed.reason}).`)
+        throw new Error(
+          `"${data.phone}" is not a valid phone number. For foreign numbers, include the country code (${parsed.reason}).`,
+        )
       }
       phoneE164 = parsed.e164
     }

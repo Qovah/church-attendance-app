@@ -543,7 +543,7 @@ function NewUserDialog({
                   inputMode="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="024 123 4567"
+                  placeholder="024 123 4567 or +44…"
                   className="h-12 tabular-nums"
                 />
               </div>
