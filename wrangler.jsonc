@@ -146,15 +146,34 @@
     "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
 
     /*
+     * The approved sender names. Not secrets — they are the public name on a
+     * recipient's handset — so they live here, in the diff, where a change to
+     * what the congregation sees a text come from is reviewable.
+     *
+     * SIMPLYSEND_SENDER_ID is the default and the one unattended sends (login
+     * OTP, birthday greetings) always use. SIMPLYSEND_SENDER_IDS is the
+     * allowlist the compose screen offers and the server validates against; a
+     * name outside it is refused in `createCampaign` rather than passed to the
+     * provider, so sending as an unapproved name is not reachable by POSTing
+     * the endpoint directly.
+     *
+     * Both keys are still credential-adjacent in one sense: changing them
+     * changes who the church appears to be. Treat an edit here as needing the
+     * same review as a copy change that reaches 1,000 phones.
+     */
+    "SIMPLYSEND_SENDER_ID": "GHLC",
+    "SIMPLYSEND_SENDER_IDS": "GHLC,Bsh Sackey",
+
+    /*
      * No SMS leaves the Worker while this is "true" — OTP codes are written to
      * the log instead (`pnpm cf:tail`).
      *
-     * It is "true" deliberately, not by omission: SIMPLYSEND_API_KEY,
-     * SIMPLYSEND_ANON_KEY and SIMPLYSEND_SENDER_ID are all still empty, and the
-     * Sender ID is not yet approved by SimplySend. With real credentials absent
-     * the code falls back to dry-run anyway, so this only makes the intent
-     * explicit — and makes it impossible to start texting ~1,000 real people
-     * the moment a key is added, without someone also flipping this.
+     * It is "true" deliberately, not by omission. The sender names above are
+     * now configured, but SIMPLYSEND_API_KEY and SIMPLYSEND_ANON_KEY are NOT
+     * set on this Worker — they are set with `wrangler secret put`, and until
+     * they are, `getSmsProvider()` falls back to dry run regardless of this
+     * flag. Keeping it pinned means that adding those secrets cannot, on its
+     * own, start texting ~1,000 real people: someone also has to flip this.
      *
      * Flip to "false" only once `smsProviderStatus()` reports configured, which
      * the admin UI shows. Then test with ONE phone you own before any campaign.
@@ -194,6 +213,9 @@
       "vars": {
         "BETTER_AUTH_URL": "https://ghlc-attendance-staging.qovah.workers.dev",
         "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
+        /* Repeated, not inherited: an `env` block replaces `vars` wholesale. */
+        "SIMPLYSEND_SENDER_ID": "GHLC",
+        "SIMPLYSEND_SENDER_IDS": "GHLC,Bsh Sackey",
         "SMS_DRY_RUN": "true",
         "EMAIL_DRY_RUN": "true",
       },
@@ -242,6 +264,8 @@
     "vars": {
       "BETTER_AUTH_URL": "",
       "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
+      "SIMPLYSEND_SENDER_ID": "GHLC",
+      "SIMPLYSEND_SENDER_IDS": "GHLC,Bsh Sackey",
       "SMS_DRY_RUN": "true",
       /* A preview must never be able to email a real person. */
       "EMAIL_DRY_RUN": "true",

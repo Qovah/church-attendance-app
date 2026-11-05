@@ -53,6 +53,57 @@ function createDryRunProvider(reason: string): SmsProvider {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Sender IDs                                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The approved sender names, in preference order.
+ *
+ * Env rather than `app_settings` on purpose: a sender name is approved by
+ * SimplySend by hand over WhatsApp, so an admin cannot usefully invent one at
+ * runtime. Typing an unapproved name into a settings screen would produce a
+ * campaign that fails at the provider for every batch. The env var is
+ * therefore the allowlist, and the in-app choice is a pick from it.
+ *
+ * `SIMPLYSEND_SENDER_ID` remains the default and does not need to be repeated
+ * in `SIMPLYSEND_SENDER_IDS` — it is folded in here, first, so that a
+ * deployment that only ever set the old single-value var keeps working
+ * unchanged.
+ *
+ * Not cached: this is a string split, and a module-scope cache read once per
+ * isolate is how a stale value survives a `wrangler deploy` (CLAUDE.md §4).
+ */
+export function smsSenders(): string[] {
+  const listed = (process.env.SIMPLYSEND_SENDER_IDS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  const primary = process.env.SIMPLYSEND_SENDER_ID?.trim()
+  const ordered = primary ? [primary, ...listed.filter((s) => s !== primary)] : listed
+
+  /* De-duplicated, because "GHLC,GHLC" in env should not show twice in a dropdown. */
+  return [...new Set(ordered)]
+}
+
+/** The sender used when nobody picked one — automated sends, and the form's initial value. */
+export function defaultSmsSender(): string | null {
+  return smsSenders()[0] ?? null
+}
+
+/**
+ * Whether a sender name is one we are allowed to send as.
+ *
+ * Called in `createCampaign` on the value that came off the wire. The dropdown
+ * is UX; this is the check that matters, because every server function is a
+ * publicly POST-able endpoint (CLAUDE.md §2) and `sender` is a string a caller
+ * chooses. An unapproved one is rejected rather than passed to the provider.
+ */
+export function isApprovedSender(sender: string): boolean {
+  return smsSenders().includes(sender.trim())
+}
+
 let cached: SmsProvider | undefined
 /*
  * Kept beside the cached provider rather than parsed back out of its name.
@@ -74,7 +125,12 @@ export function getSmsProvider(): SmsProvider {
 
   const apiKey = process.env.SIMPLYSEND_API_KEY
   const anonKey = process.env.SIMPLYSEND_ANON_KEY
-  const defaultSender = process.env.SIMPLYSEND_SENDER_ID
+  /*
+   * Read through `defaultSmsSender()` rather than the raw var, so a deployment
+   * that configures only the new `SIMPLYSEND_SENDER_IDS` allowlist still counts
+   * as configured instead of silently falling back to dry run.
+   */
+  const defaultSender = defaultSmsSender()
   const baseUrl = process.env.SIMPLYSEND_BASE_URL
 
   if (process.env.SMS_DRY_RUN === 'true') {
