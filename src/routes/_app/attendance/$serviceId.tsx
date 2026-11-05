@@ -40,6 +40,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { formatServiceDate } from '@/lib/dates'
 import { attendanceSessionQueryOptions } from '@/lib/queries/attendance'
+import { createSearcher } from '@/lib/search'
 import {
   type AttendanceRosterRow,
   approveClosureInPerson,
@@ -202,14 +203,23 @@ function MarkAttendancePage() {
     return n
   }, [data.roster, isPresent])
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return data.roster.filter((r) => {
-      if (cellFilter && r.cellId !== cellFilter) return false
-      if (q && !r.displayName.toLowerCase().includes(q)) return false
-      return true
-    })
-  }, [data.roster, query, cellFilter])
+  /*
+   * The cell filter narrows the set *before* searching, so ranking only ever
+   * orders rows the leader is actually looking at. Tokenised once per roster
+   * (and per filter change), never per keystroke — this list is ~1,000 rows on
+   * whatever Android phone the leader owns.
+   */
+  const searcher = useMemo(() => {
+    const pool = cellFilter ? data.roster.filter((r) => r.cellId === cellFilter) : data.roster
+    return createSearcher(pool, (r) => ({ name: r.displayName }))
+  }, [data.roster, cellFilter])
+
+  /*
+   * Ranked and token-wise, not a substring: `%ama mensah%` never matched
+   * `Ama Kwesi Mensah`, and this roster is full of middle names, titles
+   * ("Ps Daniel Kwesi Konde Zah") and reversed name order. See §13.11.
+   */
+  const visible = useMemo(() => searcher(query), [searcher, query])
 
   /*
    * Virtualised against the WINDOW, not an inner scroll box. The app shell

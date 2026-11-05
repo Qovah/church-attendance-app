@@ -32,7 +32,8 @@
     "check:duplicates": "tsx scripts/check-duplicates.ts",
     "check:client": "tsx scripts/check-client-bundle.ts",
     "auth:set-password": "tsx scripts/set-password.ts",
-    "check:imports": "tsx scripts/check-imports.ts"
+    "check:imports": "tsx scripts/check-imports.ts",
+    "check:search": "tsx scripts/check-search.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.0",
