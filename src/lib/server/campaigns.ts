@@ -43,7 +43,13 @@ import {
 } from '@/db/schema'
 import { can } from '@/lib/permission-catalog'
 import { formatPhoneForDisplay } from '@/lib/phone'
-import { getSmsProvider, smsProviderStatus } from '@/lib/sms'
+import {
+  defaultSmsSender,
+  getSmsProvider,
+  isApprovedSender,
+  smsProviderStatus,
+  smsSenders,
+} from '@/lib/sms'
 import { PREFERRED_BATCH_SIZE, estimateUnits, renderTemplate } from '@/lib/sms/types'
 import type { SegmentRecipient } from '@/lib/server/segment-engine'
 import {
@@ -63,7 +69,16 @@ export type SmsStatus = {
   configured: boolean
   dryRun: boolean
   reason?: string
+  /** The default sender — what an unattended send goes out as. */
   senderId: string | null
+  /**
+   * Every approved sender name, for the compose screen's picker.
+   *
+   * Sent from here rather than exported as a constant from a client-safe
+   * module because the list is environment configuration, not a shared enum:
+   * preview and production have different approvals.
+   */
+  senders: string[]
   balance: { ok: true; balance: number; unit: string } | { ok: false; error: string } | null
 }
 
@@ -83,7 +98,8 @@ export const fetchSmsStatus = createServerFn({ method: 'GET' })
 
     return {
       ...status,
-      senderId: process.env.SIMPLYSEND_SENDER_ID ?? null,
+      senderId: defaultSmsSender(),
+      senders: smsSenders(),
       balance: balance.ok
         ? { ok: true, balance: balance.balance, unit: balance.unit }
         : { ok: false, error: balance.error },
@@ -100,6 +116,14 @@ const draftInput = z.object({
   /** Either a saved segment, or an inline one-off definition. */
   segmentId: z.string().uuid().nullable().default(null),
   definition: segmentDefinitionSchema.nullable().default(null),
+  /**
+   * Which approved sender name this goes out as. Null means "the default".
+   *
+   * Only shape is checked here; whether the name is *approved* is checked in
+   * the handler against the env allowlist, because a Zod enum built at module
+   * scope would freeze the list into the bundle at build time.
+   */
+  senderId: z.string().trim().min(1).max(64).nullable().default(null),
 })
 
 export const createCampaign = createServerFn({ method: 'POST' })
@@ -117,7 +141,26 @@ export const createCampaign = createServerFn({ method: 'POST' })
      * A live send still refuses, below and in the provider itself.
      */
     const dryRun = smsProviderStatus().dryRun
-    const senderId = process.env.SIMPLYSEND_SENDER_ID || (dryRun ? 'DRY-RUN' : '')
+
+    /*
+     * A picked sender is checked against the approved list here, not trusted.
+     * The dropdown on the compose screen is UX; this handler is a public POST
+     * endpoint, so `senderId` is an arbitrary caller-supplied string until
+     * proven otherwise. Sending as an unapproved name is not merely rejected
+     * by the provider — it is impersonation, so it fails closed even in dry
+     * run, where it would otherwise be recorded as if it were legitimate.
+     */
+    const requested = data.senderId?.trim() || null
+    if (requested && !isApprovedSender(requested)) {
+      const approved = smsSenders()
+      throw new Error(
+        approved.length > 0
+          ? `"${requested}" is not an approved sender name. Approved: ${approved.join(', ')}.`
+          : `"${requested}" is not an approved sender name, and none are configured for this environment.`,
+      )
+    }
+
+    const senderId = requested ?? defaultSmsSender() ?? (dryRun ? 'DRY-RUN' : '')
     if (!senderId) {
       throw new Error(
         'No SimplySend Sender ID is configured. SimplySend must approve one over WhatsApp before a campaign can be created.',
@@ -172,7 +215,18 @@ export const createCampaign = createServerFn({ method: 'POST' })
       action: 'sms.campaign.drafted',
       entityType: 'sms_campaign',
       entityId: created.id,
-      after: { name: data.name, messageTemplate: data.messageTemplate },
+      /*
+       * `senderId` is audited because it is the name ~1,000 people see the
+       * text come from. "Which of our two senders did that go out as?" is a
+       * question that gets asked after the fact, and the campaign row alone
+       * would not say whether it was chosen or inherited from the default.
+       */
+      after: {
+        name: data.name,
+        messageTemplate: data.messageTemplate,
+        senderId,
+        senderPicked: requested !== null,
+      },
     })
 
     return { id: created.id }

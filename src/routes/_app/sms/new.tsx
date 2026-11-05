@@ -33,6 +33,13 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { smsStatusQueryOptions } from '@/lib/queries/campaigns'
 import { createCampaign, sendCampaign } from '@/lib/server/campaigns'
 import { describeBlockedSend } from '@/lib/sms/display'
@@ -62,6 +69,14 @@ function ComposePage() {
   const [confirming, setConfirming] = useState(false)
 
   /*
+   * Starts at the configured default rather than empty, so a campaign composed
+   * without touching this control goes out as whatever unattended sends use.
+   * An empty initial value would make "I didn't choose" indistinguishable from
+   * "I chose the first one in the list".
+   */
+  const [sender, setSender] = useState<string>(status.senderId ?? '')
+
+  /*
    * The preview is a query keyed on the definition, so editing a filter
    * re-resolves it. Keyed on the serialised definition rather than debounced:
    * chips are discrete taps, not typing, so there is no intermediate state
@@ -73,13 +88,22 @@ function ComposePage() {
   })
 
   const recipients = preview.data?.recipients.length ?? 0
+  const internationalCount =
+    preview.data?.recipients.filter((r) => !r.phoneE164.startsWith('+233')).length ?? 0
   const estimate = estimateUnits(message, recipients)
   const blocked = describeBlockedSend(status)
 
   const send = useMutation({
     mutationFn: async () => {
       const { id } = await createCampaign({
-        data: { name: name.trim(), messageTemplate: message.trim(), segmentId: null, definition },
+        data: {
+          name: name.trim(),
+          messageTemplate: message.trim(),
+          segmentId: null,
+          definition,
+          /* Null, not '', when nothing is configured — the server reads null as "use the default". */
+          senderId: sender || null,
+        },
       })
       return sendCampaign({ data: { id } })
     },
@@ -103,7 +127,18 @@ function ComposePage() {
     },
   })
 
-  const ready = name.trim().length >= 2 && message.trim().length >= 2 && recipients > 0
+  /*
+   * A sender is required whenever any is configured. Without this a campaign
+   * could be composed with the picker left empty and silently fall back to the
+   * default on the server — which is the right fallback for an unattended job,
+   * but for a person at this screen it would mean the field they were shown
+   * had no effect.
+   */
+  const ready =
+    name.trim().length >= 2 &&
+    message.trim().length >= 2 &&
+    recipients > 0 &&
+    (status.senders.length === 0 || sender.length > 0)
 
   return (
     <div className="mx-auto w-full max-w-3xl">
@@ -142,6 +177,50 @@ function ComposePage() {
             For your records only — recipients never see this.
           </p>
         </div>
+
+        {/*
+         * The sender sits directly under the campaign name, above the message,
+         * because it is the one field here that recipients actually see — it is
+         * the name on their handset, and it decides whether the text reads as
+         * coming from the church or from a person. Writing the message first
+         * and discovering the sender afterwards is the wrong order.
+         *
+         * Only a pick from the approved list: SimplySend approves sender names
+         * by hand, so a free-text box would just be a way to compose a campaign
+         * that fails at the provider on every batch.
+         */}
+        {status.senders.length > 1 ? (
+          <div>
+            <Label htmlFor="campaign-sender">Send from</Label>
+            <Select value={sender} onValueChange={setSender}>
+              <SelectTrigger id="campaign-sender" className="mt-1.5 w-full sm:w-72">
+                <SelectValue placeholder="Choose a sender name" />
+              </SelectTrigger>
+              <SelectContent>
+                {status.senders.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s}
+                    {s === status.senderId ? ' (default)' : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              The name recipients see the message come from.
+            </p>
+          </div>
+        ) : status.senders.length === 1 ? (
+          <div>
+            <Label>Send from</Label>
+            <p className="mt-1.5 text-sm">
+              {status.senders[0]}
+              <span className="text-muted-foreground">
+                {' '}
+                — the only sender name approved for this environment.
+              </span>
+            </p>
+          </div>
+        ) : null}
 
         <div>
           <Label htmlFor="campaign-message">Message</Label>
@@ -225,11 +304,30 @@ function ComposePage() {
                * and a text cannot be recalled once delivered.
                */}
               <div className="space-y-2 text-sm">
+                {internationalCount > 0 ? (
+                  <p>
+                    {internationalCount} international{' '}
+                    {internationalCount === 1 ? 'number is' : 'numbers are'} included. International
+                    delivery rates may differ.
+                  </p>
+                ) : null}
                 <p>
                   This will spend about{' '}
                   <strong className="text-foreground">{estimate.totalUnits} SMS units</strong> and
                   cannot be undone.
                 </p>
+                {/*
+                 * Restated here because the sender is chosen near the top of a
+                 * long screen and is easy to leave on the wrong value while
+                 * concentrating on the audience filters further down. This is
+                 * the last point at which it can be corrected.
+                 */}
+                {sender ? (
+                  <p>
+                    Recipients will see it from{' '}
+                    <strong className="text-foreground">{sender}</strong>.
+                  </p>
+                ) : null}
                 {preview.data?.description.length ? (
                   <p className="text-muted-foreground">{preview.data.description.join(' · ')}</p>
                 ) : null}
@@ -275,6 +373,7 @@ function Audience({
 
   const { matched, recipients, excluded, possibleMinors, missingFamilyName } = preview
   const usesLastName = message.includes('{lastname}')
+  const international = recipients.filter((r) => !r.phoneE164.startsWith('+233'))
 
   return (
     <div className="mt-6 rounded-xl border bg-card p-5">
@@ -286,6 +385,23 @@ function Audience({
       <p className="mt-2 text-sm text-muted-foreground">
         {matched} {matched === 1 ? 'person matches' : 'people match'} these filters.
       </p>
+
+      {international.length > 0 ? (
+        <details className="mt-3 rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            {international.length} international {international.length === 1 ? 'number' : 'numbers'}{' '}
+            included
+          </summary>
+          <p className="mt-2 text-muted-foreground">International delivery rates may differ.</p>
+          <ul className="mt-2 space-y-1">
+            {international.map((recipient) => (
+              <li key={recipient.memberId}>
+                {recipient.displayName} · {recipient.phoneE164}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       {/*
        * Exclusions are listed, never netted off silently. "841 recipients"
