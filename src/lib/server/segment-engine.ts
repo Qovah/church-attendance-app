@@ -71,6 +71,19 @@ export const segmentDefinitionSchema = z
     ministryIds: z.array(z.string().uuid()).optional(),
     /** Consecutive missed counting occasions, reusing the watchlist rule. */
     absentAtLeast: z.number().int().min(1).max(20).nullable().optional(),
+    /**
+     * Specific people, named by id.
+     *
+     * The filters above are all predicates over attributes, which cannot
+     * express "text Ama" — the commonest real request there is, and the one
+     * the church kept having to do by hand. This clause ANDs with the others
+     * like any other, so naming people *narrows*; it does not override.
+     *
+     * Capped well below the provider's 1,000 because this is for a person or
+     * a handful, not a mailing list. A list of 300 ids pasted in here would be
+     * a frozen audience, which is the thing a segment exists to avoid.
+     */
+    memberIds: z.array(z.string().uuid()).max(100).optional(),
   })
   .strict()
 
@@ -118,6 +131,9 @@ function compile(definition: SegmentDefinition): SQL[] {
   if (hasValues(definition.ageGroupsReported)) {
     clauses.push(inArray(members.ageGroupReported, definition.ageGroupsReported))
   }
+  if (hasValues(definition.memberIds)) {
+    clauses.push(inArray(members.id, definition.memberIds))
+  }
   if (hasValues(definition.cellIds)) {
     clauses.push(inArray(members.primaryCellId, definition.cellIds))
   }
@@ -149,6 +165,22 @@ export type SegmentRecipient = {
   sharesHandsetWith: string[]
 }
 
+/**
+ * Somebody named explicitly who the predicate then excluded.
+ *
+ * Reported by name, not merely counted. Naming a person is an unambiguous
+ * statement that they should receive this, so dropping them silently because
+ * they are `inactive` or sit outside a cell filter is the exact failure this
+ * module's rule 2 exists to prevent — and far more visible here than in an
+ * attribute filter, because the sender can see who is missing.
+ */
+export type NamedExclusion = {
+  memberId: string
+  displayName: string
+  /** Why it is plausible they were dropped: usually a non-active status. */
+  status: string
+}
+
 export type SegmentResolution = {
   /** People matching the predicate, before any exclusion. */
   matched: number
@@ -159,6 +191,8 @@ export type SegmentResolution = {
     /** Matched, reachable, but folded into somebody else's message. */
     sharedHandset: number
   }
+  /** Named in `memberIds` but excluded by the rest of the predicate. */
+  namedNotMatched: NamedExclusion[]
   /** Recipients whose reported bracket may put them under 18. */
   possibleMinors: number
   /** Recipients with no family name — `{lastname}` would render empty. */
@@ -244,6 +278,29 @@ export async function resolveSegment(definition: SegmentDefinition): Promise<Seg
     })
   }
 
+  /*
+   * Named people the predicate dropped, looked up after every other filter so
+   * the diff reflects the real outcome rather than just the id clause. The
+   * extra query only runs when somebody was actually named.
+   */
+  let namedNotMatched: NamedExclusion[] = []
+  if (hasValues(definition.memberIds)) {
+    const survived = new Set(rows.map((r) => r.memberId))
+    const missing = definition.memberIds.filter((id) => !survived.has(id))
+    if (missing.length > 0) {
+      const missingRows = await db
+        .select({
+          memberId: members.id,
+          displayName: members.displayName,
+          status: members.status,
+        })
+        .from(members)
+        .where(inArray(members.id, missing))
+        .orderBy(asc(byName))
+      namedNotMatched = missingRows
+    }
+  }
+
   const recipients = [...byPhone.values()]
   const minorBrackets = new Set(
     rows
@@ -255,6 +312,7 @@ export async function resolveSegment(definition: SegmentDefinition): Promise<Seg
     matched,
     recipients,
     excluded: { noPhone, sharedHandset },
+    namedNotMatched,
     possibleMinors: recipients.filter((r) => minorBrackets.has(r.memberId)).length,
     missingFamilyName: recipients.filter((r) => !r.familyName).length,
   }
@@ -276,7 +334,11 @@ const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replaceA
 
 export function describeSegment(
   definition: SegmentDefinition,
-  names: { cells?: Map<string, string>; ministries?: Map<string, string> } = {},
+  names: {
+    cells?: Map<string, string>
+    ministries?: Map<string, string>
+    members?: Map<string, string>
+  } = {},
 ): string[] {
   const parts: string[] = []
   parts.push(
@@ -284,6 +346,25 @@ export function describeSegment(
       ? definition.statuses.map(titleCase).join(' or ')
       : 'Active members',
   )
+
+  /*
+   * Named people come first after the status, because when a campaign went to
+   * three people by name that is the whole story of its audience and should
+   * not be read out after five attribute filters. Falls back to a count when
+   * no name map was supplied — the send-time audit has no map, and "3 named
+   * people" is still truthful where a list of raw uuids would not be useful.
+   */
+  if (hasValues(definition.memberIds)) {
+    const resolved = definition.memberIds.flatMap((id) => {
+      const name = names.members?.get(id)
+      return name ? [name] : []
+    })
+    const count = definition.memberIds.length
+    const noun = count === 1 ? 'named person' : 'named people'
+    parts.push(
+      resolved.length === count ? `${count} ${noun}: ${resolved.join(', ')}` : `${count} ${noun}`,
+    )
+  }
 
   if (hasValues(definition.stages)) parts.push(definition.stages.map(titleCase).join(' or '))
   if (hasValues(definition.genders)) parts.push(definition.genders.map(titleCase).join(' or '))

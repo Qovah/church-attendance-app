@@ -371,7 +371,8 @@ function Audience({
     )
   }
 
-  const { matched, recipients, excluded, possibleMinors, missingFamilyName } = preview
+  const { matched, recipients, excluded, possibleMinors, missingFamilyName, namedNotMatched } =
+    preview
   const usesLastName = message.includes('{lastname}')
   const international = recipients.filter((r) => !r.phoneE164.startsWith('+233'))
 
@@ -401,6 +402,40 @@ function Audience({
             ))}
           </ul>
         </details>
+      ) : null}
+
+      {/*
+       * Named people the filters then dropped, called out before the ordinary
+       * exclusions and by name.
+       *
+       * This is the one exclusion the sender can be certain is a mistake:
+       * they typed a name, so they believe that person is included. The usual
+       * cause is the default `active` status filter against someone marked
+       * inactive or relocated. Left silent, the count would simply be one
+       * lower than the selection and nobody would notice which name went.
+       */}
+      {namedNotMatched.length > 0 ? (
+        <div className="mt-3 rounded-lg border border-dashed p-3">
+          <p className="text-sm font-medium">
+            {namedNotMatched.length === 1
+              ? 'One person you named will NOT receive this'
+              : `${namedNotMatched.length} people you named will NOT receive this`}
+          </p>
+          <ul className="mt-1.5 space-y-1 text-sm text-muted-foreground">
+            {namedNotMatched.map((person) => (
+              <li key={person.memberId}>
+                {person.displayName}
+                {person.status === 'active'
+                  ? ' — excluded by the other filters'
+                  : ` — marked ${person.status}`}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Naming someone narrows the audience rather than overriding it. Set the filters above
+            back to “any” — including Membership stage and Cell — to reach them.
+          </p>
+        </div>
       ) : null}
 
       {/*

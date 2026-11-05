@@ -43,6 +43,21 @@ export type MemberChoice = {
   name: string
   cellName: string | null
   membershipStage: string
+  /**
+   * The member's number, already formatted, when the caller has it.
+   *
+   * Optional on purpose. Cell and stage alone do not separate two people who
+   * share a display name, and this roster has real duplicates — so where the
+   * consequence of picking the wrong one is serious (granting a login mails
+   * that account's first password to a handset) the caller passes this and the
+   * number is shown.
+   *
+   * `undefined` means "the caller does not supply numbers here" and `null`
+   * means "there is no number, or you may not see it"; both render as before,
+   * which is why the leader pickers are unaffected. Nothing in this component
+   * may *depend* on it: ~70 members have no number and must stay selectable.
+   */
+  phoneDisplay?: string | null
 }
 
 /**
@@ -64,10 +79,22 @@ const STAGE_LABELS: Record<string, string> = Object.fromEntries(
  */
 function matches(option: MemberChoice, terms: string[]): boolean {
   if (terms.length === 0) return true
+  /*
+   * The number joins the haystack when present, so "ama 0244" finds the right
+   * Ama. Searching by number is how somebody with a phone in their hand
+   * actually identifies a member. Absent or redacted numbers contribute an
+   * empty string and so still match on name alone.
+   */
   const haystack = `${option.name} ${option.cellName ?? ''} ${
     STAGE_LABELS[option.membershipStage] ?? option.membershipStage
-  }`.toLowerCase()
-  return terms.every((t) => haystack.includes(t))
+  } ${option.phoneDisplay ?? ''}`.toLowerCase()
+  /* Digits-only copy, so "0244123456" matches a number shown as "024 412 3456". */
+  const digits = (option.phoneDisplay ?? '').replaceAll(/\D/g, '')
+  return terms.every((t) => {
+    if (haystack.includes(t)) return true
+    const termDigits = t.replaceAll(/\D/g, '')
+    return termDigits.length >= 3 && digits.includes(termDigits)
+  })
 }
 
 export function MemberCombobox({
@@ -141,6 +168,12 @@ export function MemberCombobox({
             <>
               <span className="font-medium">{selected.name}</span>
               <span className="text-muted-foreground">
+                {/*
+                 * The number comes before the cell on the confirmed selection:
+                 * this line is the last thing read before granting access, and
+                 * the number is what proves it is the right person.
+                 */}
+                {selected.phoneDisplay ? ` · ${selected.phoneDisplay}` : ''}
                 {selected.cellName ? ` · ${selected.cellName}` : ' · no cell'}
               </span>
             </>
@@ -224,6 +257,11 @@ export function MemberCombobox({
                    * is worth noticing.
                    */}
                   <span className="block truncate text-xs text-muted-foreground">
+                    {/*
+                     * Number first where the caller supplies one, because it
+                     * is the only field here that is unique to a person.
+                     */}
+                    {option.phoneDisplay ? `${option.phoneDisplay} · ` : ''}
                     {option.cellName ?? 'No cell'} ·{' '}
                     {STAGE_LABELS[option.membershipStage] ?? option.membershipStage}
                   </span>

@@ -33,10 +33,12 @@
  * break hydration across the whole app.
  */
 import { createServerFn } from '@tanstack/react-start'
-import { and, asc, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, eq, ilike, inArray, isNotNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { groups, members, savedSegments } from '@/db/schema'
+import { can } from '@/lib/permission-catalog'
+import { formatPhoneForDisplay } from '@/lib/phone'
 import { recordAudit } from '@/lib/server/audit'
 import { requirePermission } from '@/lib/server/middleware'
 import {
@@ -45,18 +47,19 @@ import {
   segmentDefinitionSchema,
 } from '@/lib/server/segment-engine'
 import type {
+  NamedExclusion,
   SegmentDefinition,
   SegmentRecipient,
   SegmentResolution,
 } from '@/lib/server/segment-engine'
-import { notMerged } from '@/lib/server/roster-filters'
+import { byName, notMerged } from '@/lib/server/roster-filters'
 
 /*
  * Re-exported as *types* so components can keep importing them from here.
  * `export type` is erased at compile time, so it creates no runtime edge to
  * the engine and cannot pull the database into the browser.
  */
-export type { SegmentDefinition, SegmentRecipient, SegmentResolution }
+export type { NamedExclusion, SegmentDefinition, SegmentRecipient, SegmentResolution }
 
 /* ------------------------------------------------------------------ */
 /* Server functions                                                   */
@@ -106,6 +109,121 @@ export const fetchSegmentOptions = createServerFn({ method: 'GET' })
     }
   })
 
+export type MemberSearchResult = {
+  id: string
+  displayName: string
+  cellName: string | null
+  status: string
+  /** Whether a text can reach them at all, regardless of who may see it. */
+  hasPhone: boolean
+  /**
+   * The number this campaign would actually text, formatted for reading.
+   *
+   * Shown because the sender is about to spend money reaching this handset and
+   * "Ama Mensah" is not enough to catch picking the wrong Ama — the roster has
+   * genuine duplicates and families sharing a name. The number is the only
+   * field that disambiguates them.
+   *
+   * Null when the viewer lacks `members.read.phone` — redacted here, in the
+   * handler, not hidden in the component, so the number never reaches a
+   * browser that is not entitled to it. `hasPhone` still says whether one
+   * exists, so an unreachable person is visible either way.
+   *
+   * Not sourced from `fetchMembers`: that is gated on `members.read` (which
+   * someone composing a campaign need not hold), returns the entire roll of
+   * ~1,000 rows including home addresses, and has no name search. This query
+   * returns at most 20 rows and no addresses.
+   */
+  phoneDisplay: string | null
+}
+
+/** Minimum characters before searching, so this cannot be used to page the roll. */
+const MEMBER_SEARCH_MIN = 2
+const MEMBER_SEARCH_LIMIT = 20
+
+/**
+ * Find people by name, to add to a segment individually.
+ *
+ * The attribute filters cannot express "text this one person", which is the
+ * request the office actually makes most often — a reminder to one leader, a
+ * note to a family. Before this they did it from their own phone, outside the
+ * app, so it was never recorded or audited.
+ *
+ * Returns at most 20 and requires two characters: enough to find a person you
+ * can already name, not enough to walk the roster. Merged tombstones are
+ * excluded like every other roster query, or a duplicate would be selectable
+ * and then resolve to nobody.
+ */
+export const searchSegmentMembers = createServerFn({ method: 'GET' })
+  .middleware([requirePermission('segments.read')])
+  .validator((data: unknown) =>
+    z.object({ query: z.string().trim().min(MEMBER_SEARCH_MIN).max(80) }).parse(data),
+  )
+  .handler(async ({ data, context }): Promise<MemberSearchResult[]> => {
+    const canSeeContacts = can(context.permissions, 'members.read.phone')
+    /* Escaped so a name containing % or _ searches literally. */
+    const escaped = data.query.replaceAll(/[\\%_]/g, (c) => `\\${c}`)
+
+    const rows = await db
+      .select({
+        id: members.id,
+        displayName: members.displayName,
+        cellName: groups.name,
+        status: members.status,
+        phoneE164: members.phoneE164,
+      })
+      .from(members)
+      .leftJoin(groups, eq(groups.id, members.primaryCellId))
+      .where(and(notMerged, ilike(members.displayName, `%${escaped}%`)))
+      .orderBy(asc(byName))
+      .limit(MEMBER_SEARCH_LIMIT)
+
+    return rows.map((r) => ({
+      id: r.id,
+      displayName: r.displayName,
+      cellName: r.cellName,
+      status: r.status,
+      hasPhone: Boolean(r.phoneE164),
+      phoneDisplay: canSeeContacts && r.phoneE164 ? formatPhoneForDisplay(r.phoneE164) : null,
+    }))
+  })
+
+/**
+ * Names for a set of ids, so the builder can label chips it was handed.
+ *
+ * A saved segment or a reloaded draft carries only uuids; without this the
+ * picker would render "3 selected" and the sender could not tell who.
+ */
+export const fetchSegmentMemberNames = createServerFn({ method: 'GET' })
+  .middleware([requirePermission('segments.read')])
+  .validator((data: unknown) => z.object({ ids: z.array(z.string().uuid()).max(100) }).parse(data))
+  .handler(async ({ data, context }): Promise<MemberSearchResult[]> => {
+    if (data.ids.length === 0) return []
+    const canSeeContacts = can(context.permissions, 'members.read.phone')
+
+    const rows = await db
+      .select({
+        id: members.id,
+        displayName: members.displayName,
+        cellName: groups.name,
+        status: members.status,
+        phoneE164: members.phoneE164,
+      })
+      .from(members)
+      .leftJoin(groups, eq(groups.id, members.primaryCellId))
+      .where(and(notMerged, inArray(members.id, data.ids)))
+      .orderBy(asc(byName))
+
+    return rows.map((r) => ({
+      id: r.id,
+      displayName: r.displayName,
+      cellName: r.cellName,
+      status: r.status,
+      hasPhone: Boolean(r.phoneE164),
+      phoneDisplay: canSeeContacts && r.phoneE164 ? formatPhoneForDisplay(r.phoneE164) : null,
+    }))
+  })
+
 export type SegmentPreview = SegmentResolution & {
   description: string[]
   /** Capped sample for the UI; `recipients` is the full list. */
@@ -126,12 +244,19 @@ export const previewSegment = createServerFn({ method: 'POST' })
   .validator((data: unknown) => segmentDefinitionSchema.parse(data ?? {}))
   .handler(async ({ data }): Promise<SegmentPreview> => {
     const resolution = await resolveSegment(data)
-    const [cells, ministries] = await Promise.all([
+    const [cells, ministries, named] = await Promise.all([
       db.select({ id: groups.id, name: groups.name }).from(groups).where(eq(groups.type, 'cell')),
       db
         .select({ id: groups.id, name: groups.name })
         .from(groups)
         .where(eq(groups.type, 'ministry')),
+      /* Only when people were named; otherwise this is an IN () on nothing. */
+      data.memberIds && data.memberIds.length > 0
+        ? db
+            .select({ id: members.id, name: members.displayName })
+            .from(members)
+            .where(inArray(members.id, data.memberIds))
+        : Promise.resolve([]),
     ])
 
     return {
@@ -139,6 +264,7 @@ export const previewSegment = createServerFn({ method: 'POST' })
       description: describeSegment(data, {
         cells: new Map(cells.map((c) => [c.id, c.name])),
         ministries: new Map(ministries.map((m) => [m.id, m.name])),
+        members: new Map(named.map((m) => [m.id, m.name])),
       }),
       sample: resolution.recipients.slice(0, PREVIEW_SAMPLE),
     }

@@ -165,20 +165,33 @@
     "SIMPLYSEND_SENDER_IDS": "GHLC,Bsh Sackey",
 
     /*
-     * No SMS leaves the Worker while this is "true" — OTP codes are written to
-     * the log instead (`pnpm cf:tail`).
+     * LIVE. SMS actually leaves this Worker and reaches real handsets.
      *
-     * It is "true" deliberately, not by omission. The sender names above are
-     * now configured, but SIMPLYSEND_API_KEY and SIMPLYSEND_ANON_KEY are NOT
-     * set on this Worker — they are set with `wrangler secret put`, and until
-     * they are, `getSmsProvider()` falls back to dry run regardless of this
-     * flag. Keeping it pinned means that adding those secrets cannot, on its
-     * own, start texting ~1,000 real people: someone also has to flip this.
+     * Turned off deliberately, with SIMPLYSEND_API_KEY and SIMPLYSEND_ANON_KEY
+     * set as Worker secrets, so `getSmsProvider()` returns the real adapter
+     * rather than the dry-run one. There is now no brake left in config: a
+     * campaign sent from the admin UI spends credit and texts the roll.
      *
-     * Flip to "false" only once `smsProviderStatus()` reports configured, which
-     * the admin UI shows. Then test with ONE phone you own before any campaign.
+     * What this implies, written down because it is no longer obvious:
+     *
+     * - The account balance is finite and small relative to the roll. ~924
+     *   members have a phone number; at one unit per 160-character part, a
+     *   single full-roll campaign costs ~924 units. `sendCampaign`
+     *   pre-flights the balance and refuses rather than texting half the
+     *   congregation, but check the figure in the admin UI before a blast.
+     *
+     * - The birthday job can now send unattended. It is gated on the
+     *   `birthdays.enabled` row in `app_settings`, NOT on anything in this
+     *   file, so the kill switch for automatic sending lives in the database
+     *   and is set from /sms/birthdays. Confirm it reads as you intend.
+     *
+     * - A message cannot be recalled. There is no equivalent of a revert here.
+     *
+     * To stand everything down, set this back to "true" and redeploy: unlike a
+     * secret, a var only takes effect on deploy. Removing the secrets also
+     * forces the dry-run fallback, and is the faster brake if it is urgent.
      */
-    "SMS_DRY_RUN": "true",
+    "SMS_DRY_RUN": "false",
 
     /*
      * Cloudflare Email Sending. The account id and From address are not
@@ -216,7 +229,13 @@
         /* Repeated, not inherited: an `env` block replaces `vars` wholesale. */
         "SIMPLYSEND_SENDER_ID": "GHLC",
         "SIMPLYSEND_SENDER_IDS": "GHLC,Bsh Sackey",
-        "SMS_DRY_RUN": "true",
+        /*
+         * LIVE on staging too, and staging holds the same live credentials as
+         * production. Staging texts therefore cost the same real credit from
+         * the same account and reach the same real phones — it is not a
+         * sandbox. Test with a number you own, never with a segment.
+         */
+        "SMS_DRY_RUN": "false",
         "EMAIL_DRY_RUN": "true",
       },
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "230383731bcf45b58d91f37233d746fd" }],
@@ -240,11 +259,19 @@
    *   still behave against realistic data — and it holds a copy of real member
    *   records, so it is not a dumping ground either.
    *
-   * - SMS_DRY_RUN pinned "true", and not merely inherited. If production ever
-   *   flips to live sending, previews must not follow: a preview URL is the
-   *   last place that should be able to text a thousand people. This is the
-   *   setting that costs real money and reaches real phones, so it is pinned
-   *   in both places rather than defaulted in one.
+   * - SMS_DRY_RUN is "false" here, which is the one respect in which a preview
+   *   is NOT safer than production. This was asked for deliberately, and it is
+   *   worth being plain about the cost: a preview is built from whatever is on
+   *   a feature branch, the preview base config holds the same live SimplySend
+   *   credentials as production, and so an unreviewed commit can spend the
+   *   church's credit and text real members. A bad segment predicate on a
+   *   half-finished branch is enough.
+   *
+   *   This file previously argued the opposite — that a preview URL is the
+   *   last place that should be able to text a thousand people. That reasoning
+   *   has not been refuted, only overridden, and it is left recorded here so
+   *   the decision can be revisited rather than rediscovered. Setting this
+   *   back to "true", or removing the preview secrets, restores the brake.
    *
    * Preview secrets are SEPARATE from production secrets. BETTER_AUTH_SECRET
    * must be configured on the Preview base config (for future builds) and on
@@ -266,8 +293,12 @@
       "SIMPLYSEND_BASE_URL": "https://rakfgufxthwlzmwxbdju.supabase.co/functions/v1",
       "SIMPLYSEND_SENDER_ID": "GHLC",
       "SIMPLYSEND_SENDER_IDS": "GHLC,Bsh Sackey",
-      "SMS_DRY_RUN": "true",
-      /* A preview must never be able to email a real person. */
+      "SMS_DRY_RUN": "false",
+      /*
+       * Still "true", and now the only dry-run brake a preview has left.
+       * Email here carries a new account's first password, so a preview must
+       * never be able to send one to a real person.
+       */
       "EMAIL_DRY_RUN": "true",
     },
     "hyperdrive": [
