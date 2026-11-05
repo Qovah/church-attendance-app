@@ -5,7 +5,8 @@ import { db } from '@/db'
 import { groups, members, roles, user as userTable, userRoles } from '@/db/schema'
 import { auth, syntheticEmailForPhone } from '@/lib/auth'
 import { MIN_PASSWORD_LENGTH, generateTemporaryPassword } from '@/lib/passwords'
-import { parsePhone } from '@/lib/phone'
+import { can } from '@/lib/permission-catalog'
+import { formatPhoneForDisplay, parsePhone } from '@/lib/phone'
 import {
   DELIVERY_CHANNELS,
   DELIVERY_DEFAULT,
@@ -563,7 +564,9 @@ export const changeOwnPassword = createServerFn({ method: 'POST' })
  */
 export const fetchGrantableMembers = createServerFn({ method: 'GET' })
   .middleware([requirePermission('users.create')])
-  .handler(async () => {
+  .handler(async ({ context }) => {
+    const canSeeContacts = can(context.permissions, 'members.read.phone')
+
     const rows = await db
       .select({
         id: members.id,
@@ -585,6 +588,20 @@ export const fetchGrantableMembers = createServerFn({ method: 'GET' })
       membershipStage: r.membershipStage,
       hasPhone: r.phoneE164 !== null,
       hasEmail: r.email !== null,
+      /**
+       * The number, so the picker can say WHICH person this is.
+       *
+       * Cell and stage were not enough: the roster has genuine duplicate
+       * names, and granting a login to the wrong one of two people called
+       * "Ama Mensah" sends that account's first password — a credential — to
+       * the wrong handset. The number is what tells them apart, and it is
+       * also the thing the member will actually sign in with.
+       *
+       * Redacted in the handler for anyone without `members.read.phone`, so
+       * it never reaches a browser that is not entitled to it. `hasPhone`
+       * still carries reachability either way.
+       */
+      phoneDisplay: canSeeContacts && r.phoneE164 ? formatPhoneForDisplay(r.phoneE164) : null,
     }))
   })
 

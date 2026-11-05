@@ -7,6 +7,7 @@
  * would be more expressive and, on a phone, unusable — and an audience nobody
  * can read back before spending money on it is a liability, not a feature.
  */
+import { MemberPicker } from '@/components/member-picker'
 import { ToggleChips } from '@/components/toggle-chips'
 import { MONTH_NAMES } from '@/lib/dates'
 import type { SegmentBuilderOptions, SegmentDefinition } from '@/lib/server/segments'
@@ -51,6 +52,17 @@ export function SegmentBuilder({
 
   return (
     <div className="space-y-6">
+      {/*
+       * First, above the attribute filters, because "text this one person" is
+       * a different intent from "text everyone who matches" and the person
+       * holding that intent should not have to scroll past six filters they do
+       * not want to find it.
+       */}
+      <MemberPicker
+        selected={value.memberIds ?? []}
+        onChange={(memberIds) => patch({ memberIds })}
+      />
+
       <ToggleChips
         label="Membership stage"
         anyLabel="Any stage"

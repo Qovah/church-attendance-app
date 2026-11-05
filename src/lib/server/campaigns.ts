@@ -778,12 +778,26 @@ export const fetchCampaign = createServerFn({ method: 'GET' })
     ])
 
     const parsed = segmentDefinitionSchema.safeParse(segment?.definition ?? {})
-    const [cells, ministries] = await Promise.all([
+    /*
+     * Named members are resolved here too, so a campaign aimed at one person
+     * still reads as their name months later. Without it the history says
+     * "1 named person" and the only record of who it reached is the recipient
+     * table further down — which is correct but not what someone scanning the
+     * audience summary is reading.
+     */
+    const namedIds = parsed.success ? (parsed.data.memberIds ?? []) : []
+    const [cells, ministries, named] = await Promise.all([
       db.select({ id: groups.id, name: groups.name }).from(groups).where(eq(groups.type, 'cell')),
       db
         .select({ id: groups.id, name: groups.name })
         .from(groups)
         .where(eq(groups.type, 'ministry')),
+      namedIds.length > 0
+        ? db
+            .select({ id: members.id, name: members.displayName })
+            .from(members)
+            .where(inArray(members.id, namedIds))
+        : Promise.resolve([]),
     ])
 
     const batchById = new Map(batchRows.map((b) => [b.id, b]))
@@ -806,6 +820,7 @@ export const fetchCampaign = createServerFn({ method: 'GET' })
         ? describeSegment(parsed.data, {
             cells: new Map(cells.map((c) => [c.id, c.name])),
             ministries: new Map(ministries.map((m) => [m.id, m.name])),
+            members: new Map(named.map((m) => [m.id, m.name])),
           })
         : ['This segment can no longer be read.'],
       batches: batchRows.map((b) => ({
