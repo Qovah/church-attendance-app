@@ -40,7 +40,7 @@ export function describeBlockedSend(status: SmsStatus): string | null {
   if (status.dryRun) {
     return `SMS is in dry-run mode (${status.reason ?? 'no credentials'}). Campaigns are recorded in full, but no texts leave the building and no credits are spent.`
   }
-  if (!status.senderId) {
+  if (!status.senderId || status.senders.length === 0) {
     return 'No Sender ID is configured. SimplySend must approve one over WhatsApp before anything can be sent.'
   }
   if (status.balance && !status.balance.ok) {

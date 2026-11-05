@@ -3,9 +3,23 @@
  *
  * Docs: https://simplysend.net/api-docs.html
  *
- * Two headers are mandatory on every request:
- *   X-API-Key  the account's secret key (`ss_live_...`) — server-side only
- *   apikey     a published platform identifier from their docs
+ * Three headers are mandatory on every request:
+ *   X-API-Key      the account's secret key (`ss_live_...`) — server-side only
+ *   Authorization  `Bearer <anon key>` — checked by the Supabase gateway
+ *   apikey         the same anon key; the published platform identifier
+ *
+ * The API is a set of Supabase Edge Functions, and the gateway in front of
+ * them verifies the anon JWT from the **Authorization** header specifically.
+ * `apikey` alone does not satisfy it: the gateway answers
+ * `401 UNAUTHORIZED_NO_AUTH_HEADER` before SimplySend's own code ever runs.
+ * Both are sent because the two checks are different layers — the gateway
+ * decides whether the request reaches the function, and X-API-Key decides
+ * which account it bills.
+ *
+ * This was found by calling /api-balance with a real key: the request came
+ * back 401 and the adapter reported "the API key is invalid", when in fact the
+ * key was valid and the Authorization header was simply absent. Hence the
+ * error mapping below now quotes the provider verbatim.
  *
  * The secret key must never reach the browser, which is why all sending goes
  * through server functions gated on the `sms:send` capability.
@@ -31,7 +45,14 @@ function describeStatus(status: number, providerError?: string): string {
   const base =
     {
       400: 'Bad request — a required field is missing or invalid.',
-      401: 'Unauthorized — the SimplySend API key is missing, invalid, or deactivated.',
+      /*
+       * Deliberately does NOT assert that the key is bad. A 401 here has two
+       * quite different causes — a rejected `X-API-Key`, or the Supabase
+       * gateway refusing the request before SimplySend sees it — and naming
+       * only the first sent one investigation looking at the wrong thing.
+       * The provider's own words, appended below, are what distinguish them.
+       */
+      401: 'Unauthorized — SimplySend rejected our credentials.',
       402: 'Insufficient SMS credits. Top up the SimplySend account and retry.',
       404: 'Not found — unknown campaign ID, or it belongs to another account.',
       500: 'SimplySend server error. Retry; contact their support if it persists.',
@@ -40,10 +61,25 @@ function describeStatus(status: number, providerError?: string): string {
   return providerError ? `${base} (${providerError})` : base
 }
 
+/**
+ * The provider's own description of the failure, whatever shape it arrives in.
+ *
+ * Their endpoints are not consistent: SimplySend's handlers answer with
+ * `{error}`, while the Supabase gateway in front of them answers with
+ * `{code, message}`. Reading only `error` silently dropped every gateway
+ * message, which is how a missing Authorization header came to be reported as
+ * an invalid API key.
+ */
 async function readError(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as { error?: string }
-    return describeStatus(response.status, body.error)
+    const body = (await response.json()) as {
+      error?: string
+      message?: string
+      code?: string
+    }
+    const detail = body.error ?? body.message
+    const described = detail && body.code ? `${body.code}: ${detail}` : (detail ?? body.code)
+    return describeStatus(response.status, described)
   } catch {
     return describeStatus(response.status)
   }
@@ -52,6 +88,8 @@ async function readError(response: Response): Promise<string> {
 export function createSimplySendProvider(config: SimplySendConfig): SmsProvider {
   const headers = {
     'X-API-Key': config.apiKey,
+    /* Required by the Supabase gateway; `apikey` alone yields 401. See header. */
+    Authorization: `Bearer ${config.anonKey}`,
     apikey: config.anonKey,
     'Content-Type': 'application/json',
   }
