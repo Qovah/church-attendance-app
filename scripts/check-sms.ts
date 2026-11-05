@@ -415,6 +415,93 @@ async function main() {
   check('fixture includes a member with no phone', Boolean(yaw))
 
   /* ---------------------------------------------------------------- */
+  /*
+   * Named-recipient search, over real HTTP against real Postgres.
+   *
+   * This is the only place the trigram recall query actually executes: the
+   * ranking half is covered by `pnpm check:search`, which is pure and needs no
+   * server, but the SQL — the `%` operator, `similarity()`, the digits-only
+   * phone match — can only be wrong against a database. It needs migration
+   * 0021 (pg_trgm); without the extension these fail rather than degrade,
+   * which is the intended signal.
+   */
+  console.info('\nNamed-recipient search')
+
+  type SearchHit = { id: string; displayName: string; phoneDisplay: string | null }
+  const searchFor = async (query: string): Promise<SearchHit[] | string> => {
+    const res = await callGet('segments', 'searchSegmentMembers', { query })
+    return res.ok ? decode<SearchHit[]>(res.value) : res.error
+  }
+  const names = (hits: SearchHit[]) => hits.map((h) => h.displayName)
+
+  /* Two tokens with a space between them: the case `ILIKE '%q%'` could not do. */
+  const twoToken = await searchFor(`${NAME_PREFIX} Ama`)
+  if (typeof twoToken === 'string') {
+    check('a two-token search succeeds', false, twoToken)
+  } else {
+    check(
+      'a two-token search finds the member',
+      names(twoToken).includes(`${NAME_PREFIX} Ama`),
+      `got [${names(twoToken).join(', ')}]`,
+    )
+    check(
+      'and ranks the exact match first',
+      twoToken[0]?.displayName === `${NAME_PREFIX} Ama`,
+      `got [${names(twoToken).join(', ')}]`,
+    )
+  }
+
+  /* Reversed order — the roster genuinely holds names both ways round. */
+  const reversed = await searchFor(`Ama ${NAME_PREFIX}`)
+  check(
+    'word order does not matter',
+    typeof reversed !== 'string' && names(reversed).includes(`${NAME_PREFIX} Ama`),
+    typeof reversed === 'string' ? reversed : `got [${names(reversed).join(', ')}]`,
+  )
+
+  /* The trigram branch, and the only assertion that needs pg_trgm. */
+  const typo = await searchFor(`${NAME_PREFIX} Adwao`)
+  check(
+    'a misspelled name still finds the member (pg_trgm)',
+    typeof typo !== 'string' && names(typo).includes(`${NAME_PREFIX} Adwoa`),
+    typeof typo === 'string' ? typo : `got [${names(typo).join(', ')}]`,
+  )
+
+  /*
+   * Phone recall. '+233200000701' is shared by Ama and Kofi in the fixture, so
+   * searching the national part must return both — a shared handset is the
+   * thing the office most needs to see before spending money on a send.
+   */
+  const byPhone = await searchFor('200000701')
+  if (typeof byPhone === 'string') {
+    check('a number search succeeds', false, byPhone)
+  } else {
+    check(
+      'searching a number finds both people on that handset',
+      names(byPhone).includes(`${NAME_PREFIX} Ama`) &&
+        names(byPhone).includes(`${NAME_PREFIX} Kofi`),
+      `got [${names(byPhone).join(', ')}]`,
+    )
+    check(
+      'an admin sees the number it matched on',
+      byPhone.every((h) => h.phoneDisplay !== null),
+      `got [${byPhone.map((h) => h.phoneDisplay).join(', ')}]`,
+    )
+  }
+
+  /* Every token must match: an AND, not an OR. */
+  const nobody = await searchFor(`${NAME_PREFIX} Qqqqqqq`)
+  check(
+    'a query whose second token matches nobody returns nobody',
+    typeof nobody !== 'string' && nobody.length === 0,
+    typeof nobody === 'string' ? nobody : `got [${names(nobody).join(', ')}]`,
+  )
+
+  /* The floor that stops this being a way to page the roll. */
+  const tooShort = await callGet('segments', 'searchSegmentMembers', { query: 'a' })
+  check('a single character is refused', !tooShort.ok)
+
+  /* ---------------------------------------------------------------- */
   console.info('\nSending')
 
   const createRes = await callPost('campaigns', 'createCampaign', {

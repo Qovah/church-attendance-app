@@ -33,12 +33,13 @@
  * break hydration across the whole app.
  */
 import { createServerFn } from '@tanstack/react-start'
-import { and, asc, eq, ilike, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { groups, members, savedSegments } from '@/db/schema'
 import { can } from '@/lib/permission-catalog'
 import { formatPhoneForDisplay } from '@/lib/phone'
+import { normalizeText, rankBySearch, tokenize } from '@/lib/search'
 import { recordAudit } from '@/lib/server/audit'
 import { requirePermission } from '@/lib/server/middleware'
 import {
@@ -142,7 +143,18 @@ const MEMBER_SEARCH_MIN = 2
 const MEMBER_SEARCH_LIMIT = 20
 
 /**
- * Find people by name, to add to a segment individually.
+ * How many rows the recall query may hand to the ranker.
+ *
+ * Wide enough that the best 20 are reliably inside it, small enough that it is
+ * never a way to walk the roster: the handler still returns 20.
+ */
+const MEMBER_SEARCH_CANDIDATES = 100
+
+/** Escaped so a name containing % or _ searches literally. */
+const escapeLike = (s: string) => s.replaceAll(/[\\%_]/g, (c) => `\\${c}`)
+
+/**
+ * Find people by name, number or cell, to add to a segment individually.
  *
  * The attribute filters cannot express "text this one person", which is the
  * request the office actually makes most often — a reminder to one leader, a
@@ -153,6 +165,17 @@ const MEMBER_SEARCH_LIMIT = 20
  * can already name, not enough to walk the roster. Merged tombstones are
  * excluded like every other roster query, or a duplicate would be selectable
  * and then resolve to nobody.
+ *
+ * **This query does recall; `src/lib/search.ts` does ranking.** It casts a
+ * wide net — every token present, or a trigram near-match, or a phone fragment
+ * — and then the shared scorer orders the candidates and cuts to 20, so a name
+ * ranks the same here as it does in the attendance screen or the roster table.
+ * See ARCHITECTURE.md §13.11.
+ *
+ * It used to be one `ILIKE '%query%'` ordered alphabetically and cut at 20,
+ * which meant "ama" returned the first twenty Amas in the alphabet rather than
+ * the twenty best matches, and `%ama mensah%` could not find `Ama Kwesi
+ * Mensah` at all.
  */
 export const searchSegmentMembers = createServerFn({ method: 'GET' })
   .middleware([requirePermission('segments.read')])
@@ -161,8 +184,45 @@ export const searchSegmentMembers = createServerFn({ method: 'GET' })
   )
   .handler(async ({ data, context }): Promise<MemberSearchResult[]> => {
     const canSeeContacts = can(context.permissions, 'members.read.phone')
-    /* Escaped so a name containing % or _ searches literally. */
-    const escaped = data.query.replaceAll(/[\\%_]/g, (c) => `\\${c}`)
+
+    const tokens = tokenize(data.query)
+    const normalized = normalizeText(data.query)
+    /* A query of pure punctuation normalises to nothing and matches nobody. */
+    if (tokens.length === 0) return []
+
+    /*
+     * Name and cell as one haystack, so "ama dansoman" can be recalled even
+     * though "dansoman" appears in neither the name nor any one column.
+     */
+    const haystack = sql`lower(coalesce(${members.displayName}, '') || ' ' || coalesce(${groups.name}, ''))`
+
+    /* Every token must appear somewhere — the same AND the ranker applies. */
+    const everyToken = and(...tokens.map((t) => sql`${haystack} LIKE ${`%${escapeLike(t)}%`}`))
+
+    /*
+     * The typo branch, and the only one that uses
+     * `members_display_name_trgm_idx`. It leans on pg_trgm's default
+     * `similarity_threshold` of 0.3, which TRIGRAM_THRESHOLD mirrors. A looser
+     * setting on the database only widens the candidate set, which the ranker
+     * then discards; a stricter one would cost recall.
+     */
+    const nearMatch = sql`lower(${members.displayName}) % ${normalized}`
+
+    /*
+     * Phone recall, gated on the capability.
+     *
+     * Without the gate this would be an oracle: someone who cannot see numbers
+     * could type a full number and learn whose row lights up. `phoneDisplay`
+     * is redacted for them below, so letting the query match on it would leak
+     * exactly the fact the redaction exists to withhold.
+     */
+    const queryDigits = normalized.replaceAll(/\D/g, '')
+    const phoneMatch =
+      canSeeContacts && queryDigits.length >= 3
+        ? sql`regexp_replace(coalesce(${members.phoneE164}, ''), '\D', '', 'g') LIKE ${`%${queryDigits}%`}`
+        : undefined
+
+    const recall = [everyToken, nearMatch, ...(phoneMatch ? [phoneMatch] : [])]
 
     const rows = await db
       .select({
@@ -174,11 +234,24 @@ export const searchSegmentMembers = createServerFn({ method: 'GET' })
       })
       .from(members)
       .leftJoin(groups, eq(groups.id, members.primaryCellId))
-      .where(and(notMerged, ilike(members.displayName, `%${escaped}%`)))
-      .orderBy(asc(byName))
-      .limit(MEMBER_SEARCH_LIMIT)
+      .where(and(notMerged, or(...recall)))
+      /* Only to make the candidate cut meaningful; the ranker sets real order. */
+      .orderBy(desc(sql`similarity(lower(${members.displayName}), ${normalized})`), asc(byName))
+      .limit(MEMBER_SEARCH_CANDIDATES)
 
-    return rows.map((r) => ({
+    const ranked = rankBySearch(
+      rows,
+      (r) => ({
+        name: r.displayName,
+        cellName: r.cellName,
+        /* The redacted value, so ranking cannot match what the viewer may not see. */
+        phoneDisplay: canSeeContacts && r.phoneE164 ? formatPhoneForDisplay(r.phoneE164) : null,
+      }),
+      data.query,
+      MEMBER_SEARCH_LIMIT,
+    )
+
+    return ranked.map((r) => ({
       id: r.id,
       displayName: r.displayName,
       cellName: r.cellName,

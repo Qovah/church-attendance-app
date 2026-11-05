@@ -701,3 +701,86 @@ Real offline support means an outbox — queued mutations in IndexedDB, replayed
 on reconnect, reconciled against `attendance_service_member_unique`, with the
 UI honest about what is pending. Worth building; not something to acquire by
 accident from a caching layer.
+
+### 13.11 Search: one ranker, Postgres for recall only
+
+Search had grown four separate implementations, three of them plain substring
+matching:
+
+| Surface                                 | Matched by                                      |
+| --------------------------------------- | ----------------------------------------------- |
+| `routes/_app/attendance/$serviceId.tsx` | one substring on `displayName`                  |
+| `routes/_app/members/index.tsx`         | TanStack `globalFilter`, default substring      |
+| `lib/server/segments.ts`                | `ILIKE '%q%'`, ordered alphabetically, limit 20 |
+| `components/member-combobox.tsx`        | token-wise AND over name + cell + stage + phone |
+
+The combobox was the only good one, and the other three failed in ways this
+roster guarantees. `%ama mensah%` does not match `Ama Kwesi Mensah`, and §4.2
+already records that the source data has titles baked into names
+(`Ps Daniel Kwesi Konde Zah`) and reversed name order (`Yeboah Solomon` vs
+`Solomon Yeboah`). So first-name-plus-surname — the way everyone types — missed
+constantly.
+
+The worst of it was the segment picker. Sorting alphabetically and cutting at
+20 means "ama" returns the first twenty Amas in the alphabet, not the twenty
+best matches, with nothing in the UI saying the list was truncated. On a roster
+full of Akan day-names that is routine, and the screen quietly says the person
+does not exist. That is the silent-wrong-answer failure mode, not a ranking
+nicety.
+
+**The decision: Postgres does recall, JavaScript does ranking.** Never both.
+
+The obvious shape — fuzzy matching on the client and fuzzy matching on the
+server — means writing ranking twice and watching the two drift, which
+reproduces the exact inconsistency being fixed. Instead `searchSegmentMembers`
+uses a trigram + `ILIKE` union to pull ~100 candidates off a GIN index, then
+hands them to the same scorer the three client surfaces use, which ranks and
+cuts to 20. One scoring implementation, four call sites, identical ordering
+everywhere.
+
+`src/lib/search.ts` is client-safe in the sense of §1 — it imports nothing from
+`src/db` or `src/lib/server`, and `segments.ts` imports _it_, never the
+reverse.
+
+Scoring normalises (lowercase, NFD with combining marks stripped, punctuation
+dropped, tokenised), then takes the best tier per query token: exact token 100,
+prefix 80, phone digits 60, infix 50, fuzzy 30. Every query token must match
+something — that AND is what fixes `ama mensah`. Field weight favours the name
+over the cell, a token matching the first name token gets a small boost, and
+ties break on shorter name then alphabetically so the order is stable.
+
+Fuzzy matching only applies to tokens of **four characters or more**. Without
+that floor, "ama" fuzzy-matches Abba, Amma and Anna, and the result set turns
+to noise on precisely the short queries that are already most ambiguous.
+
+Client-side similarity is trigram Jaccard using `pg_trgm`'s own padding
+convention — two leading spaces, one trailing — so `similarity()` in SQL and in
+JS return the same number and one threshold constant means the same thing in
+both halves. Any other metric (Levenshtein was the alternative) would have the
+two sides disagreeing about what "close" means.
+
+Rows are tokenised and trigrammed **once** per roster, not per keystroke, and
+the fuzzy pass runs only when the exact/prefix/infix pass found _nothing_. That
+keeps the cost where it belongs — a correctly spelled query never computes a
+trigram, so the common keystroke on a cheap Android is unaffected — and it
+keeps the answers honest: if a query matched five people exactly, those five
+are the answer, and padding them with approximate matches would mean a correct
+search returning near-misses it had no need to guess at.
+
+Two notes on the migration:
+
+- `unaccent` was dropped. It is `STABLE`, not `IMMUTABLE`, so it cannot appear
+  in an index expression without a custom immutable wrapper — real complexity
+  for a roster whose names are effectively all unaccented ASCII. Accent folding
+  happens in JS, where it is free. Revisit if accented names ever land.
+- The recall query needs **both** branches. A two- or three-character query
+  shares almost no trigrams with a long name, so `%` alone returns nothing for
+  short queries; `ILIKE` covers those and trigram covers typos. The union is
+  the recall.
+
+Still not done, deliberately: there is no "showing 20 of 47" indicator, and no
+`nickname`/`knownAs` column. Ranking makes the cap far less harmful, since the
+best 20 now come back, but a truncated list still reads as absence — the
+indicator is the cheap half of that and worth adding. The nickname column is
+the other half: no algorithm recovers a name the database does not store, and
+the office knows people by names that never reached the registration form.

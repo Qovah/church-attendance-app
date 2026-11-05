@@ -29,7 +29,6 @@ import {
   createPaginatedRowModel,
   createSortedRowModel,
   filterFn_equals,
-  globalFilteringFeature,
   rowPaginationFeature,
   rowSelectionFeature,
   rowSortingFeature,
@@ -79,6 +78,7 @@ import { ImportMembersDialog } from '@/components/import-members-dialog'
 import type { Permission } from '@/lib/permission-catalog'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { membersQueryOptions } from '@/lib/queries/members'
+import { createSearcher } from '@/lib/search'
 import { type MemberListRow, assignMembersToCell } from '@/lib/server/members'
 
 export const Route = createFileRoute('/_app/members/')({
@@ -108,8 +108,7 @@ const STATUS_LABELS: Record<string, string> = {
  * difference between a responsive search box and a janky one.
  */
 const features = tableFeatures({
-  columnFilteringFeature, // globalFilteringFeature depends on this one
-  globalFilteringFeature,
+  columnFilteringFeature,
   rowSortingFeature,
   rowPaginationFeature,
   rowSelectionFeature,
@@ -136,6 +135,46 @@ function MembersPage() {
 
   const [selectedIds, setSelectedIds] = useState<Record<string, true>>({})
   const [assigning, setAssigning] = useState(false)
+  const [search, setSearch] = useState('')
+
+  /*
+   * Search runs *outside* the table, against the shared ranked matcher, and
+   * the table is handed the rows that survived.
+   *
+   * Not a `globalFilterFn`, for two reasons. A filter function is called once
+   * per row and sees only that row, so it cannot express "fall back to fuzzy
+   * matching only if nothing matched exactly" — that decision needs the whole
+   * set. And the table's own default was plain substring matching, which is
+   * the bug: `%ama mensah%` never found `Ama Kwesi Mensah`.
+   *
+   * Deliberately kept here: ordering stays whatever column the user sorted by.
+   * This is a table with sortable headers, so relevance order would fight the
+   * control the user just used. The segment picker and the attendance list are
+   * flat result lists and do rank by relevance. Matching is identical in all
+   * three; only the ordering differs, and it differs because the surface does.
+   */
+  const searcher = useMemo(
+    () =>
+      createSearcher(data.members, (row) => ({
+        name: row.displayName,
+        cellName: row.cellName,
+        extra: STAGE_LABELS[row.membershipStage] ?? row.membershipStage,
+        /*
+         * Redacted exactly as the table redacts it: `phoneE164` is absent for
+         * anyone without `members.read.phone`, so they cannot search a number
+         * they cannot see. Matching on a hidden column would turn the search
+         * box into an oracle — type a full number, see which row survives.
+         */
+        phoneDisplay:
+          data.canSeeContacts && row.phoneE164 ? formatPhoneForDisplay(row.phoneE164) : null,
+      })),
+    [data.members, data.canSeeContacts],
+  )
+
+  const rows = useMemo(
+    () => (search.trim() === '' ? data.members : searcher(search)),
+    [searcher, search, data.members],
+  )
 
   const columns = useMemo(
     () =>
@@ -208,7 +247,7 @@ function MembersPage() {
   const table = useTable({
     features,
     columns: visibleColumns,
-    data: data.members,
+    data: rows,
     getRowId: (row) => row.id,
     state: { rowSelection: selectedIds },
     onRowSelectionChange: (updater) =>
@@ -300,11 +339,13 @@ function MembersPage() {
         <div className="relative w-full flex-1 sm:min-w-[16rem]">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            value={(table.state.globalFilter as string | undefined) ?? ''}
-            onChange={(e) => table.setGlobalFilter(e.target.value)}
-            placeholder="Search by name…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={
+              data.canSeeContacts ? 'Search by name, cell or number…' : 'Search by name or cell…'
+            }
             className="h-11 pl-9"
-            aria-label="Search members by name"
+            aria-label="Search members by name, cell or number"
           />
         </div>
 

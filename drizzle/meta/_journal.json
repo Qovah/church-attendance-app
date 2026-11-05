@@ -148,6 +148,13 @@
       "when": 1793453396703,
       "tag": "0020_imports_need_member_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1793453397703,
+      "tag": "0021_trigram_name_search",
+      "breakpoints": true
     }
   ]
 }
