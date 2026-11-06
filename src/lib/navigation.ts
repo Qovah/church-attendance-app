@@ -1,6 +1,9 @@
 import {
   BarChart3,
   CalendarCog,
+  CalendarDays,
+  HeartHandshake,
+  ShieldCheck,
   CircleUserRound,
   ClipboardCheck,
   GitMerge,
@@ -13,7 +16,7 @@ import {
 } from 'lucide-react'
 import type { Permission } from '@/lib/permission-catalog'
 
-type NavItem = {
+export type NavItem = {
   to: string
   label: string
   short: string
@@ -35,6 +38,27 @@ type NavItem = {
 }
 
 export const NAV: NavItem[] = [
+  {
+    to: '/automations',
+    label: 'Automations',
+    short: 'Automate',
+    icon: Network,
+    permissions: ['automations.read'],
+  },
+  {
+    to: '/tasks',
+    label: 'Follow-up tasks',
+    short: 'Tasks',
+    icon: ClipboardCheck,
+    permissions: ['tasks.read'],
+  },
+  {
+    to: '/notifications',
+    label: 'Notifications',
+    short: 'Inbox',
+    icon: MessageSquare,
+    permissions: ['notifications.read'],
+  },
   {
     to: '/dashboard',
     label: 'Dashboard',
@@ -121,4 +145,47 @@ export const NAV: NavItem[] = [
 export function allowedPages(permissions: readonly Permission[]): NavItem[] {
   const held = new Set(permissions)
   return NAV.filter((item) => item.permissions.every((permission) => held.has(permission)))
+}
+
+/** Categories arrange the sidebar; page requirements remain the authority for access. */
+export const NAV_CATEGORIES = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    icon: LayoutDashboard,
+    paths: ['/dashboard', '/reports', '/notifications'],
+  },
+  { id: 'people', label: 'People', icon: Users, paths: ['/members', '/groups', '/duplicates'] },
+  {
+    id: 'gatherings',
+    label: 'Gatherings',
+    icon: CalendarDays,
+    paths: ['/attendance', '/services'],
+  },
+  {
+    id: 'care',
+    label: 'Care & messaging',
+    icon: HeartHandshake,
+    paths: ['/tasks', '/sms', '/automations'],
+  },
+  {
+    id: 'administration',
+    label: 'Administration',
+    icon: ShieldCheck,
+    paths: ['/users', '/roles', '/audit'],
+  },
+]
+export type NavGroup = Omit<(typeof NAV_CATEGORIES)[number], 'paths'> & { items: NavItem[] }
+export function allowedNavGroups(permissions: readonly Permission[]): NavGroup[] {
+  const allowed = new Map(allowedPages(permissions).map((item) => [item.to, item]))
+  return NAV_CATEGORIES.map(({ paths, ...category }) => ({
+    ...category,
+    items: paths.flatMap((path) => {
+      const item = allowed.get(path)
+      return item ? [item] : []
+    }),
+  })).filter((category) => category.items.length > 0)
+}
+export function isNavPathActive(path: string, pathname: string): boolean {
+  return pathname === path || pathname.startsWith(`${path}/`)
 }

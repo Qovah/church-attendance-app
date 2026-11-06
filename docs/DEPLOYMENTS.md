@@ -58,7 +58,7 @@ session advisory lock covers migration and upload, serializing concurrent runs
 against the same database. Use the direct endpoint, not Neon's `-pooler` endpoint.
 Database credentials are removed from the uploader's environment.
 
-All three Workers are connected to `Qovah/church-attendance-app` through Workers
+The existing three Workers are connected to `Qovah/church-attendance-app` through Workers
 Builds. The app Workers track `main` and `staging`, respectively. Both build from
 the repository root, use Node 24, and run the checks above before `pnpm deploy:ci`.
 Automatic builds are enabled and preview builds are disabled on every Worker.
@@ -99,3 +99,36 @@ and remove obsolete structures in a later release. This also matters when an
 upload fails after a migration succeeds. Reverting a Worker deployment does not
 revert its database schema. Never use `db:push`, reset, or seed on a shared
 environment as part of deployment.
+
+## Configurable automation rollout
+
+The visual builder adds these additive migrations:
+
+- `0022_soft_zombie.sql`: workflow/task/inbox tables, indexes, and transactional
+  database triggers that capture source events.
+- `0023_public_night_nurse.sql`: per-workflow source-event receipts for
+  deduplicated event processing.
+- `0024_spicy_nextwave.sql`: the effect report-check timestamp used by delivery
+  reconciliation.
+
+Apply committed migrations through the existing deployment script before the new
+app Worker is published. Existing birthday tables, scheduler, and settings stay
+in place. Rolling back app code does not remove the new tables or database
+triggers; pause workflows and disable the new scheduler before rollback.
+
+The additional `workers/automation-cron` Worker is not provisioned by the app's
+deploy command. It runs every minute and requires its own `TARGET_URL` pointing
+to the intended app's `/api/automations/run`, plus `AUTOMATION_CRON_SECRET` matching
+that app's runtime secret. The endpoint fails closed: missing configuration
+returns 503, invalid credentials 401. Follow the [scheduler instructions](../workers/automation-cron/README.md).
+
+Use a separate scheduler name, target, and secret for any non-production setup.
+Do not point a feature scheduler at production. Staging must retain dry-run SMS
+and email. Local verification for this feature uses an isolated test database,
+fake authentication secrets, and `SMS_DRY_RUN=true`; it does not prove real-phone
+delivery or production deployment.
+
+App merges follow the normal staging and production deployment pipeline above.
+The additional automation scheduler still requires explicit provisioning: after
+the app deploys, configure its secret, provision the matching scheduler, and
+explicitly publish the workflows intended to run. Drafts send nothing.

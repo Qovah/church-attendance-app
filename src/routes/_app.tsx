@@ -7,19 +7,37 @@ import {
   useRouterState,
 } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { Suspense } from 'react'
-import { CircleUserRound, KeyRound, LogOut, MoreHorizontal } from 'lucide-react'
+import { Suspense, useSyncExternalStore } from 'react'
+import { ChevronUp, CircleUserRound, KeyRound, LogOut, MoreHorizontal } from 'lucide-react'
 import { Mark } from '@/components/brand'
-import { RoutePending } from '@/components/route-states'
 import { Button } from '@/components/ui/button'
+import { SidebarNavigation } from '@/components/sidebar-navigation'
+import { RoutePending } from '@/components/route-states'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarSeparator,
+  SidebarTrigger,
+  useSidebar,
+} from '@/components/ui/sidebar'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
 import { authClient } from '@/lib/auth-client'
 import { NAV, allowedPages } from '@/lib/navigation'
 import { sessionQueryOptions } from '@/lib/queries/session'
@@ -94,136 +112,193 @@ function usePageTitle(): string {
   return match?.label ?? 'GHLC'
 }
 
+// Preserve the established mobile tab order; new destinations remain reachable in More.
+const MOBILE_NAV_ORDER = [
+  '/dashboard',
+  '/attendance',
+  '/members',
+  '/reports',
+  '/groups',
+  '/sms',
+  '/duplicates',
+  '/services',
+  '/roles',
+  '/users',
+  '/audit',
+  '/automations',
+  '/tasks',
+  '/notifications',
+]
+const SIDEBAR_STORAGE_KEY = 'ghlc.sidebar.expanded'
+const SIDEBAR_CHANGE_EVENT = 'ghlc:sidebar-preference'
+let sidebarFallback = true
+
+function subscribeSidebarPreference(listener: () => void) {
+  window.addEventListener('storage', listener)
+  window.addEventListener(SIDEBAR_CHANGE_EVENT, listener)
+  return () => {
+    window.removeEventListener('storage', listener)
+    window.removeEventListener(SIDEBAR_CHANGE_EVENT, listener)
+  }
+}
+
+function readSidebarPreference(): boolean {
+  try {
+    const saved = localStorage.getItem(SIDEBAR_STORAGE_KEY)
+    if (saved !== null) return saved !== 'false'
+  } catch {
+    /* Storage can be disabled; the current session still works. */
+  }
+  return sidebarFallback
+}
+
+function saveSidebarPreference(expanded: boolean) {
+  sidebarFallback = expanded
+  try {
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, String(expanded))
+  } catch {
+    /* Session-only preference. */
+  }
+  window.dispatchEvent(new Event(SIDEBAR_CHANGE_EVENT))
+}
+
 function AppLayout() {
+  const open = useSyncExternalStore(subscribeSidebarPreference, readSidebarPreference, () => true)
+  return (
+    <TooltipProvider>
+      <SidebarProvider
+        open={open}
+        onOpenChange={saveSidebarPreference}
+        className="h-dvh min-h-0 overflow-hidden"
+      >
+        <AppShell />
+      </SidebarProvider>
+    </TooltipProvider>
+  )
+}
+
+function AppShell() {
   const { session } = Route.useLoaderData()
   const router = useRouter()
   const queryClient = useQueryClient()
-
   const pageTitle = usePageTitle()
-
-  const allowed = allowedPages(session.permissions)
-
-  /*
-   * The bottom bar divides the width between its items, so it degrades
-   * silently: an administrator sees eight destinations, which on a 375px phone
-   * is a 47px tap target with a label too narrow to read. Past five, the tail
-   * moves into a "More" menu instead. Four fixed items plus More keeps every
-   * target above the ~44px minimum, and the four kept are the ones the nav is
-   * ordered by frequency for — the overflow is admin work, which nobody does
-   * one-handed in a service.
-   */
-  const MOBILE_SLOTS = 5
-  const overflows = allowed.length > MOBILE_SLOTS
-  const primary = overflows ? allowed.slice(0, MOBILE_SLOTS - 1) : allowed
-  const overflow = overflows ? allowed.slice(MOBILE_SLOTS - 1) : []
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const isWorkflowEditor = /^\/automations\/[^/]+\/?$/.test(pathname)
+  const { state, isMobile, openMobile, setOpenMobile } = useSidebar()
+  const roleLabel = session.roles.length > 0 ? session.roles.map((r) => r.name).join(', ') : 'Staff'
+  const expanded = isMobile ? openMobile : state === 'expanded'
+  const mobileItems = allowedPages(session.permissions).toSorted(
+    (a, b) => MOBILE_NAV_ORDER.indexOf(a.to) - MOBILE_NAV_ORDER.indexOf(b.to),
+  )
+  const primary = mobileItems.length > 5 ? mobileItems.slice(0, 4) : mobileItems
+  const overflow = mobileItems.length > 5 ? mobileItems.slice(4) : []
+  const overflowActive = overflow.some(
+    (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
+  )
 
   const signOut = async () => {
     await authClient.signOut()
-    /*
-     * Empty the cache, not just the router.
-     *
-     * `router.invalidate()` re-runs loaders, but those loaders read through
-     * React Query — and the session is cached for 60s, so the next person to
-     * sign in on this device was handed the previous one's session: their
-     * name in the corner, their permissions in the menu, and every page they
-     * had opened still in memory. On a shared office machine that is one
-     * person seeing another's roster.
-     *
-     * `clear()` rather than invalidating the session alone, because every
-     * other cached query belongs to whoever has just left.
-     */
+    // A shared device must not retain the previous account's cached records.
     queryClient.clear()
+    setOpenMobile(false)
     await router.invalidate()
-    router.navigate({ to: '/login' })
+    await router.navigate({ to: '/login' })
   }
 
-  /*
-   * Roles are data now and a login may hold several, so this is a list of
-   * names rather than a lookup. "Staff" when somebody holds none — which is
-   * a real state, and one that grants nothing.
-   */
-  const roleLabel = session.roles.length > 0 ? session.roles.map((r) => r.name).join(', ') : 'Staff'
-
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[17rem_1fr]">
-      {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-dvh flex-col bg-sidebar px-6 py-7 lg:flex">
-        <div className="flex items-center gap-3">
-          <Mark className="size-9 shrink-0" />
-          <div className="min-w-0">
-            <p className="text-[10px] tracking-[0.28em] text-sidebar-foreground/50 uppercase">
-              Glory Hope
-            </p>
-            <p className="font-display text-xl leading-tight font-light text-sidebar-foreground">
-              Attendance
-            </p>
+    <>
+      {!isMobile && (
+        <Sidebar collapsible="icon">
+          <SidebarHeader className="h-16 justify-center">
+            <div className="flex min-w-0 items-center gap-3 px-1.5 group-data-[collapsible=icon]:px-0">
+              <Mark className="size-8 shrink-0" />
+              <div className="min-w-0 group-data-[collapsible=icon]:hidden">
+                <p className="text-[10px] tracking-[0.2em] uppercase text-sidebar-foreground/65">
+                  Glory Hope
+                </p>
+                <p className="truncate font-display text-lg font-light">Attendance</p>
+              </div>
+              <SidebarTrigger
+                className="ml-auto shrink-0 lg:hidden"
+                aria-label="Close navigation"
+              />
+            </div>
+          </SidebarHeader>
+          <SidebarSeparator />
+          <SidebarContent className="min-h-0">
+            <SidebarNavigation
+              permissions={session.permissions}
+              pathname={pathname}
+              onNavigate={() => setOpenMobile(false)}
+            />
+          </SidebarContent>
+          <SidebarSeparator />
+          <SidebarFooter>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <SidebarMenuButton size="lg" tooltip="Account" aria-label="Account menu">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sidebar-primary font-display text-sm font-medium text-sidebar-primary-foreground">
+                        {initialsOf(session.user?.name ?? '?')}
+                      </span>
+                      <span className="grid min-w-0 flex-1 text-left group-data-[collapsible=icon]:hidden">
+                        <span className="truncate text-sm font-medium">{session.user?.name}</span>
+                        <span className="truncate text-xs text-sidebar-foreground/65">
+                          {roleLabel}
+                        </span>
+                      </span>
+                      <ChevronUp className="ml-auto group-data-[collapsible=icon]:hidden" />
+                    </SidebarMenuButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    side={isMobile ? 'top' : 'right'}
+                    className="w-56"
+                  >
+                    <DropdownMenuLabel className="font-normal">
+                      <span className="block text-sm font-medium">{session.user?.name}</span>
+                      <span className="block text-xs text-muted-foreground">{roleLabel}</span>
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem asChild>
+                        <Link to="/change-password" onClick={() => setOpenMobile(false)}>
+                          <KeyRound />
+                          Change password
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => void signOut()}>
+                        <LogOut />
+                        Sign out
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarFooter>
+        </Sidebar>
+      )}
+      <SidebarInset className="h-dvh min-h-0 min-w-0 overflow-hidden">
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b bg-card px-3 sm:px-4">
+          <div className="hidden items-center gap-3 lg:flex">
+            <SidebarTrigger
+              className="size-9"
+              aria-label={expanded ? 'Collapse navigation' : 'Expand navigation'}
+              aria-expanded={expanded}
+              title="Toggle navigation (Ctrl+B or ⌘B)"
+            />
+            <span className="hidden text-xs text-muted-foreground lg:inline" aria-hidden="true">
+              Ctrl/⌘ B
+            </span>
+            <span className="h-4 border-l" aria-hidden="true" />
           </div>
-        </div>
-
-        <nav className="mt-10 flex-1 space-y-1">
-          {allowed.map((item) => (
-            <Link
-              key={item.to}
-              to={item.to}
-              className="group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-sidebar-foreground/75 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground data-[status=active]:font-medium"
-            >
-              <item.icon className="size-[18px] shrink-0 opacity-70 group-data-[status=active]:text-sidebar-primary group-data-[status=active]:opacity-100" />
-              {item.label}
-            </Link>
-          ))}
-        </nav>
-
-        <div className="border-t border-sidebar-border pt-4">
+          <p className="min-w-0 flex-1 truncate text-sm font-medium">{pageTitle}</p>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-sidebar-accent">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-sidebar-primary font-display text-sm font-medium text-sidebar-primary-foreground">
-                  {initialsOf(session.user?.name ?? '?')}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-sidebar-foreground">
-                    {session.user?.name}
-                  </span>
-                  <span className="block truncate text-xs text-sidebar-foreground/55">
-                    {roleLabel}
-                  </span>
-                </span>
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
-              <DropdownMenuLabel className="font-normal">
-                <span className="block text-sm font-medium">{session.user?.name}</span>
-                <span className="block text-xs text-muted-foreground">{roleLabel}</span>
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem asChild>
-                <Link to="/change-password">
-                  <KeyRound className="size-4" />
-                  Change password
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={signOut}>
-                <LogOut className="size-4" />
-                Sign out
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </aside>
-
-      <div className="flex min-h-dvh flex-col">
-        {/* Mobile top bar */}
-        <header className="flex items-center justify-between border-b border-border bg-card px-5 py-3.5 lg:hidden">
-          {/*
-           * The page, not the app. `truncate` because "Cells & Ministries"
-           * is wider than a narrow phone once the account button has taken
-           * its corner.
-           */}
-          <p className="min-w-0 truncate font-display text-xl font-light">{pageTitle}</p>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Account">
-                <CircleUserRound className="size-5" />
+              <Button className="lg:hidden" variant="ghost" size="icon" aria-label="Account">
+                <CircleUserRound />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
@@ -232,78 +307,93 @@ function AppLayout() {
                 <span className="block text-xs text-muted-foreground">{roleLabel}</span>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
-              <DropdownMenuItem asChild>
-                <Link to="/change-password">
-                  <KeyRound className="size-4" />
-                  Change password
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={signOut}>
-                <LogOut className="size-4" />
-                Sign out
-              </DropdownMenuItem>
+              <DropdownMenuGroup>
+                <DropdownMenuItem asChild>
+                  <Link to="/change-password">
+                    <KeyRound />
+                    Change password
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void signOut()}>
+                  <LogOut />
+                  Sign out
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
-
-        {/* pb-24 leaves room for the fixed mobile nav below */}
-        <main className="flex-1 px-5 pt-6 pb-24 sm:px-8 lg:px-12 lg:py-10 lg:pb-12">
-          {/*
-           * The Suspense boundary is load-bearing, not decoration.
-           *
-           * Pages use `useSuspenseQuery`, which suspends again whenever its
-           * query is invalidated — not only on first load. Refreshing the user
-           * list after changing a role did exactly that, and with no boundary
-           * below the root, React unmounted the entire tree: header, navigation
-           * and all, leaving a blank screen until the refetch landed.
-           *
-           * Putting it here, *inside* the layout and around the Outlet only,
-           * means a page can suspend as often as it likes and the chrome around
-           * it stays put. The navigation is how somebody leaves a screen that
-           * is misbehaving, so it is the last thing that should disappear.
-           */}
+        <div
+          data-app-content={isWorkflowEditor ? 'workflow-editor' : 'page'}
+          className={cn(
+            'min-h-0 min-w-0 flex-1',
+            isWorkflowEditor
+              ? 'relative overflow-hidden p-0'
+              : 'overflow-y-auto px-5 py-6 sm:px-8 lg:px-12 lg:py-10',
+          )}
+        >
+          {/* Keep page suspension inside the shell so navigation remains usable. */}
           <Suspense fallback={<RoutePending />}>
             <Outlet />
           </Suspense>
-        </main>
-
-        {/*
-         * Bottom navigation on phones, not a hamburger: attendance is taken
-         * standing up and one-handed, so the controls belong in thumb reach.
-         */}
-        <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+        </div>
+        <nav
+          aria-label="Mobile navigation"
+          className="flex shrink-0 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
+        >
           {primary.map((item) => (
             <Link
               key={item.to}
               to={item.to}
-              className="flex flex-1 flex-col items-center gap-1 py-3 text-[11px] text-muted-foreground transition-colors data-[status=active]:text-primary data-[status=active]:font-medium"
+              aria-label={item.label}
+              aria-current={
+                pathname === item.to || pathname.startsWith(`${item.to}/`) ? 'page' : undefined
+              }
+              className="flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] text-muted-foreground transition-colors data-[status=active]:font-medium data-[status=active]:text-primary"
             >
               <item.icon className="size-5" />
-              {item.short}
+              <span className="max-w-full truncate">{item.short}</span>
             </Link>
           ))}
-
           {overflow.length > 0 ? (
             <DropdownMenu>
-              <DropdownMenuTrigger className="flex flex-1 flex-col items-center gap-1 py-3 text-[11px] text-muted-foreground transition-colors">
+              <DropdownMenuTrigger
+                aria-label="More pages"
+                data-active={overflowActive}
+                className="flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] text-muted-foreground data-[active=true]:font-medium data-[active=true]:text-primary"
+              >
                 <MoreHorizontal className="size-5" />
-                More
+                <span>More</span>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" side="top" className="w-48">
-                {overflow.map((item) => (
-                  <DropdownMenuItem key={item.to} asChild>
-                    <Link to={item.to} className="flex items-center gap-2.5">
-                      <item.icon className="size-4" />
-                      {item.label}
-                    </Link>
-                  </DropdownMenuItem>
-                ))}
+              <DropdownMenuContent
+                side="top"
+                align="end"
+                sideOffset={8}
+                className="max-h-[min(65dvh,480px)] w-56 overflow-y-auto"
+              >
+                <DropdownMenuLabel>More pages</DropdownMenuLabel>
+                <DropdownMenuGroup>
+                  {overflow.map((item) => (
+                    <DropdownMenuItem key={item.to} asChild>
+                      <Link
+                        to={item.to}
+                        aria-current={
+                          pathname === item.to || pathname.startsWith(`${item.to}/`)
+                            ? 'page'
+                            : undefined
+                        }
+                      >
+                        <item.icon />
+                        {item.label}
+                      </Link>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
         </nav>
-      </div>
-    </div>
+      </SidebarInset>
+    </>
   )
 }
 
