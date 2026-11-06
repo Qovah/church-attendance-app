@@ -386,6 +386,57 @@ Design decisions forced by the provider:
 
 ---
 
+### 8.1 User-built workflows
+
+`/automations` is a visual graph editor, using React Flow. Users combine triggers,
+conditions, branches, waits, repeats, and actions. The engine interprets typed
+nodes; it does not dispatch fixed first-timer, birthday, or ministry workflow
+types. Developers expose supported events, fields, and actions through
+`src/lib/automations/`; users choose their combinations.
+
+Triggers can follow an app event, an audience transition, or an interval anchored
+to a date/time. Conditions support nested all/any groups and current or captured
+facts. Waits support durations, dates, conditions, or events, with configured
+timeout paths. Repeats have an interval and iteration bound. Workflow policies
+control active dates, overnight-capable Accra sending windows, existing matches,
+retained enrollment, re-entry, stop conditions, and `stopEvents`.
+
+Definitions start as drafts. Publishing validates the graph and records an
+immutable version plus audience snapshots. Editing requires pausing; existing
+runs remain pinned to their published version. Enrollment facts survive changes
+to current member fields when the configured policy retains them. The runner
+checks the publishing account's current permissions and pauses workflows whose
+authorizing account is inactive or no longer holds the required grants.
+
+Postgres stores definitions, versions, events, enrollment, runs, node executions,
+and effect outcomes. Database triggers capture member, ministry, service,
+attendance, and task changes in the same transaction as the source mutation.
+Imported member inserts suppress registration events. A causal ancestry chain permits
+workflows to trigger other workflows while preventing a workflow from recurring
+within its own chain; chains are capped at 16 workflows. Event receipts, occurrence keys,
+node paths, and recipient effect keys deduplicate repeated processing.
+
+`workers/automation-cron` calls authenticated `POST /api/automations/run` every
+minute. The runner processes bounded work, persists wait deadlines, and locks
+workflow/run state before advancing effects. Internal actions and their effect
+records commit together. SMS records dispatch intent before provider I/O; a
+timeout or crash with uncertain delivery becomes `unknown`, without automatic
+resend. Provider acceptance and confirmed delivery are distinct states, and
+accepted single-recipient sends are reconciled through provider reports.
+
+Actions also create first-class `follow_up_tasks` and `staff_notifications`.
+Tasks have an assignee, due date, open/completed state, and originating effect
+key. `/tasks` scopes normal readers to assigned or self-created work; settings
+managers can see all tasks. `/notifications` always scopes the inbox to its
+recipient. Both features enforce permissions in server functions.
+
+The workflow scheduler is separate from the hourly birthday scheduler. Existing
+birthday settings, claim-before-send behavior, and yearly deduplication remain
+intact. Workflow simulation performs no real actions; SMS verification uses a fake
+provider against an isolated local database.
+
+---
+
 ## 9. Import and dedupe pipeline
 
 The highest-risk work, so it goes first.

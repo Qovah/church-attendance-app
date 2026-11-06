@@ -41,6 +41,14 @@
 /* ------------------------------------------------------------------ */
 
 export const PERMISSIONS = [
+  'automations.read',
+  'automations.create',
+  'automations.update',
+  'automations.publish',
+  'tasks.read',
+  'tasks.create',
+  'tasks.update',
+  'notifications.read',
   /* Members --------------------------------------------------------- */
   'members.read',
   'members.create',
@@ -165,6 +173,33 @@ export type PermissionGroup = {
  * are what most roles exist to do.
  */
 export const PERMISSION_GROUPS: PermissionGroup[] = [
+  {
+    key: 'automations',
+    label: 'Automations',
+    description: 'Build and operate workflows.',
+    permissions: [
+      { id: 'automations.read', label: 'View workflows' },
+      { id: 'automations.create', label: 'Create workflows' },
+      { id: 'automations.update', label: 'Edit and pause workflows' },
+      { id: 'automations.publish', label: 'Activate workflows' },
+    ],
+  },
+  {
+    key: 'tasks',
+    label: 'Follow-up tasks',
+    description: 'Assigned follow-up work.',
+    permissions: [
+      { id: 'tasks.read', label: 'View assigned tasks' },
+      { id: 'tasks.create', label: 'Create tasks' },
+      { id: 'tasks.update', label: 'Update tasks' },
+    ],
+  },
+  {
+    key: 'notifications',
+    label: 'Notifications',
+    description: 'Your staff inbox.',
+    permissions: [{ id: 'notifications.read', label: 'Read own inbox' }],
+  },
   {
     key: 'attendance',
     label: 'Attendance',
@@ -572,6 +607,12 @@ export const SEEDED_ROLES: {
  * is legible without contact details, and about a third of it are minors.
  */
 export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
+  'automations.read': ['members.read'],
+  'automations.create': ['automations.read'],
+  'automations.update': ['automations.read'],
+  'automations.publish': ['automations.update'],
+  'tasks.create': ['tasks.read'],
+  'tasks.update': ['tasks.read'],
   /* Writing anything first means seeing it. */
   'members.create': ['members.read'],
   'members.update': ['members.read'],

@@ -115,6 +115,10 @@ export const auth = betterAuth({
   },
 
   advanced: {
+    // Local previews on different localhost ports otherwise share Better Auth cookies.
+    ...(process.env.BETTER_AUTH_COOKIE_PREFIX
+      ? { cookiePrefix: process.env.BETTER_AUTH_COOKIE_PREFIX }
+      : {}),
     /*
      * Where the caller's IP comes from behind Cloudflare.
      *

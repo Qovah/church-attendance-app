@@ -1,0 +1,1 @@
+ALTER TABLE "automation_effects" ADD COLUMN "report_checked_at" timestamp with time zone;

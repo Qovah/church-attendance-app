@@ -1,0 +1,893 @@
+/** Real Postgres + runner integration with a fake provider. Refuses non-test databases.
+ * Start the dev server on port 3002 for the HTTP capability checks.
+ * pnpm exec tsx scripts/check-automations.ts
+ */
+import 'dotenv/config'
+import assert from 'node:assert/strict'
+import { and, eq, inArray, like, sql } from 'drizzle-orm'
+import { toJSON } from 'seroval'
+import { db, pool } from '../src/db'
+import {
+  automations,
+  automationVersions,
+  automationRuns,
+  automationNodeRuns,
+  automationEffects,
+  automationEvents,
+  members,
+  roles,
+  userRoles,
+  user,
+  followUpTasks,
+  staffNotifications,
+  auditLog,
+  rolePermissions,
+  services,
+  serviceTypes,
+  attendance,
+} from '../src/db/schema'
+import { auth, syntheticEmailForPhone } from '../src/lib/auth'
+import { runAutomations } from '../src/lib/server/automation-job'
+import { createBlankGraph, createNode } from '../src/lib/automations/catalog'
+import { validateGraph } from '../src/lib/automations/validation'
+import type { Facts, WorkflowGraph, WorkflowNode } from '../src/lib/automations/types'
+import type { SmsProvider, SendSmsRequest } from '../src/lib/sms'
+
+const connection = new URL(process.env.DATABASE_URL ?? 'postgres://missing')
+assert.ok(
+  ['localhost', '127.0.0.1'].includes(connection.hostname) &&
+    connection.pathname === '/ghlc_automation_test',
+  'This harness requires the local ghlc_automation_test database.',
+)
+assert.notEqual(
+  process.env.SMS_DRY_RUN,
+  'false',
+  'SMS_DRY_RUN must remain enabled; runner receives a fake provider only.',
+)
+const BASE = process.env.AUTOMATION_TEST_BASE_URL ?? 'http://localhost:3002'
+const PREFIX = `zz-automation-${crypto.randomUUID().slice(0, 8)}`
+const owner = crypto.randomUUID(),
+  reader = crypto.randomUUID(),
+  roleId = crypto.randomUUID(),
+  limitedRoleId = crypto.randomUUID()
+const PHONE = `+233240${String(Date.now() % 1000000).padStart(6, '0')}`
+const PASSWORD = 'harness-only-automation-password'
+const workflowIds: string[] = [],
+  memberIds: string[] = [],
+  serviceIds: string[] = [],
+  serviceTypeIds: string[] = []
+const sent: SendSmsRequest[] = []
+let ambiguous = false,
+  passed = 0,
+  cookie = '',
+  limitedCookie = ''
+const provider: SmsProvider = {
+  name: 'automation-harness',
+  async send(request) {
+    sent.push(request)
+    if (ambiguous) throw new Error('Simulated timeout after provider acceptance.')
+    return {
+      ok: true,
+      providerCampaignId: `fake-${sent.length}`,
+      recipientsCount: request.recipients.length,
+      unitsUsed: 1,
+      pagesPerMessage: 1,
+    }
+  },
+  async balance() {
+    return { ok: true, balance: 99999, unit: 'test' }
+  },
+  async report(id) {
+    return {
+      ok: true,
+      providerCampaignId: id,
+      status: 'delivered',
+      sender: 'test',
+      createdAt: null,
+      summary: { total: 1, delivered: 1, pending: 0, failed: 0 },
+    }
+  },
+}
+async function check(label: string, fn: () => Promise<void>): Promise<void> {
+  await fn()
+  passed++
+  process.stdout.write(`PASS ${label}\n`)
+}
+function singleGraph(actions: WorkflowNode[]): WorkflowGraph {
+  const graph = createBlankGraph()
+  const start = graph.nodes[0],
+    end = graph.nodes[1]
+  assert.ok(start && end)
+  graph.nodes = [start, ...actions, end]
+  graph.edges = []
+  for (let i = 0; i < graph.nodes.length - 1; i++) {
+    const a = graph.nodes[i],
+      b = graph.nodes[i + 1]
+    assert.ok(a && b)
+    graph.edges.push({ id: crypto.randomUUID(), source: a.id, target: b.id, port: 'next' })
+  }
+  graph.policies.sendStart = '00:00'
+  graph.policies.sendEnd = '00:00'
+  return graph
+}
+function action<K extends WorkflowNode['kind']>(kind: K): Extract<WorkflowNode, { kind: K }> {
+  const node = createNode(kind)
+  assert.equal(node.kind, kind)
+  // The constructor is discriminated at runtime; schema parsing remains at publication.
+  return node as Extract<WorkflowNode, { kind: K }>
+}
+async function member(label: string, phone: string | null = null): Promise<string> {
+  const [row] = await db
+    .insert(members)
+    .values({
+      displayName: `${PREFIX} ${label}`,
+      givenName: label,
+      phoneE164: phone,
+      membershipStage: 'first_timer',
+      status: 'active',
+      source: 'app',
+    })
+    .returning({ id: members.id })
+  assert.ok(row)
+  memberIds.push(row.id)
+  return row.id
+}
+async function publish(graph: WorkflowGraph, label: string): Promise<string> {
+  assert.deepEqual(validateGraph(graph), [], `Invalid fixture graph ${label}`)
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(automations)
+      .values({
+        name: `${PREFIX} ${label}`,
+        graph,
+        status: 'active',
+        createdBy: owner,
+        activatedAt: new Date(),
+        nextScheduledAt: new Date(),
+      })
+      .returning({ id: automations.id })
+    assert.ok(row)
+    workflowIds.push(row.id)
+    await tx
+      .insert(automationVersions)
+      .values({ automationId: row.id, version: 1, graph, snapshots: {} })
+    // Manual publication fixtures baseline all visible events like the management API.
+    await tx.execute(
+      sql`insert into automation_event_receipts (automation_id,event_id) select ${row.id}::uuid,id from automation_events on conflict do nothing`,
+    )
+    return row.id
+  })
+}
+async function seed(
+  id: string,
+  graph: WorkflowGraph,
+  subject: string | null,
+  facts: Facts = {},
+): Promise<string> {
+  const [run] = await db
+    .insert(automationRuns)
+    .values({
+      automationId: id,
+      version: 1,
+      occurrenceKey: crypto.randomUUID(),
+      memberId: subject,
+      facts: { 'member.id': subject, 'member.membershipStage': 'first_timer', ...facts },
+    })
+    .returning()
+  assert.ok(run)
+  const entry = graph.nodes.find((n) => n.kind === 'entry')
+  assert.ok(entry)
+  await db
+    .insert(automationNodeRuns)
+    .values({ runId: run.id, nodeId: entry.id, path: 'entry', initialFacts: run.facts })
+  return run.id
+}
+async function tick(now = new Date()): Promise<void> {
+  await runAutomations({ now, provider, allowTestSms: true })
+}
+async function drain(count = 8, now = new Date()): Promise<void> {
+  for (let i = 0; i < count; i++) await tick(new Date(Math.max(now.getTime(), Date.now()) + 200))
+}
+async function park(id: string): Promise<void> {
+  await db.update(automations).set({ status: 'paused' }).where(eq(automations.id, id))
+}
+async function nodeFor(runId: string, nodeId: string) {
+  const row = await db.query.automationNodeRuns.findFirst({
+    where: and(eq(automationNodeRuns.runId, runId), eq(automationNodeRuns.nodeId, nodeId)),
+  })
+  assert.ok(row)
+  return row
+}
+async function httpCall(
+  name: string,
+  data: unknown,
+  authCookie = '',
+): Promise<{ ok: boolean; text: string }> {
+  const id = Buffer.from(
+    JSON.stringify({
+      file: '/src/lib/server/automations.ts?tss-serverfn-split',
+      export: `${name}_createServerFn_handler`,
+    }),
+  ).toString('base64url')
+  const response = await fetch(`${BASE}/_serverFn/${id}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-tsr-serverFn': 'true',
+      Origin: BASE,
+      Cookie: authCookie,
+    },
+    body: JSON.stringify(toJSON({ data })),
+  })
+  const text = await response.text()
+  return { ok: response.ok && !text.includes('$TSR/Error'), text }
+}
+async function setup(): Promise<void> {
+  await db.insert(user).values([
+    {
+      id: owner,
+      name: `${PREFIX} Staff`,
+      email: syntheticEmailForPhone(PHONE),
+      phoneNumber: PHONE,
+      phoneNumberVerified: true,
+      banned: false,
+    },
+    { id: reader, name: `${PREFIX} Reader`, email: `${reader}@example.invalid`, banned: false },
+  ])
+  await db.insert(roles).values({ id: roleId, slug: PREFIX, name: PREFIX, isProtected: true })
+  await db.insert(userRoles).values({ userId: owner, roleId })
+  const ctx = await auth.$context
+  await ctx.internalAdapter.createAccount({
+    userId: owner,
+    providerId: 'credential',
+    accountId: owner,
+    password: await ctx.password.hash(PASSWORD),
+  })
+  const response = await auth.api.signInEmail({
+    body: { email: syntheticEmailForPhone(PHONE), password: PASSWORD },
+    asResponse: true,
+  })
+  assert.equal(
+    response.ok,
+    true,
+    `Fixture sign-in failed (${response.status}): ${(await response.text()).slice(0, 100)}`,
+  )
+  cookie = response.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .join('; ')
+  assert.ok(cookie)
+  await db
+    .insert(roles)
+    .values({ id: limitedRoleId, slug: `${PREFIX}-limited`, name: `${PREFIX} Limited` })
+  await db
+    .insert(rolePermissions)
+    .values(
+      [
+        'automations.read',
+        'automations.create',
+        'automations.update',
+        'automations.publish',
+        'members.read',
+      ].map((permission) => ({ roleId: limitedRoleId, permission })),
+    )
+  await db.insert(userRoles).values({ userId: reader, roleId: limitedRoleId })
+  await ctx.internalAdapter.createAccount({
+    userId: reader,
+    providerId: 'credential',
+    accountId: reader,
+    password: await ctx.password.hash(PASSWORD),
+  })
+  const limitedSignIn = await auth.api.signInEmail({
+    body: { email: `${reader}@example.invalid`, password: PASSWORD },
+    asResponse: true,
+  })
+  assert.equal(limitedSignIn.ok, true, 'Limited fixture sign-in failed.')
+  limitedCookie = limitedSignIn.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .join('; ')
+  assert.ok(limitedCookie)
+}
+async function cleanup(): Promise<void> {
+  if (workflowIds.length) await db.delete(automations).where(inArray(automations.id, workflowIds))
+  await db.delete(automations).where(like(automations.name, `${PREFIX}%`))
+  await db.delete(followUpTasks).where(eq(followUpTasks.createdBy, owner))
+  await db.delete(staffNotifications).where(eq(staffNotifications.userId, owner))
+  if (memberIds.length) {
+    await db.delete(automationEvents).where(inArray(automationEvents.memberId, memberIds))
+    await db.delete(members).where(inArray(members.id, memberIds))
+  }
+  await db.delete(auditLog).where(inArray(auditLog.actorUserId, [owner, reader]))
+  if (serviceIds.length) {
+    await db.execute(
+      sql`delete from automation_events where facts->>'service.id' in (${sql.join(
+        serviceIds.map((id) => sql`${id}`),
+        sql`,`,
+      )})`,
+    )
+    await db.delete(services).where(inArray(services.id, serviceIds))
+  }
+  if (serviceTypeIds.length)
+    await db.delete(serviceTypes).where(inArray(serviceTypes.id, serviceTypeIds))
+  await db.delete(roles).where(inArray(roles.id, [roleId, limitedRoleId]))
+  await db.delete(user).where(inArray(user.id, [owner, reader]))
+}
+try {
+  await setup()
+  await check(
+    'HTTP management rejects anonymous writes and saves authenticated drafts',
+    async () => {
+      const graph = createBlankGraph()
+      const denied = await httpCall('saveAutomation', { name: `${PREFIX} forbidden`, graph })
+      assert.equal(denied.ok, false)
+      const accepted = await httpCall(
+        'saveAutomation',
+        { name: `${PREFIX} HTTP draft`, graph },
+        cookie,
+      )
+      assert.equal(accepted.ok, true, accepted.text)
+      const row = await db.query.automations.findFirst({
+        where: eq(automations.name, `${PREFIX} HTTP draft`),
+      })
+      assert.ok(row)
+      workflowIds.push(row.id)
+      assert.equal(row.status, 'draft')
+    },
+  )
+  await check('HTTP scheduler refuses unauthenticated calls', async () => {
+    const response = await fetch(`${BASE}/api/automations/run`, { method: 'POST' })
+    assert.ok(
+      [401, 503].includes(response.status),
+      `Unexpected scheduler response ${response.status}`,
+    )
+  })
+  const subject = await member('subject', '+233240700001')
+  await check(
+    'concurrent runners create each branched notification and follow-up task once',
+    async () => {
+      const branch = action('condition')
+      branch.condition = {
+        kind: 'predicate',
+        field: 'member.membershipStage',
+        operator: 'eq',
+        value: 'first_timer',
+      }
+      const notify = action('notify')
+      notify.title = `${PREFIX} branch notice`
+      notify.recipients = { kind: 'staff', userIds: [owner] }
+      const task = action('task')
+      task.title = `${PREFIX} branch task`
+      task.recipients = { kind: 'staff', userIds: [owner] }
+      const graph = singleGraph([branch, notify, task])
+      const end = graph.nodes.at(-1)
+      assert.ok(end)
+      const branchEdge = graph.edges.find((e) => e.source === branch.id)
+      assert.ok(branchEdge)
+      branchEdge.port = 'yes'
+      graph.edges.push({ id: crypto.randomUUID(), source: branch.id, target: end.id, port: 'no' })
+      const id = await publish(graph, 'branch'),
+        run = await seed(id, graph, subject)
+      for (let i = 0; i < 6; i++) await Promise.all([tick(), tick()])
+      assert.equal(
+        (
+          await db
+            .select()
+            .from(staffNotifications)
+            .where(eq(staffNotifications.title, notify.title))
+        ).length,
+        1,
+      )
+      assert.equal(
+        (await db.select().from(followUpTasks).where(eq(followUpTasks.title, task.title))).length,
+        1,
+      )
+      assert.equal(
+        (await db.query.automationRuns.findFirst({ where: eq(automationRuns.id, run) }))?.status,
+        'completed',
+      )
+      await park(id)
+    },
+  )
+  await check('real registration event starts one workflow and is not replayed', async () => {
+    const notify = action('notify')
+    notify.title = `${PREFIX} registered`
+    notify.recipients = { kind: 'staff', userIds: [owner] }
+    const graph = singleGraph([notify])
+    graph.trigger = {
+      kind: 'event',
+      event: 'member.created',
+      condition: {
+        kind: 'predicate',
+        field: 'member.displayName',
+        operator: 'contains',
+        value: PREFIX,
+      },
+    }
+    const saved = await httpCall(
+      'saveAutomation',
+      { name: `${PREFIX} registration`, graph },
+      cookie,
+    )
+    assert.equal(saved.ok, true, saved.text)
+    const draft = await db.query.automations.findFirst({
+      where: eq(automations.name, `${PREFIX} registration`),
+    })
+    assert.ok(draft)
+    const id = draft.id
+    workflowIds.push(id)
+    await member('before-activation')
+    const activated = await httpCall('setAutomationStatus', { id, status: 'active' }, cookie)
+    assert.equal(activated.ok, true, activated.text)
+    await member('registered')
+    await drain(5)
+    const runs = await db.select().from(automationRuns).where(eq(automationRuns.automationId, id))
+    assert.equal(runs.length, 1)
+    assert.equal(runs[0]?.status, 'completed')
+    await drain(2)
+    assert.equal(
+      (await db.select().from(automationRuns).where(eq(automationRuns.automationId, id))).length,
+      1,
+    )
+    await park(id)
+  })
+  await check('SMS provider ambiguity is recorded and never retried automatically', async () => {
+    const sms = action('sms')
+    sms.message = 'Hello {firstname}'
+    const graph = singleGraph([sms])
+    const id = await publish(graph, 'ambiguous'),
+      run = await seed(id, graph, subject)
+    const before = sent.length
+    ambiguous = true
+    await drain(4)
+    ambiguous = false
+    assert.equal(sent.length - before, 1)
+    const node = await nodeFor(run, sms.id)
+    const effects = await db
+      .select()
+      .from(automationEffects)
+      .where(eq(automationEffects.nodeRunId, node.id))
+    assert.equal(effects[0]?.status, 'unknown')
+    await drain(2)
+    assert.equal(sent.length - before, 1)
+    assert.equal(
+      (await db.query.automationRuns.findFirst({ where: eq(automationRuns.id, run) }))?.status,
+      'failed',
+    )
+    await park(id)
+  })
+  await check(
+    'daily cap defers unsent handsets and resumes without duplicating accepted sends',
+    async () => {
+      const second = await member('second', '+233240700002')
+      const sms = action('sms')
+      sms.recipients = { kind: 'members', memberIds: [subject, second] }
+      const graph = singleGraph([sms])
+      graph.policies.dailyCap = 1
+      const id = await publish(graph, 'cap'),
+        run = await seed(id, graph, subject),
+        before = sent.length
+      await drain(3)
+      assert.equal(sent.length - before, 1)
+      let node = await nodeFor(run, sms.id)
+      assert.equal(node.status, 'pending')
+      assert.match(node.result ?? '', /cap/)
+      await drain(2, new Date(Date.now() + 86400000))
+      assert.equal(sent.length - before, 2)
+      node = await nodeFor(run, sms.id)
+      assert.equal(node.status, 'completed')
+      assert.notEqual(
+        sent[before]?.recipients[0]?.phoneE164,
+        sent[before + 1]?.recipients[0]?.phoneE164,
+      )
+      await park(id)
+    },
+  )
+  await check(
+    'event waits with a long timeout poll promptly and resume when the event arrives',
+    async () => {
+      const wait: WorkflowNode = {
+        id: crypto.randomUUID(),
+        kind: 'wait',
+        label: 'Wait for member change',
+        position: { x: 0, y: 0 },
+        mode: 'event',
+        event: 'member.updated',
+        timeoutMinutes: 43200,
+      }
+      const graph = singleGraph([wait])
+      const end = graph.nodes.at(-1)
+      assert.ok(end)
+      graph.edges.push({
+        id: crypto.randomUUID(),
+        source: wait.id,
+        target: end.id,
+        port: 'timeout',
+      })
+      const id = await publish(graph, 'event wait'),
+        run = await seed(id, graph, subject)
+      await drain(2)
+      let node = await nodeFor(run, wait.id)
+      assert.equal(node.status, 'pending')
+      assert.ok(
+        node.dueAt.getTime() - Date.now() < 120000,
+        'Wait must poll before its 30-day timeout.',
+      )
+      await db.update(members).set({ maritalStatus: 'single' }).where(eq(members.id, subject))
+      await drain(2, new Date(Date.now() + 120000))
+      node = await nodeFor(run, wait.id)
+      assert.equal(node.status, 'completed')
+      await park(id)
+    },
+  )
+  await check('a configured stop condition cancels a run before an SMS action', async () => {
+    const sms = action('sms'),
+      graph = singleGraph([sms])
+    graph.policies.stopCondition = {
+      kind: 'predicate',
+      field: 'member.status',
+      operator: 'eq',
+      value: 'inactive',
+    }
+    const id = await publish(graph, 'stop'),
+      run = await seed(id, graph, subject),
+      before = sent.length
+    await db.update(members).set({ status: 'inactive' }).where(eq(members.id, subject))
+    await drain(3)
+    assert.equal(sent.length, before)
+    assert.equal(
+      (await db.query.automationRuns.findFirst({ where: eq(automationRuns.id, run) }))?.status,
+      'canceled',
+    )
+    await db.update(members).set({ status: 'active' }).where(eq(members.id, subject))
+    await park(id)
+  })
+  await check(
+    'audience exit and re-entry starts a fresh run while old completions remain historical',
+    async () => {
+      const notify = action('notify')
+      notify.title = `${PREFIX} reentry`
+      notify.recipients = { kind: 'staff', userIds: [owner] }
+      const graph = singleGraph([notify])
+      graph.trigger = {
+        kind: 'audience',
+        condition: {
+          kind: 'all',
+          conditions: [
+            { kind: 'predicate', field: 'member.id', operator: 'eq', value: subject },
+            { kind: 'predicate', field: 'member.maritalStatus', operator: 'eq', value: 'single' },
+          ],
+        },
+      }
+      graph.policies.includeExisting = true
+      graph.policies.reentry = 'after_end'
+      const id = await publish(graph, 'reentry')
+      await drain(4)
+      assert.equal(
+        (await db.select().from(automationRuns).where(eq(automationRuns.automationId, id))).length,
+        1,
+      )
+      await db.update(members).set({ maritalStatus: 'married' }).where(eq(members.id, subject))
+      await tick()
+      await db.update(members).set({ maritalStatus: 'single' }).where(eq(members.id, subject))
+      await drain(4)
+      const runs = await db.select().from(automationRuns).where(eq(automationRuns.automationId, id))
+      assert.equal(runs.length, 2)
+      assert.ok(runs.every((r) => r.status === 'completed'))
+      await park(id)
+    },
+  )
+  await check(
+    'publishing does not grant SMS authority to a workflow-only administrator',
+    async () => {
+      const graph = singleGraph([action('sms')])
+      const saved = await httpCall(
+        'saveAutomation',
+        { name: `${PREFIX} forbidden SMS`, graph },
+        limitedCookie,
+      )
+      assert.equal(saved.ok, true, saved.text)
+      const row = await db.query.automations.findFirst({
+        where: eq(automations.name, `${PREFIX} forbidden SMS`),
+      })
+      assert.ok(row)
+      workflowIds.push(row.id)
+      const activation = await httpCall(
+        'setAutomationStatus',
+        { id: row.id, status: 'active' },
+        limitedCookie,
+      )
+      assert.equal(
+        activation.ok,
+        false,
+        'A publisher without SMS send permission must not activate an SMS action.',
+      )
+      assert.equal(
+        (await db.query.automations.findFirst({ where: eq(automations.id, row.id) }))?.status,
+        'draft',
+      )
+    },
+  )
+  await check(
+    'action events chain into another workflow once and ancestry prevents a feedback cycle',
+    async () => {
+      const chainSubject = await member('chain subject')
+      const taskA = action('task')
+      taskA.title = `${PREFIX} chain A`
+      taskA.recipients = { kind: 'staff', userIds: [owner] }
+      const taskB = action('task')
+      taskB.title = `${PREFIX} chain B`
+      taskB.recipients = { kind: 'staff', userIds: [owner] }
+      const graphA = singleGraph([taskA]),
+        graphB = singleGraph([taskB])
+      const trigger = {
+        kind: 'event',
+        event: 'task.created',
+        condition: { kind: 'predicate', field: 'member.id', operator: 'eq', value: chainSubject },
+      } satisfies WorkflowGraph['trigger']
+      graphA.trigger = trigger
+      graphB.trigger = trigger
+      const idA = await publish(graphA, 'chain A'),
+        idB = await publish(graphB, 'chain B')
+      await seed(idA, graphA, chainSubject, { 'workflow.ancestry': [idA] })
+      await drain(10)
+      const runs = await db
+        .select()
+        .from(automationRuns)
+        .where(inArray(automationRuns.automationId, [idA, idB]))
+      assert.equal(runs.length, 2, 'Exactly the seeded A and derived B executions should exist.')
+      assert.ok(runs.every((r) => r.status === 'completed'))
+      const derived = runs.find((r) => r.automationId === idB)
+      assert.ok(derived)
+      assert.deepEqual(derived.facts['workflow.ancestry'], [idA, idB])
+      assert.equal(
+        (
+          await db
+            .select()
+            .from(followUpTasks)
+            .where(inArray(followUpTasks.title, [taskA.title, taskB.title]))
+        ).length,
+        2,
+      )
+      await drain(3)
+      assert.equal(
+        (
+          await db
+            .select()
+            .from(automationRuns)
+            .where(inArray(automationRuns.automationId, [idA, idB]))
+        ).length,
+        2,
+      )
+      await park(idA)
+      await park(idB)
+    },
+  )
+  await check(
+    'attendance stops a sleeping sequence, retains first-timer enrollment after promotion, and allows a fresh absence episode',
+    async () => {
+      const person = await member('returning first timer', '+233240700003')
+      const today = new Date().toISOString().slice(0, 10)
+      const dateOffset = (days: number) =>
+        new Date(Date.parse(`${today}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10)
+      await db
+        .update(members)
+        .set({ joinedAt: dateOffset(-2) })
+        .where(eq(members.id, person))
+      const [type] = await db
+        .insert(serviceTypes)
+        .values({
+          name: `${PREFIX} counting service`,
+          countsTowardAbsenceStreak: true,
+          cadence: 'occasional',
+        })
+        .returning({ id: serviceTypes.id })
+      assert.ok(type)
+      const typeId = type.id
+      serviceTypeIds.push(typeId)
+      async function service(days: number): Promise<string> {
+        const [row] = await db
+          .insert(services)
+          .values({
+            serviceTypeId: typeId,
+            serviceDate: dateOffset(days),
+            rollClosedAt: new Date(),
+            title: `${PREFIX} service ${days}`,
+          })
+          .returning({ id: services.id })
+        assert.ok(row)
+        serviceIds.push(row.id)
+        return row.id
+      }
+      const first = await service(-2)
+      await db.insert(attendance).values({ serviceId: first, memberId: person })
+      await service(-1)
+      const wait: WorkflowNode = {
+        id: crypto.randomUUID(),
+        kind: 'wait',
+        label: 'Wait 30 days',
+        position: { x: 0, y: 0 },
+        mode: 'duration',
+        minutes: 43200,
+      }
+      const graph = singleGraph([wait, action('sms')])
+      graph.trigger = {
+        kind: 'audience',
+        condition: {
+          kind: 'all',
+          conditions: [
+            { kind: 'predicate', field: 'member.id', operator: 'eq', value: person },
+            {
+              kind: 'predicate',
+              field: 'member.membershipStage',
+              operator: 'eq',
+              value: 'first_timer',
+            },
+            { kind: 'predicate', field: 'missedCount', operator: 'gte', value: 1 },
+          ],
+        },
+      }
+      graph.policies.includeExisting = true
+      graph.policies.retainEnrollment = true
+      graph.policies.reentry = 'after_end'
+      graph.policies.stopEvents = ['attendance.recorded']
+      const id = await publish(graph, 'first timer return')
+      await drain(2)
+      let runs = await db.select().from(automationRuns).where(eq(automationRuns.automationId, id))
+      assert.equal(runs.length, 1)
+      assert.equal(runs[0]?.status, 'running')
+      const initialRun = runs[0]
+      assert.ok(initialRun)
+      const waiting = await nodeFor(initialRun.id, wait.id)
+      assert.equal(waiting.status, 'pending')
+      assert.equal(waiting.result, 'Waiting.')
+      const returningService = await service(0)
+      await db.insert(attendance).values({ serviceId: returningService, memberId: person })
+      await db.update(members).set({ membershipStage: 'regular' }).where(eq(members.id, person))
+      const before = sent.length
+      await drain(2)
+      assert.equal(
+        (await db.query.automationRuns.findFirst({ where: eq(automationRuns.id, initialRun.id) }))
+          ?.status,
+        'canceled',
+        'Stop event must cancel the sleeping run without waiting 30 days.',
+      )
+      assert.equal(sent.length, before)
+      await service(1)
+      await drain(2)
+      runs = await db.select().from(automationRuns).where(eq(automationRuns.automationId, id))
+      assert.equal(runs.length, 2)
+      const fresh = runs.find((r) => r.id !== initialRun.id)
+      assert.ok(fresh)
+      assert.equal(fresh.status, 'running')
+      assert.equal(fresh.facts['member.membershipStage'], 'regular')
+      assert.equal(fresh.facts['enrollment.membershipStage'], 'first_timer')
+      await park(id)
+    },
+  )
+  await check(
+    'a recurring audience workflow sends once per handset and creates a new scheduled occurrence',
+    async () => {
+      const a = await member('scheduled A', '+233240700004'),
+        b = await member('scheduled B', '+233240700005')
+      const sms = action('sms')
+      sms.recipients = { kind: 'audience' }
+      const graph = singleGraph([sms])
+      const now = new Date()
+      graph.trigger = {
+        kind: 'schedule',
+        everyMinutes: 5,
+        anchor: new Date(now.getTime() + 60000).toISOString(),
+        mode: 'audience',
+        condition: { kind: 'predicate', field: 'member.id', operator: 'in', value: [a, b] },
+      }
+      const id = await publish(graph, 'scheduled audience'),
+        before = sent.length
+      await drain(4, new Date(now.getTime() + 120000))
+      assert.equal(sent.length - before, 2)
+      await drain(4, new Date(now.getTime() + 420000))
+      assert.equal(sent.length - before, 4)
+      const runs = await db.select().from(automationRuns).where(eq(automationRuns.automationId, id))
+      assert.equal(runs.length, 2)
+      assert.ok(runs.every((r) => r.status === 'completed'))
+      await park(id)
+    },
+  )
+  await check(
+    'condition waits read the current task state rather than the triggering snapshot',
+    async () => {
+      const person = await member('task state subject')
+      const wait: WorkflowNode = {
+        id: crypto.randomUUID(),
+        kind: 'wait',
+        label: 'Wait for completion',
+        position: { x: 0, y: 0 },
+        mode: 'condition',
+        condition: { kind: 'predicate', field: 'task.status', operator: 'eq', value: 'completed' },
+        pastPolicy: 'run_once',
+      }
+      const notify = action('notify')
+      notify.title = `${PREFIX} completed task`
+      notify.recipients = { kind: 'staff', userIds: [owner] }
+      const graph = singleGraph([wait, notify])
+      graph.trigger = {
+        kind: 'event',
+        event: 'task.created',
+        condition: { kind: 'predicate', field: 'member.id', operator: 'eq', value: person },
+      }
+      const id = await publish(graph, 'current task state')
+      const [task] = await db
+        .insert(followUpTasks)
+        .values({
+          title: `${PREFIX} pending task`,
+          memberId: person,
+          assigneeUserId: owner,
+          createdBy: owner,
+        })
+        .returning()
+      assert.ok(task)
+      await drain(2)
+      const run = await db.query.automationRuns.findFirst({
+        where: eq(automationRuns.automationId, id),
+      })
+      assert.ok(run)
+      assert.equal((await nodeFor(run.id, wait.id)).result, 'Waiting.')
+      await db
+        .update(followUpTasks)
+        .set({ status: 'completed', completedAt: new Date() })
+        .where(eq(followUpTasks.id, task.id))
+      await drain(4, new Date(Date.now() + 120000))
+      assert.equal(
+        (await db.query.automationRuns.findFirst({ where: eq(automationRuns.id, run.id) }))?.status,
+        'completed',
+      )
+      assert.equal(
+        (
+          await db
+            .select()
+            .from(staffNotifications)
+            .where(eq(staffNotifications.title, notify.title))
+        ).length,
+        1,
+      )
+      await park(id)
+    },
+  )
+  await check(
+    'member event snapshots exclude contact changes and retain supported field transitions',
+    async () => {
+      const person = await member('private event subject')
+      const phone = '+233240799999'
+      await db.update(members).set({ phoneE164: phone }).where(eq(members.id, person))
+      const events = await db
+        .select()
+        .from(automationEvents)
+        .where(
+          and(eq(automationEvents.memberId, person), eq(automationEvents.type, 'member.updated')),
+        )
+      assert.ok(events.length)
+      assert.ok(events.every((event) => !JSON.stringify(event.facts).includes(phone)))
+      await db.update(members).set({ membershipStage: 'regular' }).where(eq(members.id, person))
+      const transitions = await db
+        .select()
+        .from(automationEvents)
+        .where(
+          and(eq(automationEvents.memberId, person), eq(automationEvents.type, 'member.updated')),
+        )
+      assert.ok(
+        transitions.some(
+          (event) =>
+            event.facts['event.field'] === 'membershipStage' &&
+            event.facts['event.oldValue'] === 'first_timer' &&
+            event.facts['event.newValue'] === 'regular',
+        ),
+      )
+    },
+  )
+  process.stdout.write(
+    `\n${passed} automation integration checks passed. SMS provider was fake throughout.\n`,
+  )
+} finally {
+  await cleanup()
+  await pool.end()
+}
