@@ -8,3 +8,6 @@ export * from './roles'
 export * from './services'
 export * from './sms'
 export * from './system'
+
+export * from './automations'
+export * from './work'
