@@ -12,7 +12,7 @@ Design and decisions: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 |     |                                                                     |
 | --- | ------------------------------------------------------------------- |
-| ✅  | Schema (22 tables), migrations, seed                                |
+| ✅  | Schema, migrations, seed                                            |
 | ✅  | Password auth (phone or email) with role-based permissions          |
 | ✅  | Member import: 1,003 records with normalisation + provenance        |
 | ✅  | Duplicate review queue: 98 candidate pairs, soft merge, audit trail |
@@ -22,6 +22,7 @@ Design and decisions: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | ✅  | Phase 3 — segments, bulk SMS, delivery reconciliation               |
 | ✅  | Admin-editable services (names, cadence, order, follow-up rule)     |
 | ✅  | Installable on phones (PWA) — online only, by design                |
+| ✅  | Visual workflow builder, follow-up tasks and private staff inbox    |
 
 ## Getting started
 
@@ -104,6 +105,52 @@ Two things on that screen behave differently from the rest of the app:
   service being offered and leaves every figure intact. Deleting is refused
   outright once anything has been held under it. Renaming is safe and applies
   to past reports too, which is how you fix a typo everywhere at once.
+
+### Configurable automations
+
+Open **Automations** to build a workflow from a blank canvas. Connect app-event,
+audience-entry, or interval triggers to conditions, yes/no branches, waits,
+bounded repeats, and actions. Actions can send SMS, create assigned follow-up
+tasks, notify staff, update allowed member fields, or change ministry membership.
+Drag blocks from the floating left palette onto the full-workspace canvas, or
+click them to add. Select a step to open its settings on the right. Name, preview,
+and publish controls float at the top. The app navigation collapses to an icon
+rail with the sidebar toggle. Navigation is grouped into Overview, People,
+Gatherings, Care & messaging, and Administration. Sections expand in the sidebar;
+category icons open flyout menus when the sidebar is collapsed. Only permitted
+pages and non-empty categories are shown. On phones, the original bottom tabs
+and More menu provide navigation, with account controls in the top bar.
+
+These are reusable blocks: first-timer follow-up and ministry alerts are examples
+you can build, not the only automation types available.
+
+Choose active dates, Accra sending hours, existing-match enrollment, past-target
+behavior, stop events/conditions, and restart rules. Keeping enrollment after a
+membership-stage change is a policy you choose. A draft sends nothing. Validate
+and simulate it before publishing; pause it before editing. Published runs retain
+their version, so changing a draft does not silently rewrite work already waiting.
+
+**Tasks** shows assigned or self-created follow-ups with due dates and completion
+controls. Staff with settings management can also see the wider task list.
+**Staff inbox** shows only notifications addressed to the signed-in account,
+with unread counts and read/unread controls. A staff notification is in-app;
+phone notifications use an SMS block.
+
+Checks: `pnpm check:automation-rules`, `pnpm check:automation-canvas`,
+`pnpm check:automations`, and `pnpm check:work`. The integration checks use the
+isolated local `ghlc_automation_test` database. `pnpm check:automation-runtime`
+checks the built application through a local Workers runtime on port 3010.
+
+The runner needs its separate minute scheduler and shared secret before workflows
+advance unattended. See [scheduler setup](workers/automation-cron/README.md).
+The birthday scheduler and its existing settings remain separate. No automation
+scheduler deployment is implied by applying the database migrations or building
+the application.
+
+For local verification, use an isolated database and `SMS_DRY_RUN=true`. The
+workflow runner defers SMS when the real provider is unavailable rather than
+recording a pretend send. An ambiguous provider timeout is recorded as unknown
+and is not blindly retried.
 
 ### Installing on a phone
 

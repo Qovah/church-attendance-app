@@ -271,6 +271,37 @@ Notes:
 
 ---
 
+## 7. Configurable workflows — implemented locally
+
+Approved 2026-11-06. The requirement is a visual workflow builder where users
+combine steps, not a selector of hardcoded automation types. The original
+first-timer, ministry, and special-service examples are acceptance scenarios.
+
+- Users connect triggers, conditions, yes/no branches, waits, repeats, and
+  actions. Stop events/conditions and restart policies are configurable.
+- Actions include SMS, assigned follow-up tasks, private staff notifications,
+  allowed member-field changes, and ministry membership changes.
+- Active dates and sending hours are both configurable. Recipients can differ
+  from the person who triggered the workflow.
+- For the example first-timer sequence, enrollment survives promotion to
+  Regular. Attendance stops pending follow-ups; a later absence starts fresh.
+  Activation includes existing matches at the next applicable step. These are
+  policies in the builder, not rules forced on every workflow.
+- Drafts perform no work. Publishing pins a version; editing requires a pause,
+  and existing runs retain their published version. Revoking the publishing
+  account's required permission pauses its workflows.
+- Staff notifications use an in-app inbox. Sending a phone notification is an
+  SMS action. Follow-up tasks are visible, assignable work with completion state.
+- Transactional database triggers record source events, including changes made
+  outside the interactive forms. Imported member inserts suppress registration
+  events, and causal origin prevents workflow-generated feedback.
+- An SMS provider timeout can mean delivery happened. Record an unknown outcome
+  and do not blindly resend. Internal actions use transactional effect records.
+
+This implementation adds migrations and local verification. Production migration,
+deployment, scheduler provisioning, and live-message acceptance have not been
+performed as part of this work. Birthday decisions in §3 remain unchanged.
+
 ## Still unanswered
 
 - Whether any role other than admin/pastor may draft an SMS campaign.
