@@ -76,7 +76,6 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ImportMembersDialog } from '@/components/import-members-dialog'
-import type { Permission } from '@/lib/permission-catalog'
 import { saveBase64File } from '@/lib/download'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { membersQueryOptions } from '@/lib/queries/members'
@@ -133,13 +132,13 @@ function MembersPage() {
    * server function is a publicly POST-able endpoint — this just keeps a
    * button out of the way of people who cannot use it.
    */
-  const mayExport = (session.permissions as Permission[]).includes('reports.export')
+  const mayExport = session.permissions.includes('reports.export')
   const csv = useMutation({
     mutationFn: () => downloadMembersCsv(),
     onSuccess: (result) => saveBase64File(result.base64, result.filename, 'text/csv;charset=utf-8'),
     onError: (e: Error) => toast.error(e.message),
   })
-  const mayImport = (session.permissions as Permission[]).includes('imports.create')
+  const mayImport = session.permissions.includes('imports.create')
 
   const [selectedIds, setSelectedIds] = useState<Record<string, true>>({})
   const [assigning, setAssigning] = useState(false)
@@ -305,10 +304,10 @@ function MembersPage() {
               variant="outline"
               onClick={() => csv.mutate()}
               disabled={csv.isPending}
-              title="Export the complete member directory as CSV"
+              title="Export the complete member directory as Excel"
             >
               <Download className="size-4" />
-              {csv.isPending ? 'Exporting…' : 'Export members CSV'}
+              {csv.isPending ? 'Exporting…' : 'Export members Excel'}
             </Button>
           ) : null}
           {mayImport ? (
@@ -574,7 +573,10 @@ function FilterSelect({
         <SelectValue placeholder={label} />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={ALL}>All {label.toLowerCase()}s</SelectItem>
+        <SelectItem value={ALL}>
+          All {label.toLowerCase()}
+          {label.toLowerCase() !== 'status' ? 's' : undefined}
+        </SelectItem>
         {options.map((o) => (
           <SelectItem key={o.value} value={o.value}>
             {o.label}

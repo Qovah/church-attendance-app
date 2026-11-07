@@ -37,7 +37,7 @@ const MONTHS = MONTH_NAMES.slice(1).map((name, i) => ({
   label: name.slice(0, 3),
 }))
 
-const ABSENCE = [2, 3, 4, 6, 8]
+const ABSENCE = [1, 2, 3, 4, 6, 8]
 
 export function SegmentBuilder({
   value,
@@ -89,7 +89,7 @@ export function SegmentBuilder({
 
       <div>
         <ToggleChips
-          label="Birthday month"
+          label="Month of Birth"
           anyLabel="Any month"
           options={MONTHS}
           selected={value.birthMonths ?? []}
