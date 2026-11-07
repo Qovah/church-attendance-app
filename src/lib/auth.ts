@@ -52,6 +52,8 @@ export const auth = betterAuth({
     schema,
   }),
 
+  trustedOrigins: ['http://localhost:3000', 'http://localhost:3001'],
+
   /**
    * NOTE: `advanced.database.joins` is deliberately left OFF.
    *
