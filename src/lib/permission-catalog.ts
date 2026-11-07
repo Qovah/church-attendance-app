@@ -292,7 +292,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       {
         id: 'reports.export',
         label: 'Download as PDF',
-        description: 'Takes names and phone numbers out of the system. Logged.',
+        description:
+          'Download reports and the member directory. Includes phone numbers only when permitted. Logged.',
       },
     ],
   },

@@ -41,6 +41,7 @@ import {
   ArrowUp,
   ChevronLeft,
   ChevronRight,
+  Download,
   Search,
   TriangleAlert,
   UserPlus,
@@ -76,10 +77,11 @@ import {
 } from '@/components/ui/table'
 import { ImportMembersDialog } from '@/components/import-members-dialog'
 import type { Permission } from '@/lib/permission-catalog'
+import { saveBase64File } from '@/lib/download'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { membersQueryOptions } from '@/lib/queries/members'
 import { createSearcher } from '@/lib/search'
-import { type MemberListRow, assignMembersToCell } from '@/lib/server/members'
+import { type MemberListRow, assignMembersToCell, downloadMembersPdf } from '@/lib/server/members'
 
 export const Route = createFileRoute('/_app/members/')({
   loader: ({ context }) => context.queryClient.query(membersQueryOptions),
@@ -131,6 +133,12 @@ function MembersPage() {
    * server function is a publicly POST-able endpoint — this just keeps a
    * button out of the way of people who cannot use it.
    */
+  const mayExport = (session.permissions as Permission[]).includes('reports.export')
+  const pdf = useMutation({
+    mutationFn: () => downloadMembersPdf(),
+    onSuccess: (result) => saveBase64File(result.base64, result.filename, 'application/pdf'),
+    onError: (e: Error) => toast.error(e.message),
+  })
   const mayImport = (session.permissions as Permission[]).includes('imports.create')
 
   const [selectedIds, setSelectedIds] = useState<Record<string, true>>({})
@@ -291,7 +299,18 @@ function MembersPage() {
               : ''}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {mayExport ? (
+            <Button
+              variant="outline"
+              onClick={() => pdf.mutate()}
+              disabled={pdf.isPending}
+              title="Export the complete member directory as PDF"
+            >
+              <Download className="size-4" />
+              {pdf.isPending ? 'Exporting…' : 'Export all members'}
+            </Button>
+          ) : null}
           {mayImport ? (
             <ImportMembersDialog
               onImported={() => queryClient.invalidateQueries({ queryKey: ['members'] })}

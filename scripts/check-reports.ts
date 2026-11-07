@@ -558,6 +558,24 @@ async function main() {
   console.info('\nPDF export:')
   type Pdf = { filename: string; base64: string; byteLength: number }
 
+  const mPdf = await callPost('members', 'downloadMembersPdf', {})
+  check('the member directory PDF builds', mPdf.ok, mPdf.ok ? '' : mPdf.error)
+  if (mPdf.ok) {
+    const out = decode<Pdf>(mPdf.value)
+    const bytes = Buffer.from(out.base64, 'base64')
+    check('the member directory is a real PDF', bytes.subarray(0, 5).toString() === '%PDF-')
+    check('the member PDF filename is dated', /^members-\d{4}-\d{2}-\d{2}\.pdf$/.test(out.filename))
+    check('the member PDF byte length matches', out.byteLength === bytes.byteLength)
+  }
+  const adminCookie = cookie
+  cookie = ''
+  try {
+    const denied = await callPost('members', 'downloadMembersPdf', {})
+    check('anonymous callers cannot export members', !denied.ok)
+  } finally {
+    cookie = adminCookie
+  }
+
   const wPdf = await callPost('reports', 'downloadWatchlistPdf', { threshold: 1 })
   check('the watchlist PDF builds', wPdf.ok, wPdf.ok ? '' : wPdf.error)
   if (wPdf.ok) {
