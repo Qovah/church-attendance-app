@@ -76,7 +76,6 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ImportMembersDialog } from '@/components/import-members-dialog'
-import type { Permission } from '@/lib/permission-catalog'
 import { saveBase64File } from '@/lib/download'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { membersQueryOptions } from '@/lib/queries/members'
