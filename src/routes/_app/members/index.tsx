@@ -81,7 +81,7 @@ import { saveBase64File } from '@/lib/download'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { membersQueryOptions } from '@/lib/queries/members'
 import { createSearcher } from '@/lib/search'
-import { type MemberListRow, assignMembersToCell, downloadMembersPdf } from '@/lib/server/members'
+import { type MemberListRow, assignMembersToCell, downloadMembersCsv } from '@/lib/server/members'
 
 export const Route = createFileRoute('/_app/members/')({
   loader: ({ context }) => context.queryClient.query(membersQueryOptions),
@@ -134,9 +134,9 @@ function MembersPage() {
    * button out of the way of people who cannot use it.
    */
   const mayExport = (session.permissions as Permission[]).includes('reports.export')
-  const pdf = useMutation({
-    mutationFn: () => downloadMembersPdf(),
-    onSuccess: (result) => saveBase64File(result.base64, result.filename, 'application/pdf'),
+  const csv = useMutation({
+    mutationFn: () => downloadMembersCsv(),
+    onSuccess: (result) => saveBase64File(result.base64, result.filename, 'text/csv;charset=utf-8'),
     onError: (e: Error) => toast.error(e.message),
   })
   const mayImport = (session.permissions as Permission[]).includes('imports.create')
@@ -303,12 +303,12 @@ function MembersPage() {
           {mayExport ? (
             <Button
               variant="outline"
-              onClick={() => pdf.mutate()}
-              disabled={pdf.isPending}
-              title="Export the complete member directory as PDF"
+              onClick={() => csv.mutate()}
+              disabled={csv.isPending}
+              title="Export the complete member directory as CSV"
             >
               <Download className="size-4" />
-              {pdf.isPending ? 'Exporting…' : 'Export all members'}
+              {csv.isPending ? 'Exporting…' : 'Export members CSV'}
             </Button>
           ) : null}
           {mayImport ? (

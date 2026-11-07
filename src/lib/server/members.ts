@@ -30,7 +30,8 @@ import {
   followUpFor,
 } from '@/lib/employment'
 import { can } from '@/lib/permission-catalog'
-import { formatPhoneForDisplay, parsePhone } from '@/lib/phone'
+import { parsePhone } from '@/lib/phone'
+import { toCsv } from '@/lib/csv'
 import { MONTH_NAMES } from '@/lib/dates'
 import { recordAudit } from './audit'
 import { requirePermission } from './middleware'
@@ -128,10 +129,9 @@ export const fetchMembers = createServerFn({ method: 'GET' })
   })
 
 /** A fresh, permission-redacted snapshot of the complete member directory. */
-export const downloadMembersPdf = createServerFn({ method: 'POST' })
+export const downloadMembersCsv = createServerFn({ method: 'POST' })
   .middleware([requirePermission('members.read'), requirePermission('reports.export')])
   .handler(async ({ context }) => {
-    const { renderTablePdf, pdfFilename } = await import('@/lib/server/pdf')
     const includePhone = can(context.permissions, 'members.read.phone')
     const rows = await db
       .select({
@@ -146,38 +146,33 @@ export const downloadMembersPdf = createServerFn({ method: 'POST' })
       .where(notMerged)
       .orderBy(asc(byName), asc(members.id))
     const title = 'Members'
-    const buffer = await renderTablePdf({
-      title,
-      subtitle: `${rows.length.toLocaleString()} on the roll`,
-      notes: ['Complete member directory, including all membership stages and statuses.'],
-      columns: [
-        { header: 'Name', width: '*' },
-        { header: 'Cell', width: '*' },
-        { header: 'Stage', width: 'auto' },
-        { header: 'Status', width: 'auto' },
-        ...(includePhone ? [{ header: 'Phone', width: 'auto' as const }] : []),
-      ],
-      rows: rows.map((r) => [
-        r.displayName,
-        r.cellName ?? 'Unassigned',
-        r.membershipStage === 'first_timer'
-          ? 'First timer'
-          : r.membershipStage.charAt(0).toUpperCase() + r.membershipStage.slice(1),
-        r.status.charAt(0).toUpperCase() + r.status.slice(1),
-        ...(includePhone ? [r.phoneE164 ? formatPhoneForDisplay(r.phoneE164) : null] : []),
+    const buffer = Buffer.from(
+      toCsv([
+        ['Name', 'Cell', 'Stage', 'Status', ...(includePhone ? ['Phone'] : [])],
+        ...rows.map((r) => [
+          r.displayName,
+          r.cellName ?? 'Unassigned',
+          r.membershipStage,
+          r.status,
+          ...(includePhone ? [r.phoneE164] : []),
+        ]),
       ]),
-      generatedBy: context.user.name,
-      emptyMessage: 'No members on the roll.',
-    })
+      'utf8',
+    )
     await recordAudit({
       actorUserId: context.user.id,
       action: 'report.exported',
       entityType: 'report_export',
       entityId: 'members',
-      after: { report: title, rows: rows.length, includedPhoneNumbers: includePhone },
+      after: {
+        report: title,
+        format: 'csv',
+        rows: rows.length,
+        includedPhoneNumbers: includePhone,
+      },
     })
     return {
-      filename: pdfFilename(title),
+      filename: `members-${new Date().toISOString().slice(0, 10)}.csv`,
       base64: buffer.toString('base64'),
       byteLength: buffer.byteLength,
     }
