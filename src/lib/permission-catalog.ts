@@ -105,7 +105,7 @@ export const PERMISSIONS = [
 
   /* Reports --------------------------------------------------------- */
   'reports.read',
-  /** Download a report as a PDF, which takes names and numbers out of the system. */
+  /** Download reports or the member directory, which takes names and numbers out of the system. */
   'reports.export',
 
   /* SMS ------------------------------------------------------------- */
@@ -291,7 +291,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: 'reports.read', label: 'See reports' },
       {
         id: 'reports.export',
-        label: 'Download as PDF',
+        label: 'Export reports and members',
         description:
           'Download reports and the member directory. Includes phone numbers only when permitted. Logged.',
       },
