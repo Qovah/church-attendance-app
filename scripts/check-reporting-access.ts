@@ -85,6 +85,16 @@ try {
       await call(
         'church-reports',
         'exportChurchReport',
+        { ...filters, area: 'overview', format: 'csv', tableKey: 'registrations' },
+        true,
+      )
+    ).text.includes('reports.export'),
+  )
+  assert.ok(
+    (
+      await call(
+        'church-reports',
+        'exportChurchReport',
         { ...filters, area: 'overview', format: 'xlsx' },
         true,
       )

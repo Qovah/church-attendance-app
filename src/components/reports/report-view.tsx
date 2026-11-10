@@ -47,7 +47,16 @@ function formatValue(value: number | null, metric?: ReportMetric): string {
     : value.toLocaleString(undefined, { maximumFractionDigits: 1 })
 }
 
-function DetailTable({ table }: { table: ReportTable }) {
+type ExportFormat = 'pdf' | 'xlsx' | 'csv'
+function DetailTable({
+  table,
+  onExport,
+  exporting,
+}: {
+  table: ReportTable
+  onExport?: (format: ExportFormat) => void
+  exporting: boolean
+}) {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const searchId = useId()
@@ -77,6 +86,25 @@ function DetailTable({ table }: { table: ReportTable }) {
             {table.rows.length.toLocaleString()} records in this selection
           </p>
         </div>
+        {onExport ? (
+          <div className="flex flex-wrap gap-2" aria-label={`Download ${table.title}`}>
+            {(['pdf', 'csv', 'xlsx'] as const).map((format) => (
+              <Button
+                key={format}
+                variant="outline"
+                size="sm"
+                disabled={exporting}
+                onClick={() => onExport(format)}
+                aria-label={`Download ${table.title} as ${format.toUpperCase()}`}
+              >
+                {format === 'xlsx' ? 'Spreadsheet' : format.toUpperCase()}
+              </Button>
+            ))}
+            <p className="w-full text-xs text-muted-foreground">
+              Downloads include all records in this section using the report filters.
+            </p>
+          </div>
+        ) : null}
         {table.rows.length > 0 ? (
           <div className="w-full sm:w-60">
             <label htmlFor={searchId} className="sr-only">
@@ -211,16 +239,18 @@ export function ReportView({
   onRefresh: () => void
 }) {
   const exportMutation = useMutation({
-    mutationFn: async (format: 'pdf' | 'xlsx') => {
+    mutationFn: async ({ format, tableKey }: { format: ExportFormat; tableKey?: string }) => {
       const result = await exportChurchReport({
-        data: { area: report.area, ...report.filters, format },
+        data: { area: report.area, ...report.filters, format, tableKey },
       })
       saveBase64File(
         result.base64,
         result.filename,
         format === 'pdf'
           ? 'application/pdf'
-          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          : format === 'csv'
+            ? 'text/csv;charset=utf-8'
+            : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       )
     },
   })
@@ -252,7 +282,7 @@ export function ReportView({
                 variant="outline"
                 size="sm"
                 disabled={exportMutation.isPending}
-                onClick={() => exportMutation.mutate('pdf')}
+                onClick={() => exportMutation.mutate({ format: 'pdf' })}
               >
                 <ArrowDownToLine data-icon="inline-start" />
                 PDF summary
@@ -261,10 +291,18 @@ export function ReportView({
                 variant="outline"
                 size="sm"
                 disabled={exportMutation.isPending}
-                onClick={() => exportMutation.mutate('xlsx')}
+                onClick={() => exportMutation.mutate({ format: 'xlsx' })}
               >
                 <FileSpreadsheet data-icon="inline-start" />
                 Spreadsheet
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={exportMutation.isPending}
+                onClick={() => exportMutation.mutate({ format: 'csv' })}
+              >
+                CSV
               </Button>
             </>
           ) : null}
@@ -406,7 +444,16 @@ export function ReportView({
       ) : null}
       <div className="space-y-5">
         {report.tables.map((table) => (
-          <DetailTable key={`${table.key}-${JSON.stringify(report.filters)}`} table={table} />
+          <DetailTable
+            key={`${table.key}-${JSON.stringify(report.filters)}`}
+            table={table}
+            exporting={exportMutation.isPending}
+            onExport={
+              report.canExport
+                ? (format) => exportMutation.mutate({ format, tableKey: table.key })
+                : undefined
+            }
+          />
         ))}
       </div>
       <details className="rounded-xl border px-4 py-3 text-sm">

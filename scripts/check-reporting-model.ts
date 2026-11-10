@@ -4,6 +4,7 @@ import {
   defaultReportFilters,
   reportFilterSchema,
   returnOutcome,
+  selectReportExport,
 } from '../src/lib/reporting'
 const filters = defaultReportFilters(new Date('2026-03-10T12:00:00Z'))
 assert.deepEqual(comparisonRange(filters), { from: '2026-02-19', to: '2026-02-28' })
@@ -192,4 +193,19 @@ assert.equal(
   careHistory.metrics.find((m) => m.key === 'completed')?.value,
   1,
   'Audited completion counts in its actual period',
+)
+
+const sectionReport = buildChurchReport(facts, filters, 'overview', true)
+const section = sectionReport.tables.find((table) => table.key === 'registrations')
+assert.ok(section)
+const selected = selectReportExport(sectionReport, 'registrations')
+assert.deepEqual(selected.tables, [section])
+assert.ok(selected.metrics.every((metric) => metric.tableKey === 'registrations'))
+assert.equal(selected.title, section.title)
+assert.deepEqual(selected.filters, filters)
+assert.deepEqual(sectionReport.tables.length > 1, true)
+assert.throws(() => selectReportExport(sectionReport, 'private-or-unknown'), /not available/)
+assert.equal(selectReportExport(sectionReport), sectionReport)
+console.info(
+  'Section export selection passed: only selected rows and metrics, retained filters, rejected unavailable sections.',
 )
