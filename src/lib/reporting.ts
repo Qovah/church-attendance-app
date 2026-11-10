@@ -1,0 +1,137 @@
+import { z } from 'zod'
+
+export const reportAreas = [
+  'overview',
+  'people',
+  'services',
+  'visitors',
+  'groups',
+  'care',
+  'quality',
+] as const
+export type ReportArea = (typeof reportAreas)[number]
+export const reportTitles: Record<ReportArea, string> = {
+  overview: 'Church overview',
+  people: 'People and membership',
+  services: 'Services and attendance',
+  visitors: 'Visitors and integration',
+  groups: 'Cells and groups',
+  care: 'Pastoral care and follow-up',
+  quality: 'Administration and data quality',
+}
+const dateSchema = z.iso.date()
+export const reportFilterSchema = z
+  .object({
+    from: dateSchema,
+    to: dateSchema,
+    compareFrom: dateSchema.optional(),
+    compareTo: dateSchema.optional(),
+    compare: z.boolean().default(true),
+    serviceTypeId: z.string().uuid().nullable().default(null),
+    groupId: z.string().uuid().nullable().default(null),
+    stage: z.enum(['first_timer', 'visitor', 'regular', 'member']).nullable().default(null),
+    returnWeeks: z.number().int().min(1).max(52).default(4),
+  })
+  .superRefine((v, ctx) => {
+    if (v.from > v.to || dayDistance(v.from, v.to) > 1095)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Choose an ordered date range of up to three years.',
+      })
+    if (
+      Boolean(v.compareFrom) !== Boolean(v.compareTo) ||
+      (v.compareFrom &&
+        v.compareTo &&
+        (v.compareFrom > v.compareTo || dayDistance(v.compareFrom, v.compareTo) > 1095))
+    )
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Choose both comparison dates in order, up to three years apart.',
+      })
+  })
+export type ReportFilters = z.infer<typeof reportFilterSchema>
+export type ReportRow = { id: string; cells: (string | number | null)[]; href?: string }
+export type ReportTable = { key: string; title: string; columns: string[]; rows: ReportRow[] }
+export type ReportMetric = {
+  key: string
+  label: string
+  value: number | null
+  previous: number | null
+  tableKey: string
+  unit?: 'percent'
+}
+export type ChurchReport = {
+  area: ReportArea
+  title: string
+  filters: ReportFilters
+  evaluatedAt: string
+  comparison: { from: string; to: string } | null
+  metrics: ReportMetric[]
+  trend: { label: string; value: number; reference: number | null }[]
+  breakdowns: { title: string; rows: { label: string; value: number }[] }[]
+  tables: ReportTable[]
+  notes: string[]
+  options: {
+    serviceTypes: { id: string; name: string }[]
+    groups: { id: string; name: string; isUnassignedBucket?: boolean }[]
+  }
+  canExport: boolean
+}
+export function dayDistance(from: string, to: string): number {
+  return Math.round((Date.parse(to) - Date.parse(from)) / 86400000)
+}
+export function shiftDay(date: string, days: number): string {
+  return new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10)
+}
+export function comparisonRange(filters: ReportFilters): { from: string; to: string } | null {
+  if (!filters.compare) return null
+  if (filters.compareFrom && filters.compareTo)
+    return { from: filters.compareFrom, to: filters.compareTo }
+  return {
+    from: shiftDay(filters.from, -(dayDistance(filters.from, filters.to) + 1)),
+    to: shiftDay(filters.from, -1),
+  }
+}
+export function defaultReportFilters(now = new Date()): ReportFilters {
+  const today = now.toISOString().slice(0, 10)
+  return {
+    from: `${today.slice(0, 7)}-01`,
+    to: today,
+    compare: true,
+    serviceTypeId: null,
+    groupId: null,
+    stage: null,
+    returnWeeks: 4,
+  }
+}
+export function returnOutcome(
+  firstDate: string,
+  laterDates: string[],
+  weeks: number,
+  asOf: string,
+): 'returned' | 'pending' | 'not_returned' {
+  const deadline = shiftDay(firstDate, weeks * 7)
+  if (laterDates.some((d) => d > firstDate && d <= deadline && d <= asOf)) return 'returned'
+  return asOf < deadline ? 'pending' : 'not_returned'
+}
+
+export type ReportPeriod = 'month' | 'last-month' | 'quarter' | 'year'
+export function reportPeriodRange(
+  preset: ReportPeriod,
+  evaluatedAt: string,
+): { from: string; to: string } {
+  const today = evaluatedAt.slice(0, 10),
+    year = Number(today.slice(0, 4)),
+    month = Number(today.slice(5, 7))
+  if (preset === 'last-month') {
+    const to = shiftDay(`${today.slice(0, 7)}-01`, -1)
+    return { from: `${to.slice(0, 7)}-01`, to }
+  }
+  if (preset === 'quarter')
+    return {
+      from: `${year}-${String(Math.floor((month - 1) / 3) * 3 + 1).padStart(2, '0')}-01`,
+      to: today,
+    }
+  if (preset === 'year') return { from: `${year}-01-01`, to: today }
+  return { from: `${today.slice(0, 7)}-01`, to: today }
+}

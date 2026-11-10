@@ -39,6 +39,8 @@ import { type PermissionSet, can } from '@/lib/permission-catalog'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { watchlistData } from '@/lib/server/absence'
 import type { WatchlistPayload, WatchlistRow } from '@/lib/server/absence'
+import { capturedServiceRoster } from './service-report-data'
+import { memberRegistrations } from '@/db/schema'
 import { recordAudit } from '@/lib/server/audit'
 import { requirePermission } from '@/lib/server/middleware'
 import { notMerged, byName } from './roster-filters'
@@ -73,6 +75,8 @@ export type ServiceSummary = {
     doorHeadcount: number | null
     rosterSizeAtClose: number | null
   }
+  newRegistrations: number
+  historicalLimited: boolean
   present: number
   /** Null when the roll is still open — absence is not knowable yet. */
   absent: number | null
@@ -109,6 +113,45 @@ export const fetchServiceSummary = createServerFn({ method: 'GET' })
 
     if (!service) throw new Error('That service no longer exists.')
 
+    const registrationRows = await db
+      .select({ value: count() })
+      .from(memberRegistrations)
+      .where(eq(memberRegistrations.serviceId, data.serviceId))
+    const newRegistrations = registrationRows[0]?.value ?? 0
+    const captured = service.closedAt ? await capturedServiceRoster(data.serviceId) : null
+    if (captured) {
+      const presentRows = captured.rows.filter((r) => r.present)
+      const eligibleRows = captured.rows.filter((r) => r.eligible)
+      const tally = (values: (string | null)[]) => {
+        const counts = new Map<string, number>()
+        for (const value of values) {
+          const label = value?.replaceAll('_', ' ') ?? 'Not recorded'
+          counts.set(label, (counts.get(label) ?? 0) + 1)
+        }
+        return [...counts].map(([label, present]) => ({ label, present }))
+      }
+      const cellIds = [...new Set(captured.rows.map((r) => r.cellId))]
+      return {
+        service: { ...service, closedAt: service.closedAt?.toISOString() ?? null },
+        newRegistrations,
+        historicalLimited: !captured.historyComplete,
+        present: presentRows.length,
+        eligible: eligibleRows.length,
+        absent: eligibleRows.filter((r) => !r.present).length,
+        firstTimers: presentRows.filter((r) => r.membershipStage === 'first_timer').length,
+        attendanceRate: eligibleRows.length
+          ? eligibleRows.filter((r) => r.present).length / eligibleRows.length
+          : null,
+        byGender: tally(presentRows.map((r) => r.gender)),
+        byStage: tally(presentRows.map((r) => r.membershipStage)),
+        byCell: cellIds.map((cellId) => ({
+          cellId,
+          cellName: captured.rows.find((r) => r.cellId === cellId)?.cellName ?? 'No cell',
+          present: presentRows.filter((r) => r.cellId === cellId).length,
+          eligible: eligibleRows.filter((r) => r.cellId === cellId).length,
+        })),
+      }
+    }
     const dateSql = sql`${service.date}::date`
     const onRoll = and(notMerged, eq(members.status, 'active'), eligibleOn(dateSql))
 
@@ -181,6 +224,8 @@ export const fetchServiceSummary = createServerFn({ method: 'GET' })
         doorHeadcount: service.doorHeadcount,
         rosterSizeAtClose: service.rosterSizeAtClose,
       },
+      newRegistrations,
+      historicalLimited: true,
       present,
       absent: closed ? Math.max(eligible - present, 0) : null,
       eligible,
@@ -267,6 +312,23 @@ async function absenteeData(
     }
 
     const canSeeContacts = can(permissions, 'members.read.phone')
+    const captured = await capturedServiceRoster(data.serviceId)
+    if (captured)
+      return {
+        serviceLabel: `${service.typeName} · ${service.date}`,
+        canSeeContacts,
+        absentees: captured.rows
+          .filter((r) => r.eligible && !r.present)
+          .map((r) => ({
+            id: r.memberId,
+            displayName: r.displayName,
+            cellName: r.cellName,
+            leaderName: null,
+            phoneE164: canSeeContacts ? r.phoneE164 : null,
+            membershipStage: r.membershipStage,
+          }))
+          .sort((a, b) => a.displayName.localeCompare(b.displayName)),
+      }
 
     const rows = await db
       .select({

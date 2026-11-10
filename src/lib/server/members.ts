@@ -18,10 +18,18 @@
  * then a single query beats a round trip per keystroke.
  */
 import { createServerFn } from '@tanstack/react-start'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
-import { groupMembers, groups, members } from '@/db/schema'
+import {
+  attendance,
+  groupMembers,
+  groups,
+  members,
+  memberRegistrations,
+  services,
+  serviceTypes,
+} from '@/db/schema'
 import {
   EDUCATION_LEVELS,
   EMPLOYMENT_STATUSES,
@@ -34,7 +42,7 @@ import { parsePhone } from '@/lib/phone'
 import { toCsv } from '@/lib/csv'
 import { MONTH_NAMES } from '@/lib/dates'
 import { recordAudit } from './audit'
-import { requirePermission } from './middleware'
+import { authedMiddleware, ForbiddenError, requirePermission } from './middleware'
 import { notMerged, byName } from './roster-filters'
 
 export type MemberListRow = {
@@ -219,6 +227,7 @@ export const assignMembersToCell = createServerFn({ method: 'POST' })
   })
 
 export type MemberDetail = MemberListRow & {
+  registrationServiceId: string | null
   /** Overlapping ministry membership, unlike the single owning cell. */
   ministries: { id: string; name: string }[]
   birthDay: number | null
@@ -293,9 +302,11 @@ export const fetchMember = createServerFn({ method: 'GET' })
         photoUrl: members.photoUrl,
         userId: members.userId,
         mergedIntoId: members.mergedIntoId,
+        registrationServiceId: memberRegistrations.serviceId,
       })
       .from(members)
       .leftJoin(groups, eq(groups.id, members.primaryCellId))
+      .leftJoin(memberRegistrations, eq(memberRegistrations.memberId, members.id))
       .where(eq(members.id, data.id))
       .limit(1)
 
@@ -422,6 +433,7 @@ const updateMemberInput = z.object({
     .refine((y) => y <= new Date().getUTCFullYear(), 'That year is in the future.')
     .nullable(),
   cellId: z.string().uuid().nullable(),
+  registrationServiceId: z.string().uuid().nullable().optional(),
   /*
    * Plural, because ministries overlap — someone sings in the choir AND
    * ushers. A cell is singular because exactly one cell owns attendance.
@@ -569,24 +581,47 @@ export const updateMember = createServerFn({ method: 'POST' })
       if (!cell || cell.type !== 'cell') throw new Error('Pick a valid cell.')
     }
 
-    await db
-      .update(members)
-      .set({
-        displayName: data.displayName,
-        gender: data.gender,
-        maritalStatus: data.maritalStatus,
-        membershipStage: data.membershipStage,
-        status: data.status,
-        ...birthday,
-        primaryCellId: data.cellId,
-        phoneE164,
-        email,
-        ...clearFollowUps(data),
-        residentialAddress: data.residentialAddress,
-        notes: data.notes,
-        updatedAt: new Date(),
+    if (data.registrationServiceId) {
+      const service = await db.query.services.findFirst({
+        where: eq(services.id, data.registrationServiceId),
+        columns: { id: true },
       })
-      .where(eq(members.id, data.id))
+      if (!service) throw new Error('Pick an existing service for this registration.')
+    }
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(members)
+        .set({
+          displayName: data.displayName,
+          gender: data.gender,
+          maritalStatus: data.maritalStatus,
+          membershipStage: data.membershipStage,
+          status: data.status,
+          ...birthday,
+          primaryCellId: data.cellId,
+          phoneE164,
+          email,
+          ...clearFollowUps(data),
+          residentialAddress: data.residentialAddress,
+          notes: data.notes,
+          updatedAt: new Date(),
+        })
+        .where(eq(members.id, data.id))
+      if (data.registrationServiceId !== undefined) {
+        await tx
+          .insert(memberRegistrations)
+          .values({
+            memberId: data.id,
+            serviceId: data.registrationServiceId,
+            registeredAt: existing.createdAt,
+          })
+          .onConflictDoUpdate({
+            target: memberRegistrations.memberId,
+            set: { serviceId: data.registrationServiceId },
+          })
+      }
+    })
 
     const appliedMinistries = await setMinistries(data.id, data.ministryIds)
 
@@ -625,6 +660,7 @@ export const updateMember = createServerFn({ method: 'POST' })
         ...birthday,
         primaryCellId: data.cellId,
         ministryIds: appliedMinistries,
+        registrationServiceId: data.registrationServiceId,
         phoneE164,
         email,
         ...clearFollowUps(data),
@@ -635,7 +671,38 @@ export const updateMember = createServerFn({ method: 'POST' })
     return { ok: true as const }
   })
 
-const createMemberInput = updateMemberInput.omit({ id: true })
+const createMemberInput = updateMemberInput.omit({ id: true }).extend({
+  registrationServiceId: z.string().uuid().nullable().default(null),
+  markPresent: z.boolean().default(false),
+})
+
+/** Available to registrars without granting access to the attendance roster. */
+export const fetchRegistrationServices = createServerFn({ method: 'GET' })
+  .middleware([authedMiddleware])
+  .handler(async ({ context }) => {
+    if (
+      !can(context.permissions, 'members.create') &&
+      !can(context.permissions, 'members.update')
+    ) {
+      throw new ForbiddenError('members.create')
+    }
+    const rows = await db
+      .select({
+        id: services.id,
+        date: services.serviceDate,
+        typeName: serviceTypes.name,
+        rollClosedAt: services.rollClosedAt,
+        closureRequestedAt: services.closureRequestedAt,
+      })
+      .from(services)
+      .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+      .orderBy(desc(services.serviceDate))
+    return rows.map(({ rollClosedAt, closureRequestedAt, ...row }) => ({
+      ...row,
+      canMarkPresent:
+        can(context.permissions, 'attendance.create') && !rollClosedAt && !closureRequestedAt,
+    }))
+  })
 
 export const createMember = createServerFn({ method: 'POST' })
   .middleware([requirePermission('members.create')])
@@ -674,25 +741,68 @@ export const createMember = createServerFn({ method: 'POST' })
       cellId = bucket?.id ?? null
     }
 
-    const [created] = await db
-      .insert(members)
-      .values({
-        displayName: data.displayName,
-        gender: data.gender,
-        maritalStatus: data.maritalStatus,
-        membershipStage: data.membershipStage,
-        status: data.status,
-        ...normaliseBirthday(data),
-        primaryCellId: cellId,
-        phoneE164,
-        email: data.email?.toLowerCase() ?? null,
-        ...clearFollowUps(data),
-        phoneRaw: data.phone ?? null,
-        residentialAddress: data.residentialAddress,
-        notes: data.notes,
-        source: 'app',
+    if (data.registrationServiceId) {
+      const service = await db.query.services.findFirst({
+        where: eq(services.id, data.registrationServiceId),
+        columns: { id: true },
       })
-      .returning({ id: members.id })
+      if (!service) throw new Error('Pick an existing service for this registration.')
+    }
+
+    const created = await db.transaction(async (tx) => {
+      if (data.markPresent) {
+        if (!can(context.permissions, 'attendance.create'))
+          throw new ForbiddenError('attendance.create')
+        if (!data.registrationServiceId)
+          throw new Error('Choose an open service to mark this person present.')
+        if (data.status === 'deceased')
+          throw new Error('A deceased person cannot be marked present.')
+        const [service] = await tx
+          .select()
+          .from(services)
+          .where(eq(services.id, data.registrationServiceId))
+          .for('update')
+        if (!service || service.rollClosedAt || service.closureRequestedAt)
+          throw new Error(
+            'This service is no longer open. Clear the attendance option or choose another open service.',
+          )
+      }
+      const [row] = await tx
+        .insert(members)
+        .values({
+          displayName: data.displayName,
+          gender: data.gender,
+          maritalStatus: data.maritalStatus,
+          membershipStage: data.membershipStage,
+          status: data.status,
+          ...normaliseBirthday(data),
+          primaryCellId: cellId,
+          phoneE164,
+          email: data.email?.toLowerCase() ?? null,
+          ...clearFollowUps(data),
+          phoneRaw: data.phone ?? null,
+          residentialAddress: data.residentialAddress,
+          notes: data.notes,
+          source: 'app',
+        })
+        .returning({ id: members.id })
+      if (row && data.registrationServiceId) {
+        // The database insert trigger creates this registration atomically.
+        await tx
+          .update(memberRegistrations)
+          .set({ serviceId: data.registrationServiceId })
+          .where(eq(memberRegistrations.memberId, row.id))
+      }
+      if (row && data.markPresent && data.registrationServiceId) {
+        await tx.insert(attendance).values({
+          serviceId: data.registrationServiceId,
+          memberId: row.id,
+          recordedBy: context.user.id,
+          method: 'group_leader',
+        })
+      }
+      return row
+    })
 
     if (!created) throw new Error('Could not save that member.')
 
@@ -709,6 +819,8 @@ export const createMember = createServerFn({ method: 'POST' })
         email: data.email?.toLowerCase() ?? null,
         primaryCellId: cellId,
         ministryIds: appliedMinistries,
+        registrationServiceId: data.registrationServiceId,
+        markedPresent: data.markPresent,
       },
     })
 

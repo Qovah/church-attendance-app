@@ -176,6 +176,20 @@
       "when": 1793964833469,
       "tag": "0024_spicy_nextwave",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1794164483746,
+      "tag": "0025_church_reporting",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1794285414685,
+      "tag": "0026_manual_workflow_trigger",
+      "breakpoints": true
     }
   ]
 }

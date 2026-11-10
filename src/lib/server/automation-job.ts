@@ -259,7 +259,7 @@ async function generateWork(roster: Awaited<ReturnType<typeof rosterFacts>>, now
             ),
           })
           .where(eq(automations.id, a.id))
-      } else {
+      } else if (trigger.kind === 'audience') {
         const enrolled = await tx
           .select()
           .from(automationEnrollments)
