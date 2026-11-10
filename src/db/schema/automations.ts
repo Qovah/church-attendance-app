@@ -153,3 +153,23 @@ export const automationEventReceipts = pgTable(
   },
   (t) => [uniqueIndex('automation_event_receipt_unique').on(t.automationId, t.eventId)],
 )
+
+/** A durable idempotency receipt, including starts where nobody qualified. */
+export const automationManualRequests = pgTable(
+  'automation_manual_requests',
+  {
+    id: uuid('id').primaryKey(),
+    automationId: uuid('automation_id')
+      .notNull()
+      .references(() => automations.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    requestedBy: text('requested_by').references(() => user.id, { onDelete: 'set null' }),
+    mode: text('mode', { enum: ['per_member', 'audience'] }).notNull(),
+    matchedCount: integer('matched_count').notNull(),
+    startedCount: integer('started_count').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('automation_manual_requests_workflow_idx').on(table.automationId, table.createdAt),
+  ],
+)

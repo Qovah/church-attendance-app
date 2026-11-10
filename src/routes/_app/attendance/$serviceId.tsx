@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 /**
  * The screen that has to work on a Sunday morning.
  *
@@ -22,9 +23,9 @@
  */
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { useWindowVirtualizer } from '@tanstack/react-virtual'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { Check, ChevronLeft, Clock, Loader2, LockOpen, Search, Undo2, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,6 +39,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { filterRosterPresence, rosterPresence } from '@/lib/attendance-roster'
 import { formatServiceDate } from '@/lib/dates'
 import { attendanceSessionQueryOptions } from '@/lib/queries/attendance'
 import { createSearcher } from '@/lib/search'
@@ -72,11 +74,13 @@ function initials(name: string): string {
 
 function MarkAttendancePage() {
   const { serviceId } = Route.useParams()
+  const { session } = Route.useRouteContext()
   const options = attendanceSessionQueryOptions(serviceId)
   const { data } = useSuspenseQuery(options)
   const queryClient = useQueryClient()
 
   const [query, setQuery] = useState('')
+  const [presentOnly, setPresentOnly] = useState(false)
   const [cellFilter, setCellFilter] = useState<string | null>(null)
   const [closeOpen, setCloseOpen] = useState(false)
   const [approveOpen, setApproveOpen] = useState(false)
@@ -193,7 +197,7 @@ function MarkAttendancePage() {
 
   /** Server truth with unacknowledged taps laid over the top. */
   const isPresent = useCallback(
-    (row: AttendanceRosterRow) => optimistic.get(row.id) ?? row.present,
+    (row: AttendanceRosterRow) => rosterPresence(row, optimistic),
     [optimistic],
   )
 
@@ -219,35 +223,55 @@ function MarkAttendancePage() {
    * `Ama Kwesi Mensah`, and this roster is full of middle names, titles
    * ("Ps Daniel Kwesi Konde Zah") and reversed name order. See §13.11.
    */
-  const visible = useMemo(() => searcher(query), [searcher, query])
+  const visible = useMemo(
+    () => filterRosterPresence(searcher(query), presentOnly, optimistic),
+    [searcher, query, presentOnly, optimistic],
+  )
 
-  /*
-   * Virtualised against the WINDOW, not an inner scroll box. The app shell
-   * already owns the scrolling region and its padding, so an inner scroller
-   * here would double up — and on a phone it would trap the scroll inside a
-   * short box with the real page behind it. `scrollMargin` is what keeps the
-   * row offsets aligned with the header sitting above the list.
-   */
+  // The shell, not window, owns scrolling. Measure the list in that scroller's
+  // coordinate system, including header changes and mobile viewport resizing.
+  const headerRef = useRef<HTMLElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const [scrollMargin, setScrollMargin] = useState(0)
-  useEffect(() => {
-    const el = listRef.current
-    if (el) setScrollMargin(el.offsetTop)
-  }, [visible.length])
+  const [listLayout, setListLayout] = useState({ scrollMargin: 0, scrollPaddingStart: 0 })
+  const getScrollElement = useCallback(
+    () => headerRef.current?.closest<HTMLElement>('[data-app-content]') ?? null,
+    [],
+  )
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const header = headerRef.current
+    const scroller = getScrollElement()
+    if (!list || !header || !scroller) return
+    const measure = () => {
+      const scrollMargin =
+        list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+      const scrollPaddingStart = header.getBoundingClientRect().height
+      setListLayout((previous) =>
+        previous.scrollMargin === scrollMargin && previous.scrollPaddingStart === scrollPaddingStart
+          ? previous
+          : { scrollMargin, scrollPaddingStart },
+      )
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(header)
+    observer.observe(scroller)
+    return () => observer.disconnect()
+  }, [getScrollElement, visible.length, closed, awaitingApproval])
 
-  /*
-   * `useWindowVirtualizer` returns functions, so React Compiler declines to
-   * memoize this component. That is the correct bail-out rather than a defect:
-   * the virtualizer must re-measure on every scroll, and its output is used
-   * here directly and never handed to a memoized child. Capping the list
-   * instead would be worse — a door marker genuinely scrolls the whole roll.
-   */
+  const resetListScroll = useCallback(() => {
+    const scroller = getScrollElement()
+    if (scroller) scroller.scrollTop = 0
+  }, [getScrollElement])
+
   // oxlint-disable-next-line react/incompatible-library
-  const virtualizer = useWindowVirtualizer({
+  const virtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
     count: visible.length,
+    getScrollElement,
+    getItemKey: (index) => visible[index]?.id ?? index,
     estimateSize: () => ROW_HEIGHT,
     overscan: 8,
-    scrollMargin,
+    ...listLayout,
   })
 
   /**
@@ -328,15 +352,19 @@ function MarkAttendancePage() {
        * are the two things someone marking needs permanently in reach, and
        * keeping them in one region avoids a second pinned bar fighting the
        * app's mobile bottom nav. The negative margins let it span the full
-       * width of the shell's padded main area so nothing shows through behind.
+       * width of the shell's padded main area. The negative top offsets also
+       * cover its top padding when stuck, so rows cannot peek above the header.
        */}
-      <header className="sticky top-0 z-30 -mx-5 border-b bg-background/95 px-5 pt-1 pb-4 backdrop-blur sm:-mx-8 sm:px-8 lg:-mx-12 lg:px-12">
+      <header
+        ref={headerRef}
+        className="sticky -top-6 z-30 -mx-5 border-b bg-background px-5 pt-1 pb-4 sm:-mx-8 sm:px-8 lg:-top-10 lg:-mx-12 lg:px-12"
+      >
         <div>
           <Button asChild variant="ghost" size="sm" className="-ml-2">
-            <Link to="/attendance">
+            <BackLink to="/attendance">
               <ChevronLeft className="size-4" />
-              Attendance
-            </Link>
+              Back
+            </BackLink>
           </Button>
 
           <div className="mt-2 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
@@ -349,7 +377,14 @@ function MarkAttendancePage() {
               </p>
             </div>
 
-            <div className="flex items-end gap-4">
+            <div className="flex flex-wrap items-end gap-4">
+              {session.permissions.includes('members.create') ? (
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/members/new" search={{ serviceId }}>
+                    Register person
+                  </Link>
+                </Button>
+              ) : null}
               <div className="text-right">
                 <p className="font-display text-3xl font-light leading-none tabular-nums">
                   {presentCount}
@@ -452,7 +487,10 @@ function MarkAttendancePage() {
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                resetListScroll()
+              }}
               placeholder="Search by name…"
               className="h-11 pl-9 pr-9"
               aria-label="Search the roster by name"
@@ -460,7 +498,10 @@ function MarkAttendancePage() {
             {query ? (
               <button
                 type="button"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQuery('')
+                  resetListScroll()
+                }}
                 aria-label="Clear search"
                 className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground hover:bg-accent/10"
               >
@@ -469,16 +510,46 @@ function MarkAttendancePage() {
             ) : null}
           </div>
 
+          <fieldset className="mt-3 flex min-w-0 flex-wrap gap-1.5" aria-label="Attendance status">
+            <FilterChip
+              active={!presentOnly}
+              onClick={() => {
+                setPresentOnly(false)
+                resetListScroll()
+              }}
+            >
+              All people
+            </FilterChip>
+            <FilterChip
+              active={presentOnly}
+              onClick={() => {
+                setPresentOnly(true)
+                resetListScroll()
+              }}
+            >
+              Present only ({presentCount})
+            </FilterChip>
+          </fieldset>
+
           {data.cells.length > 0 ? (
             <div className="-mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-1">
-              <FilterChip active={cellFilter === null} onClick={() => setCellFilter(null)}>
+              <FilterChip
+                active={cellFilter === null}
+                onClick={() => {
+                  setCellFilter(null)
+                  resetListScroll()
+                }}
+              >
                 Everyone
               </FilterChip>
               {data.cells.map((c) => (
                 <FilterChip
                   key={c.id}
                   active={cellFilter === c.id}
-                  onClick={() => setCellFilter(cellFilter === c.id ? null : c.id)}
+                  onClick={() => {
+                    setCellFilter(cellFilter === c.id ? null : c.id)
+                    resetListScroll()
+                  }}
                 >
                   {c.name}
                 </FilterChip>
@@ -488,7 +559,7 @@ function MarkAttendancePage() {
         </div>
       </header>
 
-      <p className="pt-4 pb-2 text-xs text-muted-foreground">
+      <p className="pt-4 pb-2 text-xs text-muted-foreground" aria-live="polite">
         {visible.length === data.roster.length
           ? `${data.roster.length} on the roll`
           : `Showing ${visible.length} of ${data.roster.length}`}
@@ -496,15 +567,36 @@ function MarkAttendancePage() {
 
       {/* The roll. */}
       {visible.length === 0 ? (
-        <p className="py-16 text-center text-sm text-muted-foreground">
-          {query || cellFilter
-            ? 'Nobody on the roll matches that.'
-            : 'There is nobody on the roll yet.'}
-        </p>
+        <div className="py-10 text-center text-sm text-muted-foreground">
+          <p>
+            {presentOnly
+              ? query || cellFilter
+                ? 'No marked-present people match these filters.'
+                : 'Nobody is marked present yet.'
+              : query || cellFilter
+                ? 'Nobody on the roll matches that.'
+                : 'There is nobody on the roll yet.'}
+          </p>
+          {presentOnly || query || cellFilter ? (
+            <Button
+              className="mt-3"
+              variant="outline"
+              onClick={() => {
+                setPresentOnly(false)
+                setCellFilter(null)
+                setQuery('')
+                resetListScroll()
+              }}
+            >
+              Show everyone
+            </Button>
+          ) : null}
+        </div>
       ) : (
         <div
           ref={listRef}
-          className="relative w-full"
+          className="relative isolate z-0 w-full"
+          data-attendance-list
           style={{ height: `${virtualizer.getTotalSize()}px` }}
         >
           {virtualizer.getVirtualItems().map((item) => {
@@ -514,6 +606,8 @@ function MarkAttendancePage() {
             return (
               <div
                 key={row.id}
+                data-index={item.index}
+                data-attendance-member-id={row.id}
                 className="absolute inset-x-0 top-0 pb-1.5"
                 style={{
                   height: `${item.size}px`,
@@ -568,7 +662,7 @@ function FilterChip({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+      className={`inline-flex h-11 shrink-0 items-center justify-center rounded-full border px-3 text-sm font-medium whitespace-nowrap transition-colors ${
         active
           ? 'border-primary bg-primary text-primary-foreground'
           : 'bg-card text-muted-foreground hover:bg-accent/10'

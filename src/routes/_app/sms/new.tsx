@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 /**
  * Compose a campaign.
  *
@@ -143,10 +144,10 @@ function ComposePage() {
   return (
     <div className="mx-auto w-full max-w-3xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/sms">
+        <BackLink to="/sms">
           <ChevronLeft className="size-4" />
-          Campaigns
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <header className="mt-4">

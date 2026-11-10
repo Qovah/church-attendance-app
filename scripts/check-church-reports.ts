@@ -1,0 +1,124 @@
+/** HTTP integration checks against the isolated preview seeded by demo-reporting.ts. */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fromCrossJSON, toJSON } from 'seroval'
+import { z } from 'zod'
+import { reportAreas } from '../src/lib/reporting'
+const base = process.env.REPORT_TEST_BASE ?? 'http://localhost:3001'
+const login = await fetch(`${base}/api/auth/sign-in/email`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Origin: base },
+  body: JSON.stringify({ email: 'reports@example.invalid', password: 'Reporting-preview-2026' }),
+})
+assert.equal(login.status, 200)
+const cookie = login.headers
+  .getSetCookie()
+  .map((c) => c.split(';')[0])
+  .join('; ')
+const today = new Date().toISOString().slice(0, 10)
+const filters = {
+  from: `${today.slice(0, 7)}-01`,
+  to: today,
+  compare: true,
+  serviceTypeId: null,
+  groupId: null,
+  stage: null,
+  returnWeeks: 4,
+}
+function url(file: string, name: string) {
+  if (process.env.REPORT_TEST_BUILT === '1') {
+    const manifest = readFileSync('.output/server/chunks/virtual/entry.mjs', 'utf8')
+    const match = new RegExp(
+      `"?([a-f0-9]{64})"?:\\{functionName:"${name}_createServerFn_handler"`,
+    ).exec(manifest)
+    assert.ok(match?.[1], `Built function missing: ${name}`)
+    return `${base}/_serverFn/${match[1]}`
+  }
+  return `${base}/_serverFn/${Buffer.from(JSON.stringify({ file: `/src/lib/server/${file}.ts?tss-serverfn-split`, export: `${name}_createServerFn_handler` })).toString('base64url')}`
+}
+async function call(file: string, name: string, data: unknown, post = false, authenticated = true) {
+  const headers: Record<string, string> = { 'x-tsr-serverFn': 'true', Origin: base }
+  if (authenticated) headers.Cookie = cookie
+  if (post) headers['Content-Type'] = 'application/json'
+  const response = await fetch(
+    url(file, name) +
+      (post ? '' : `?payload=${encodeURIComponent(JSON.stringify(toJSON({ data })))}`),
+    {
+      method: post ? 'POST' : 'GET',
+      headers,
+      body: post ? JSON.stringify(toJSON({ data })) : undefined,
+    },
+  )
+  const text = await response.text()
+  if (!authenticated) return text
+  assert.ok(response.ok, `${name}: ${text.slice(0, 250)}`)
+  assert.ok(!text.includes('$TSR/Error'), `${name}: ${text.slice(0, 500)}`)
+  const decoded: unknown = fromCrossJSON(JSON.parse(text), { refs: new Map() })
+  return z.object({ result: z.unknown() }).parse(decoded).result
+}
+let assertions = 1
+for (const area of reportAreas) {
+  const result = await call('church-reports', 'fetchChurchReport', { ...filters, area })
+  const report = z
+    .object({
+      area: z.string(),
+      tables: z.array(
+        z.object({
+          columns: z.array(z.string()),
+          rows: z.array(z.object({ cells: z.array(z.union([z.string(), z.number(), z.null()])) })),
+        }),
+      ),
+      metrics: z.array(z.object({ key: z.string(), value: z.number().nullable() })),
+    })
+    .parse(result)
+  assert.equal(report.area, area)
+  assertions++
+  for (const table of report.tables)
+    for (const row of table.rows) assert.equal(row.cells.length, table.columns.length)
+  assertions++
+  if (area === 'overview') {
+    assert.equal(report.metrics.find((m) => m.key === 'registered')?.value, 24)
+    assert.equal(report.metrics.find((m) => m.key === 'participants')?.value, 24)
+    assertions += 2
+  }
+}
+for (const format of ['pdf', 'xlsx']) {
+  const result = await call(
+    'church-reports',
+    'exportChurchReport',
+    { ...filters, area: 'overview', format },
+    true,
+  )
+  const file = z.object({ base64: z.string(), byteLength: z.number() }).parse(result)
+  const bytes = Buffer.from(file.base64, 'base64')
+  assert.equal(bytes.length, file.byteLength)
+  assert.equal(
+    bytes.subarray(0, format === 'pdf' ? 4 : 2).toString(),
+    format === 'pdf' ? '%PDF' : 'PK',
+  )
+  assertions += 2
+}
+const denied = await call(
+  'church-reports',
+  'fetchChurchReport',
+  { ...filters, area: 'overview' },
+  false,
+  false,
+)
+assert.ok(typeof denied === 'string' && /signed in|UNAUTHENTICATED/.test(denied))
+assertions++
+const events = await call('events', 'fetchEventReport', filters)
+assert.ok(z.object({ rows: z.array(z.unknown()) }).parse(events).rows.length > 0)
+assertions++
+for (const format of ['pdf', 'xlsx']) {
+  const result = await call('events', 'downloadEventReport', { filters, format }, true)
+  const file = z.object({ base64: z.string() }).parse(result)
+  assert.equal(
+    Buffer.from(file.base64, 'base64')
+      .subarray(0, format === 'pdf' ? 4 : 2)
+      .toString(),
+    format === 'pdf' ? '%PDF' : 'PK',
+  )
+  assertions++
+}
+console.info(`Church report HTTP checks passed (${assertions} assertions plus all table shapes).`)

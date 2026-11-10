@@ -236,3 +236,17 @@
   --sidebar-border: oklch(1 0 0 / 13%);
   --sidebar-ring: oklch(0.637 0.247 33);
 }
+
+/* One viewport owner for the app chrome. Page scroll layers stay beneath the tabs;
+   portalled dialogs retain their higher, document-level stacking order. */
+.app-shell {
+  height: 100dvh;
+}
+@media (width < 64rem) {
+  .app-shell {
+    position: fixed;
+    inset-inline: 0;
+    top: var(--app-viewport-top, 0px);
+    height: var(--app-viewport-height, 100dvh);
+  }
+}

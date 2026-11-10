@@ -92,10 +92,10 @@ function AttendanceIndexPage() {
   )
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
+    <div className="mx-auto w-full max-w-2xl">
       <header>
         <h1 className="hidden lg:block font-display text-3xl font-light">Attendance</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
+        <p className="lg:mt-1.5 text-sm text-muted-foreground">
           Pick a gathering, then tap everyone who came.
         </p>
       </header>

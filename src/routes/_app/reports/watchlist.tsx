@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 /**
  * The absence watchlist — who has gone quiet.
  *
@@ -55,10 +56,10 @@ function WatchlistPage() {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/reports">
+        <BackLink to="/reports">
           <ChevronLeft className="size-4" />
-          Reports
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <header className="mt-4 flex flex-wrap items-end justify-between gap-4">
@@ -72,7 +73,7 @@ function WatchlistPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
-            className="h-10"
+            className="h-11"
             disabled={pdf.isPending || data.occasionsConsidered === 0}
             onClick={() => pdf.mutate()}
           >
@@ -84,7 +85,7 @@ function WatchlistPage() {
             value={String(data.threshold)}
             onValueChange={(v) => navigate({ search: { threshold: Number(v) } })}
           >
-            <SelectTrigger className="h-10 w-20">
+            <SelectTrigger className="h-11 w-20">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

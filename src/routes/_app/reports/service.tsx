@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 /**
  * Service summary and absentee list for one gathering.
  *
@@ -73,10 +74,10 @@ function ServiceReportPage() {
     return (
       <div className="mx-auto w-full max-w-3xl">
         <Button asChild variant="ghost" size="sm" className="-ml-2">
-          <Link to="/reports">
+          <BackLink to="/reports">
             <ChevronLeft className="size-4" />
-            Reports
-          </Link>
+            Back
+          </BackLink>
         </Button>
         <h1 className="mt-4 font-display text-3xl font-light">Service summary</h1>
         <p className="mt-6 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
@@ -90,16 +91,16 @@ function ServiceReportPage() {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/reports">
+        <BackLink to="/reports">
           <ChevronLeft className="size-4" />
-          Reports
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-display text-3xl font-light">Service summary</h1>
         <Select value={chosen} onValueChange={(v) => navigate({ search: { serviceId: v } })}>
-          <SelectTrigger className="h-10 w-full sm:w-72">
+          <SelectTrigger className="h-11 w-full sm:w-72">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -130,12 +131,19 @@ function Summary({ serviceId }: { serviceId: string }) {
   return (
     <section className="mt-6">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="New registrations" value={String(data.newRegistrations)} />
         <Stat label="Present" value={String(data.present)} />
         <Stat label="Absent" value={data.absent === null ? 'Not closed' : String(data.absent)} />
         <Stat label="On the roll" value={String(data.eligible)} />
         <Stat label="Attendance rate" value={percent(data.attendanceRate)} />
       </div>
 
+      {data.historicalLimited ? (
+        <p className="mt-4 text-sm text-muted-foreground">
+          Historical detail is limited for this service. Some breakdowns use current profiles
+          because earlier history was not recorded.
+        </p>
+      ) : null}
       {data.service.doorHeadcount !== null ? (
         <div className="mt-3 rounded-xl border bg-card p-4">
           <p className="text-sm">
@@ -294,7 +302,7 @@ function Absentees({ serviceId }: { serviceId: string }) {
         </div>
         <Button
           variant="outline"
-          className="h-10"
+          className="h-11"
           disabled={pdf.isPending}
           onClick={() => pdf.mutate()}
         >

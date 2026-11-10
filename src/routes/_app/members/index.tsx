@@ -287,11 +287,11 @@ function MembersPage() {
   const filteredCount = table.getRowCount()
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
+    <div className="mx-auto w-full max-w-6xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="hidden lg:block font-display text-3xl font-light">Members</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
+          <p className="lg:mt-1.5 text-sm text-muted-foreground">
             {data.members.length.toLocaleString()} on the roll
             {filteredCount !== data.members.length
               ? ` · ${filteredCount.toLocaleString()} matching`
@@ -354,7 +354,7 @@ function MembersPage() {
 
       {/* Filters */}
       <div className="mt-6 flex flex-wrap items-center gap-3">
-        <div className="relative w-full flex-1 sm:min-w-[16rem]">
+        <div className="relative w-full flex-none sm:min-w-[16rem] sm:flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
@@ -574,8 +574,7 @@ function FilterSelect({
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={ALL}>
-          All {label.toLowerCase()}
-          {label.toLowerCase() !== 'status' ? 's' : undefined}
+          All {label.toLowerCase() === 'status' ? 'statuses' : `${label.toLowerCase()}s`}
         </SelectItem>
         {options.map((o) => (
           <SelectItem key={o.value} value={o.value}>

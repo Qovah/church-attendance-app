@@ -11,3 +11,6 @@ export * from './system'
 
 export * from './automations'
 export * from './work'
+
+export * from './reporting'
+export * from './events'

@@ -1,20 +1,29 @@
+import { BackLink, useReturnToPrevious } from '@/components/back-link'
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { ChevronLeft } from 'lucide-react'
 import { toast } from 'sonner'
+import { z } from 'zod'
 import { EMPTY_MEMBER, MemberForm } from '@/components/member-form'
 import { Button } from '@/components/ui/button'
-import { membersQueryOptions } from '@/lib/queries/members'
+import { membersQueryOptions, registrationServicesQueryOptions } from '@/lib/queries/members'
 import { createMember } from '@/lib/server/members'
 
 export const Route = createFileRoute('/_app/members/new')({
-  loader: ({ context }) => context.queryClient.query(membersQueryOptions),
+  validateSearch: z.object({ serviceId: z.string().uuid().optional() }),
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.query(membersQueryOptions),
+      context.queryClient.query(registrationServicesQueryOptions),
+    ]),
   component: NewMemberPage,
 })
 
 function NewMemberPage() {
+  const { serviceId } = Route.useSearch()
   const { data } = useSuspenseQuery(membersQueryOptions)
-  const router = useRouter()
+  const { data: registrationServices } = useSuspenseQuery(registrationServicesQueryOptions)
+  const returnToPrevious = useReturnToPrevious(serviceId ? `/attendance/${serviceId}` : '/members')
   const queryClient = useQueryClient()
 
   const mutation = useMutation({
@@ -32,18 +41,28 @@ function NewMemberPage() {
         duration: result.possibleDuplicateOf ? 10_000 : 4000,
       })
       await queryClient.invalidateQueries({ queryKey: ['members'] })
-      router.navigate({ to: '/members' })
+      await queryClient.invalidateQueries({
+        predicate: (query) =>
+          ['attendance', 'services', 'open-services'].includes(String(query.queryKey[0])),
+      })
+      await queryClient.invalidateQueries({
+        predicate: (query) => String(query.queryKey[0]).includes('report'),
+      })
+      returnToPrevious()
     },
     onError: (e: Error) => toast.error(e.message),
   })
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
+    <div className="mx-auto w-full max-w-2xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/members">
+        <BackLink
+          to={serviceId ? '/attendance/$serviceId' : '/members'}
+          params={serviceId ? { serviceId } : {}}
+        >
           <ChevronLeft className="size-4" />
-          Members
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <h1 className="mt-4 font-display text-3xl font-light">Add a member</h1>
@@ -53,7 +72,9 @@ function NewMemberPage() {
 
       <div className="mt-8">
         <MemberForm
-          initial={EMPTY_MEMBER}
+          initial={{ ...EMPTY_MEMBER, registrationServiceId: serviceId ?? null }}
+          registrationServices={registrationServices}
+          allowMarkPresent
           cells={data.cells}
           ministries={data.ministries}
           canSeeContacts={data.canSeeContacts}
@@ -61,7 +82,7 @@ function NewMemberPage() {
           submitLabel="Add member"
           pending={mutation.isPending}
           onSubmit={(values) => mutation.mutate({ data: values })}
-          onCancel={() => router.navigate({ to: '/members' })}
+          onCancel={returnToPrevious}
         />
       </div>
     </div>

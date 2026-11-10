@@ -121,11 +121,11 @@ function ServicesPage() {
   const counted = active.filter((t) => t.countsTowardAbsenceStreak)
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
+    <div className="mx-auto w-full max-w-3xl">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="hidden lg:block font-display text-3xl font-light">Services</h1>
-          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
+          <p className="lg:mt-1.5 max-w-xl text-sm text-muted-foreground">
             The kinds of gathering you take attendance for. These are the buttons your team sees on
             a Sunday morning, in this order.
           </p>

@@ -39,7 +39,12 @@
     "check:work": "tsx scripts/check-work.ts",
     "demo:automations": "tsx scripts/seed-automation-demo.ts",
     "check:automation-canvas": "tsx scripts/check-automation-canvas.ts",
-    "check:automation-runtime": "tsx scripts/check-automation-runtime.ts"
+    "check:automation-runtime": "tsx scripts/check-automation-runtime.ts",
+    "check:reporting-model": "tsx scripts/check-reporting-model.ts",
+    "check:reporting-capture": "tsx scripts/check-reporting-capture.ts",
+    "check:church-reports": "tsx scripts/check-church-reports.ts",
+    "check:reporting-access": "tsx scripts/check-reporting-access.ts",
+    "check:manual-automations": "tsx scripts/check-manual-automations.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.0",

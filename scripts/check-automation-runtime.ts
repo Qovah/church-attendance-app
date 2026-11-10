@@ -141,6 +141,34 @@ async function main() {
     'scheduler refuses missing shared secret',
     (await fetch(`${base}/api/automations/run`, { method: 'POST' })).status === 401,
   )
+  await call('setAutomationStatus', { id: workflowId, status: 'paused' })
+  graph.trigger = { kind: 'manual', mode: 'per_member', condition: graph.trigger.condition }
+  graph.policies.reentry = 'parallel'
+  await call('saveAutomation', { id: workflowId, name: prefix, graph })
+  await call('setAutomationStatus', { id: workflowId, status: 'active' })
+  await tick()
+  check(
+    'Workers scheduler leaves manual revision idle',
+    (await db.select().from(automationRuns).where(eq(automationRuns.automationId, workflowId)))
+      .length === 1,
+  )
+  const requestId = crypto.randomUUID()
+  await call('runAutomationManually', { id: workflowId, requestId })
+  await call('runAutomationManually', { id: workflowId, requestId })
+  for (let i = 0; i < 4; i++) assert.ok((await tick()).ok)
+  const manualRuns = await db
+    .select()
+    .from(automationRuns)
+    .where(eq(automationRuns.automationId, workflowId))
+  check(
+    'Workers manual endpoint queues once and completes through processor',
+    manualRuns.length === 2 && manualRuns.every((run) => run.status === 'completed'),
+  )
+  const manualNotes = await db
+    .select()
+    .from(staffNotifications)
+    .where(eq(staffNotifications.title, prefix))
+  check('Workers duplicate manual request creates only one new effect', manualNotes.length === 2)
   console.info(`${checks} Workers runtime checks passed. No SMS was sent.`)
 }
 main()

@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 /**
  * Cell comparison — which cells need pastoral help.
  *
@@ -10,7 +11,7 @@
  * two would send a pastor after the wrong people.
  */
 import { useSuspenseQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft } from 'lucide-react'
 import { z } from 'zod'
 import { BarRows } from '@/components/charts'
@@ -59,10 +60,10 @@ function GroupComparisonPage() {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/reports">
+        <BackLink to="/reports">
           <ChevronLeft className="size-4" />
-          Reports
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <header className="mt-4 flex flex-wrap items-end justify-between gap-4">
@@ -77,7 +78,7 @@ function GroupComparisonPage() {
           value={String(window)}
           onValueChange={(v) => navigate({ search: { services: Number(v) } })}
         >
-          <SelectTrigger className="h-10 w-44">
+          <SelectTrigger className="h-11 w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

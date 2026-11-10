@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 /**
  * Who we still cannot wish a happy birthday.
  *
@@ -42,10 +43,10 @@ function MissingBirthdaysPage() {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/reports">
+        <BackLink to="/reports">
           <ChevronLeft className="size-4" />
-          Reports
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <header className="mt-4">
@@ -169,7 +170,7 @@ function Chip({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+      className={`inline-flex h-11 shrink-0 items-center justify-center rounded-full border px-3 text-sm font-medium whitespace-nowrap transition-colors ${
         active
           ? 'border-primary bg-primary text-primary-foreground'
           : 'bg-card text-muted-foreground hover:bg-accent/10'
