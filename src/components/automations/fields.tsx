@@ -47,7 +47,7 @@ export function Choice<T extends string>({
         const option = options.find((item) => item.value === event.target.value)
         if (option) onChange(option.value)
       }}
-      className="h-10 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      className="h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
     >
       {options.map((option) => (
         <option key={option.value} value={option.value}>

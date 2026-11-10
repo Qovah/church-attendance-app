@@ -29,6 +29,7 @@ export function WorkflowSettings({
               { value: 'event', label: 'An event happens' },
               { value: 'schedule', label: 'A schedule comes due' },
               { value: 'audience', label: 'A person matches conditions' },
+              { value: 'manual', label: 'I run it manually' },
             ]}
             onChange={(kind) => {
               onChange({
@@ -44,7 +45,9 @@ export function WorkflowSettings({
                           mode: 'per_member',
                           condition: trigger.condition,
                         }
-                      : { kind, condition: trigger.condition },
+                      : kind === 'manual'
+                        ? { kind, mode: 'per_member', condition: trigger.condition }
+                        : { kind, condition: trigger.condition },
               })
             }}
           />
@@ -85,20 +88,28 @@ export function WorkflowSettings({
               />
             )}
           </Field>
-          <Field label="Execution mode">
-            {(id) => (
-              <Choice
-                id={id}
-                value={trigger.mode}
-                options={[
-                  { value: 'per_member', label: 'Run separately for each matching person' },
-                  { value: 'audience', label: 'Run once for the matching audience' },
-                ]}
-                onChange={(mode) => onChange({ ...graph, trigger: { ...trigger, mode } })}
-              />
-            )}
-          </Field>
         </>
+      ) : null}
+      {trigger.kind === 'schedule' || trigger.kind === 'manual' ? (
+        <Field label="Execution mode">
+          {(id) => (
+            <Choice
+              id={id}
+              value={trigger.mode}
+              options={[
+                { value: 'per_member', label: 'Run separately for each matching person' },
+                { value: 'audience', label: 'Run once for the matching audience' },
+              ]}
+              onChange={(mode) => onChange({ ...graph, trigger: { ...trigger, mode } })}
+            />
+          )}
+        </Field>
+      ) : null}
+      {trigger.kind === 'manual' ? (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          This workflow starts only when you choose Run now after publishing. Its conditions, timing
+          rules, and re-entry policy still apply.
+        </p>
       ) : null}
       <fieldset className="flex min-w-0 flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">Who / what qualifies</legend>
@@ -170,15 +181,17 @@ export function WorkflowSettings({
           />
         )}
       </Field>
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={policies.includeExisting}
-          onChange={(event) => patchPolicies({ includeExisting: event.target.checked })}
-        />
-        Include people already matching at activation. Past events are not replayed.
-      </label>
+      {trigger.kind !== 'manual' ? (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={policies.includeExisting}
+            onChange={(event) => patchPolicies({ includeExisting: event.target.checked })}
+          />
+          Include people already matching at activation. Past events are not replayed.
+        </label>
+      ) : null}
       <label className="flex items-start gap-2 text-sm">
         <input
           type="checkbox"

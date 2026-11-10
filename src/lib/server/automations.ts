@@ -42,7 +42,7 @@ export const fetchAutomations = createServerFn({ method: 'GET' })
 export const fetchAutomation = createServerFn({ method: 'GET' })
   .middleware([requirePermission('automations.read')])
   .validator((input: unknown) => identity.parse(input))
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const row = await db.query.automations.findFirst({ where: eq(automations.id, data.id) })
     if (!row) throw new Error('Workflow not found.')
     const runs = await db
@@ -66,6 +66,9 @@ export const fetchAutomation = createServerFn({ method: 'GET' })
       : []
     return {
       ...row,
+      canRunManually: requiredWorkflowPermissions(row.graph).every((p) =>
+        context.permissions.has(p),
+      ),
       updatedAt: row.updatedAt.toISOString(),
       createdAt: row.createdAt.toISOString(),
       runs: runs.map((r) => ({
@@ -300,4 +303,18 @@ export const simulateAutomation = createServerFn({ method: 'POST' })
       matches: roster.filter((r) => conditionMatches(data.graph.trigger.condition, r.facts)).length,
       errors,
     }
+  })
+
+export const runAutomationManually = createServerFn({ method: 'POST' })
+  .middleware([requirePermission('automations.publish')])
+  .validator((input: unknown) =>
+    z.object({ id: z.string().uuid(), requestId: z.string().uuid() }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { queueManualAutomation } = await import('./automation-manual')
+    return queueManualAutomation({
+      ...data,
+      actorUserId: context.user.id,
+      permissions: context.permissions,
+    })
   })

@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 /**
  * Attendance over time.
  *
@@ -7,7 +8,7 @@
  * actually capture.
  */
 import { useSuspenseQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft } from 'lucide-react'
 import { z } from 'zod'
 import { TrendChart } from '@/components/charts'
@@ -61,10 +62,10 @@ function TrendPage() {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/reports">
+        <BackLink to="/reports">
           <ChevronLeft className="size-4" />
-          Reports
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <header className="mt-4 flex flex-wrap items-end justify-between gap-4">
@@ -80,7 +81,7 @@ function TrendPage() {
             value={typeId ?? ALL}
             onValueChange={(v) => navigate({ search: { type: v === ALL ? undefined : v, limit } })}
           >
-            <SelectTrigger className="h-10 w-48">
+            <SelectTrigger className="h-11 w-48">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -104,7 +105,7 @@ function TrendPage() {
              * the last N *closed gatherings*, however long that spans. Say the
              * noun. The cell comparison screen already phrases it this way.
              */}
-            <SelectTrigger className="h-10 w-48">
+            <SelectTrigger className="h-11 w-48">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

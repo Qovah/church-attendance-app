@@ -67,6 +67,8 @@ export const MARITAL = [
 const NONE = '__none__'
 
 export type MemberFormValues = {
+  markPresent?: boolean
+  registrationServiceId?: string | null
   displayName: string
   gender: 'male' | 'female' | null
   maritalStatus: 'single' | 'married' | 'divorced' | 'separated' | 'widowed' | null
@@ -120,6 +122,8 @@ export function MemberForm({
   initial,
   cells,
   ministries,
+  registrationServices,
+  allowMarkPresent = false,
   canSeeContacts,
   canSeeAddress,
   submitLabel,
@@ -130,6 +134,8 @@ export function MemberForm({
   initial: MemberFormValues
   cells: { id: string; name: string }[]
   ministries: { id: string; name: string }[]
+  allowMarkPresent?: boolean
+  registrationServices?: { id: string; date: string; typeName: string; canMarkPresent?: boolean }[]
   canSeeContacts: boolean
   canSeeAddress: boolean
   submitLabel: string
@@ -163,7 +169,16 @@ export function MemberForm({
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        onSubmit(values)
+        onSubmit({
+          ...values,
+          markPresent:
+            allowMarkPresent &&
+            Boolean(values.markPresent) &&
+            Boolean(
+              registrationServices?.find((service) => service.id === values.registrationServiceId)
+                ?.canMarkPresent,
+            ),
+        })
       }}
       className="space-y-7"
     >
@@ -177,6 +192,46 @@ export function MemberForm({
           placeholder="As they write it themselves"
         />
       </Field>
+
+      {registrationServices ? (
+        <Field
+          label="Registered at service"
+          htmlFor="registrationServiceId"
+          hint="Optional. Records where this person registered; attendance is marked separately."
+        >
+          <Picker
+            id="registrationServiceId"
+            value={values.registrationServiceId ?? NONE}
+            onChange={(v) =>
+              setValues((current) => ({
+                ...current,
+                registrationServiceId: v === NONE ? null : v,
+                markPresent: false,
+              }))
+            }
+            placeholder="No service attribution"
+            options={registrationServices.map((service) => ({
+              value: service.id,
+              label: `${service.typeName} · ${service.date}`,
+            }))}
+          />
+        </Field>
+      ) : null}
+
+      {allowMarkPresent &&
+      registrationServices?.find((service) => service.id === values.registrationServiceId)
+        ?.canMarkPresent ? (
+        <label className="flex items-center gap-3 text-sm">
+          <input
+            type="checkbox"
+            className="size-4"
+            checked={Boolean(values.markPresent)}
+            disabled={pending}
+            onChange={(event) => set('markPresent', event.target.checked)}
+          />
+          Mark this person present at the selected service
+        </label>
+      ) : null}
 
       <div className="grid gap-5 sm:grid-cols-2">
         <Field label="Gender" htmlFor="gender">
@@ -216,7 +271,7 @@ export function MemberForm({
           htmlFor="birthDay"
           hint="The day is what a birthday message needs. A month on its own can be saved, but nothing is sent for it."
         >
-          <div className="flex gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <Input
               id="birthDay"
               aria-label="Day of birth"
@@ -227,7 +282,7 @@ export function MemberForm({
               value={values.birthDay ?? ''}
               onChange={(e) => set('birthDay', e.target.value ? Number(e.target.value) : null)}
               placeholder="Day"
-              className="h-11 w-20 tabular-nums"
+              className="h-11 w-full tabular-nums"
             />
             <Picker
               id="birthMonth"
@@ -579,7 +634,7 @@ function Picker({
 }) {
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger id={id} aria-label={ariaLabel} className="h-11 w-full">
+      <SelectTrigger id={id} aria-label={ariaLabel} className="w-full data-[size=default]:h-11">
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>

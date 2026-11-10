@@ -1,6 +1,7 @@
+import { BackLink } from '@/components/back-link'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useBlocker, useNavigate } from '@tanstack/react-router'
+import { useBlocker, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Copy, FlaskConical, History, Pause, Play, Save } from 'lucide-react'
 import { toast } from 'sonner'
@@ -20,6 +21,7 @@ import { validateGraph } from '@/lib/automations/validation'
 import {
   fetchAutomationOptions,
   saveAutomation,
+  runAutomationManually,
   setAutomationStatus,
   simulateAutomation,
 } from '@/lib/server/automations'
@@ -35,6 +37,7 @@ type EditorInitial = {
   name: string
   graph: WorkflowGraph
   status: string
+  canRunManually?: boolean
   version?: number
 }
 
@@ -49,6 +52,8 @@ export function AutomationEditor({
   const [graph, setGraph] = useState(initial.graph)
   const [dirty, setDirty] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [manualOpen, setManualOpen] = useState(false)
+  const manualRequest = useRef<string | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [sampleId, setSampleId] = useState('')
   const saveShortcut = useSyncExternalStore(subscribeToPlatform, platformShortcut, serverShortcut)
@@ -106,7 +111,23 @@ export function AutomationEditor({
       simulateAutomation({ data: { graph, ...(sampleId ? { memberId: sampleId } : {}) } }),
     onError: (error: Error) => toast.error(error.message),
   })
-  const busy = save.isPending || status.isPending
+  const manual = useMutation({
+    mutationFn: () => {
+      if (!initial.id) throw new Error('Publish this workflow first.')
+      manualRequest.current ??= crypto.randomUUID()
+      return runAutomationManually({ data: { id: initial.id, requestId: manualRequest.current } })
+    },
+    onSuccess: (result) => {
+      manualRequest.current = null
+      setManualOpen(false)
+      refresh()
+      toast.success(`${result.started} executions queued for ${result.matched} matching people.`, {
+        description: 'Re-entry rules may exclude people who have already run this workflow.',
+      })
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+  const busy = save.isPending || status.isPending || manual.isPending
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (
@@ -133,9 +154,10 @@ export function AutomationEditor({
   const toolbar = (
     <div className="flex min-w-0 flex-[1_1_190px] items-center gap-2">
       <Button asChild variant="ghost" size="icon" aria-label="Back to automations">
-        <Link to="/automations">
+        <BackLink to="/automations">
           <ArrowLeft />
-        </Link>
+          Back
+        </BackLink>
       </Button>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <label className="sr-only" htmlFor="workflow-name">
@@ -143,7 +165,7 @@ export function AutomationEditor({
         </label>
         <Input
           id="workflow-name"
-          className="h-8 min-w-0 border-transparent bg-transparent px-1 font-display text-lg shadow-none"
+          className="h-11 min-w-0 border-transparent bg-transparent px-1 font-display text-lg shadow-none"
           placeholder="Untitled automation"
           value={name}
           disabled={active || busy}
@@ -207,6 +229,11 @@ export function AutomationEditor({
         <FlaskConical />
         <span className="hidden md:inline">{preview.isPending ? 'Simulating…' : 'Preview'}</span>
       </Button>
+      {active && graph.trigger.kind === 'manual' && initial.canRunManually ? (
+        <Button size="sm" disabled={busy} onClick={() => setManualOpen(true)}>
+          <Play /> Run now
+        </Button>
+      ) : null}
       {active ? (
         <Button size="sm" disabled={busy} onClick={() => status.mutate('paused')}>
           <Pause />
@@ -268,6 +295,41 @@ export function AutomationEditor({
           </Button>
         </div>
       ) : null}
+      <Dialog
+        open={manualOpen}
+        onOpenChange={(open) => {
+          if (!manual.isPending) setManualOpen(open)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Run {name} now?</DialogTitle>
+            <DialogDescription>
+              Queue the published revision for people matching its start conditions. This can send
+              messages or change records as configured. Re-entry rules and allowed dates still
+              apply; messages follow the workflow’s sending hours and limits. Use Preview to inspect
+              the matching audience before running.
+            </DialogDescription>
+          </DialogHeader>
+          {manual.isError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {manual.error.message}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={manual.isPending}
+              onClick={() => setManualOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button disabled={busy} onClick={() => manual.mutate()}>
+              {manual.isPending ? 'Queueing…' : manual.isError ? 'Retry start' : 'Run now'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
         <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-3xl">
           <DialogHeader>
@@ -364,13 +426,16 @@ export function AutomationEditor({
             <div className="flex flex-col gap-3">
               <p className="text-sm">
                 <strong>{preview.data.matches}</strong> people currently match the trigger
-                conditions. Event workflows still require a matching event.
+                conditions. Event workflows require a matching event; manual workflows require Run
+                now.
               </p>
               <p className="text-xs text-muted-foreground">
                 Activation:{' '}
-                {graph.policies.includeExisting
-                  ? 'include existing condition matches'
-                  : 'new qualifying activity only'}{' '}
+                {graph.trigger.kind === 'manual'
+                  ? 'only when Run now is chosen'
+                  : graph.policies.includeExisting
+                    ? 'include existing condition matches'
+                    : 'new qualifying activity only'}{' '}
                 · SMS hours: {graph.policies.sendStart}–{graph.policies.sendEnd} Accra · daily
                 limit: {graph.policies.dailyCap}.
               </p>

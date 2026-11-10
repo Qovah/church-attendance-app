@@ -325,4 +325,20 @@ check('invalid repeat intervals and counts fail schema validation', () => {
   graph.nodes.push({ ...createNode('repeat'), kind: 'repeat', everyMinutes: 0, maxIterations: 0 })
   assert.equal(workflowGraphSchema.safeParse(graph).success, false)
 })
+check('manual trigger supports both execution modes and rejects invalid modes', () => {
+  for (const mode of ['per_member', 'audience']) {
+    const graph = {
+      ...createBlankGraph(),
+      trigger: { kind: 'manual', mode, condition: { kind: 'all', conditions: [] } },
+    }
+    assert.deepEqual(validateGraph(graph), [])
+  }
+  assert.equal(
+    workflowGraphSchema.safeParse({
+      ...createBlankGraph(),
+      trigger: { kind: 'manual', mode: 'everyone', condition: { kind: 'all', conditions: [] } },
+    }).success,
+    false,
+  )
+})
 process.stdout.write(`\n${checks} automation rule checks passed.\n`)

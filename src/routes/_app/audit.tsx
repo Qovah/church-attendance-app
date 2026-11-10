@@ -97,7 +97,7 @@ function AuditPage() {
             })
           }
         >
-          <SelectTrigger className="h-10 w-full sm:w-[14rem]">
+          <SelectTrigger className="h-11 w-full sm:w-[14rem]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -122,7 +122,7 @@ function AuditPage() {
             })
           }
         >
-          <SelectTrigger className="h-10 w-full sm:w-[14rem]">
+          <SelectTrigger className="h-11 w-full sm:w-[14rem]">
             <SelectValue placeholder="Anyone" />
           </SelectTrigger>
           <SelectContent>
@@ -140,7 +140,7 @@ function AuditPage() {
             variant="ghost"
             size="sm"
             onClick={() => navigate({ search: {} })}
-            className="h-10"
+            className="h-11"
           >
             Clear
           </Button>
@@ -182,7 +182,7 @@ function AuditPage() {
             <Button
               variant="outline"
               size="sm"
-              className="h-10"
+              className="h-11"
               disabled={data.offset === 0}
               onClick={() =>
                 navigate({
@@ -198,7 +198,7 @@ function AuditPage() {
             <Button
               variant="outline"
               size="sm"
-              className="h-10"
+              className="h-11"
               disabled={!data.hasMore}
               onClick={() =>
                 navigate({

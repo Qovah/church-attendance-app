@@ -22,6 +22,8 @@ export const AUDIT_ENTITY_TYPES = [
   'group',
   'user',
   'service',
+  'event',
+  'automation',
   'service_type',
   'sms_campaign',
   'saved_segment',
@@ -50,6 +52,8 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   group: 'Cell or ministry',
   user: 'Login',
   service: 'Gathering',
+  event: 'Event or programme',
+  automation: 'Workflow',
   service_type: 'Kind of service',
   sms_campaign: 'SMS campaign',
   saved_segment: 'Segment',
@@ -78,6 +82,10 @@ export const AUDIT_ACTIONS = [
   'group.members_reassigned',
 
   'service.opened',
+  'automation.manual_started',
+  'event.created',
+  'event.updated',
+  'event.registration.updated',
 
   /*
    * Closing now has a request half and an approval half. `attendance.closed`
@@ -147,7 +155,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'member.updated': 'Member edited',
   'member.cell_assigned': 'Members assigned to a cell',
 
-  'report.exported': 'Report downloaded as PDF',
+  'report.exported': 'Report exported',
 
   'duplicate.merged': 'Duplicate records merged',
   'member.deleted': 'Member permanently deleted',
@@ -161,6 +169,10 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'group.members_reassigned': 'Cell members moved',
 
   'service.opened': 'Gathering opened',
+  'automation.manual_started': 'Workflow started manually',
+  'event.created': 'Event created',
+  'event.updated': 'Event updated',
+  'event.registration.updated': 'Event registration updated',
   'attendance.closure_requested': 'Sent for approval',
   'attendance.closure_withdrawn': 'Approval request withdrawn',
   'attendance.closure_rejected': 'Sent back for corrections',

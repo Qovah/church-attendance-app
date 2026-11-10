@@ -219,6 +219,13 @@ export const workflowTriggerSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('audience'), condition: conditionSchema }).strict(),
+  z
+    .object({
+      kind: z.literal('manual'),
+      mode: z.enum(['per_member', 'audience']),
+      condition: conditionSchema,
+    })
+    .strict(),
 ])
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
 const date = z

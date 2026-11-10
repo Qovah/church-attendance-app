@@ -36,6 +36,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { useAppViewport } from '@/hooks/use-app-viewport'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { authClient } from '@/lib/auth-client'
@@ -163,13 +164,15 @@ function saveSidebarPreference(expanded: boolean) {
 }
 
 function AppLayout() {
+  const viewportRef = useAppViewport()
   const open = useSyncExternalStore(subscribeSidebarPreference, readSidebarPreference, () => true)
   return (
     <TooltipProvider>
       <SidebarProvider
+        ref={viewportRef}
         open={open}
         onOpenChange={saveSidebarPreference}
-        className="h-dvh min-h-0 overflow-hidden"
+        className="app-shell isolate min-h-0 overflow-hidden"
       >
         <AppShell />
       </SidebarProvider>
@@ -280,8 +283,8 @@ function AppShell() {
           </SidebarFooter>
         </Sidebar>
       )}
-      <SidebarInset className="h-dvh min-h-0 min-w-0 overflow-hidden">
-        <header className="flex h-12 shrink-0 items-center gap-3 border-b bg-card px-3 sm:px-4">
+      <SidebarInset className="h-full min-h-0 min-w-0 overflow-hidden">
+        <header className="relative z-10 flex h-12 shrink-0 items-center gap-3 border-b bg-card px-3 sm:px-4">
           <div className="hidden items-center gap-3 lg:flex">
             <SidebarTrigger
               className="size-9"
@@ -322,10 +325,11 @@ function AppShell() {
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
+        {/* This shell owns page padding; route containers only set their width. */}
         <div
           data-app-content={isWorkflowEditor ? 'workflow-editor' : 'page'}
           className={cn(
-            'min-h-0 min-w-0 flex-1',
+            'relative isolate z-0 min-h-0 min-w-0 flex-1',
             isWorkflowEditor
               ? 'relative overflow-hidden p-0'
               : 'overflow-y-auto px-5 py-6 sm:px-8 lg:px-12 lg:py-10',
@@ -338,7 +342,7 @@ function AppShell() {
         </div>
         <nav
           aria-label="Mobile navigation"
-          className="flex shrink-0 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
+          className="relative z-20 isolate flex shrink-0 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
         >
           {primary.map((item) => (
             <Link

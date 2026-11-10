@@ -119,7 +119,7 @@ function DuplicatesPage() {
 
   if (!current) {
     return (
-      <div className="mx-auto max-w-lg py-16 text-center">
+      <div className="mx-auto max-w-lg text-center">
         <PartyPopper className="mx-auto size-10 text-accent" />
         <h1 className="mt-5 font-display text-3xl font-light">No duplicates left to review</h1>
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
@@ -358,7 +358,7 @@ function PersonCard({
         ))}
       </dl>
 
-      <Button onClick={onKeep} disabled={busy} className="mt-5 h-12 w-full">
+      <Button onClick={onKeep} disabled={busy} className="mt-5 h-11 w-full">
         <Check className="size-4" />
         Keep this one
       </Button>

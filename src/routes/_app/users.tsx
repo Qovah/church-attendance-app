@@ -536,7 +536,7 @@ function NewUserDialog({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Grace Tetteh"
-                  className="h-12"
+                  className="h-11"
                 />
               </div>
 
@@ -550,7 +550,7 @@ function NewUserDialog({
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="024 123 4567 or +44…"
-                  className="h-12 tabular-nums"
+                  className="h-11 tabular-nums"
                 />
               </div>
 
@@ -572,7 +572,7 @@ function NewUserDialog({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="at least 10 characters"
-                    className="h-12 flex-1"
+                    className="h-11 flex-1"
                   />
                   {/*
                    * One tap beats inventing one. An administrator making up
@@ -582,7 +582,7 @@ function NewUserDialog({
                   <Button
                     type="button"
                     variant="outline"
-                    className="h-12 shrink-0"
+                    className="h-11 shrink-0"
                     onClick={() => setPassword(generateTemporaryPassword())}
                   >
                     <RefreshCw className="size-4" />
@@ -770,7 +770,7 @@ function ResetPasswordDialog({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={`at least ${MIN_PASSWORD_LENGTH} characters`}
-              className="h-12"
+              className="h-11"
             />
           </div>
 
