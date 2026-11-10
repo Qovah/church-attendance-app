@@ -33,7 +33,10 @@ this reporting scope. Existing watchlists and birthday reports remain available.
 
 Reports support preset/custom periods, an equal-length preceding comparison or
 custom comparison dates, relevant cell/stage/service filters, linked detail tables,
-and permission-checked PDF/XLSX exports. Active participants means distinct people
+and permission-checked PDF/CSV/XLSX exports. Each detailed list has its own download
+controls, so new registrations, first recorded attendees, and other sections can be
+exported separately. Section downloads include all matching records for the report
+filters, across all pages; the table search only changes the on-screen view. Active participants means distinct people
 present at least once in a closed service. Registrations and attendance are separate
 figures. First recorded attendance is not necessarily a person's first actual visit.
 Newcomer return windows are configurable from 1 to 52 weeks. Outcomes still within
