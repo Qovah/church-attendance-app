@@ -43,8 +43,8 @@ export function RecipientEditor({
       </Field>
       {value.kind === 'audience' ? (
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Uses the audience matched by this execution's schedule. Choose a schedule trigger with
-          “Run once for the matching audience”.
+          Uses the audience matched when this execution starts. Choose a schedule or manual trigger
+          with “Run once for the matching audience”.
         </p>
       ) : null}
       {value.kind === 'ministry_leader' ? (

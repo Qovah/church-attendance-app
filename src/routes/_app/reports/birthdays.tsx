@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 /**
  * Birthdays by month — the report that replaces twelve hand-maintained
  * spreadsheet tabs.
@@ -35,10 +36,10 @@ function BirthdaysPage() {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/reports">
+        <BackLink to="/reports">
           <ChevronLeft className="size-4" />
-          Reports
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <header className="mt-4">

@@ -84,7 +84,7 @@ function GroupsPage() {
   const otherTypes = GROUP_TYPES.filter((t) => t !== 'cell')
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
+    <div className="mx-auto w-full max-w-5xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="hidden lg:block font-display text-3xl font-light">
@@ -96,7 +96,7 @@ function GroupsPage() {
            * in one at all — so describing a cell as "who marks a member
            * present" was simply wrong. A cell is pastoral care: who notices.
            */}
-          <p className="mt-1.5 text-sm text-muted-foreground">
+          <p className="lg:mt-1.5 text-sm text-muted-foreground">
             A <span className="font-medium text-foreground">cell</span> is who shepherds a member —
             each person belongs to one, and its leader is who notices when they stop coming.
             Ministries are how people serve, and can overlap.

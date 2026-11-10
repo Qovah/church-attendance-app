@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute, notFound } from '@tanstack/react-router'
 import { ChevronLeft, KeyRound, Pencil, ShieldCheck, TriangleAlert } from 'lucide-react'
@@ -20,7 +21,11 @@ import { educationLabel, employmentLabel } from '@/lib/employment'
 import { isRecordGone } from '@/lib/errors'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { formatBirthday, formatServiceDate } from '@/lib/dates'
-import { memberQueryOptions, membersQueryOptions } from '@/lib/queries/members'
+import {
+  memberQueryOptions,
+  membersQueryOptions,
+  registrationServicesQueryOptions,
+} from '@/lib/queries/members'
 import { memberHistoryQueryOptions } from '@/lib/queries/reports'
 import { sessionQueryOptions } from '@/lib/queries/session'
 import { deliverySettingQueryOptions } from '@/lib/queries/users'
@@ -63,6 +68,7 @@ function MemberDetailPage() {
   const queryClient = useQueryClient()
 
   const [editing, setEditing] = useState(false)
+  const registrationServices = useQuery({ ...registrationServicesQueryOptions, enabled: editing })
 
   const mutation = useMutation({
     mutationFn: (values: MemberFormValues) => updateMember({ data: { ...values, id: memberId } }),
@@ -70,12 +76,14 @@ function MemberDetailPage() {
       toast.success('Saved')
       await queryClient.invalidateQueries({ queryKey: ['member', memberId] })
       await queryClient.invalidateQueries({ queryKey: ['members'] })
+      await queryClient.invalidateQueries({ queryKey: ['report'] })
       setEditing(false)
     },
     onError: (e: Error) => toast.error(e.message),
   })
 
   const initial: MemberFormValues = {
+    registrationServiceId: member.registrationServiceId,
     displayName: member.displayName,
     gender: member.gender,
     maritalStatus: member.maritalStatus as MemberFormValues['maritalStatus'],
@@ -100,12 +108,12 @@ function MemberDetailPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-5 py-8 pb-28 sm:px-8 lg:pb-12">
+    <div className="mx-auto w-full max-w-2xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/members">
+        <BackLink to="/members">
           <ChevronLeft className="size-4" />
-          Members
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <header className="mt-4 flex flex-wrap items-start justify-between gap-4">
@@ -127,8 +135,14 @@ function MemberDetailPage() {
 
       {editing ? (
         <div className="mt-8">
+          {registrationServices.isError ? (
+            <p role="alert" className="mb-4 text-sm text-destructive">
+              {registrationServices.error.message}
+            </p>
+          ) : null}
           <MemberForm
             initial={initial}
+            registrationServices={registrationServices.data}
             cells={list.cells}
             ministries={list.ministries}
             canSeeContacts={list.canSeeContacts}

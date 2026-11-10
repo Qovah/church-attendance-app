@@ -1,3 +1,4 @@
+import { BackLink } from '@/components/back-link'
 /**
  * One campaign, in detail.
  *
@@ -95,10 +96,10 @@ function CampaignDetailPage() {
   return (
     <div className="mx-auto w-full max-w-4xl">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link to="/sms">
+        <BackLink to="/sms">
           <ChevronLeft className="size-4" />
-          Campaigns
-        </Link>
+          Back
+        </BackLink>
       </Button>
 
       <header className="mt-4 flex flex-wrap items-start justify-between gap-4">
@@ -119,7 +120,7 @@ function CampaignDetailPage() {
           {data.batches.length > 0 ? (
             <Button
               variant="outline"
-              className="h-10"
+              className="h-11"
               disabled={reconcile.isPending}
               onClick={() => reconcile.mutate()}
             >
@@ -128,7 +129,7 @@ function CampaignDetailPage() {
             </Button>
           ) : null}
           {RESUMABLE_STATUSES.has(data.status) ? (
-            <Button className="h-10" disabled={resume.isPending} onClick={() => resume.mutate()}>
+            <Button className="h-11" disabled={resume.isPending} onClick={() => resume.mutate()}>
               <Send className="size-4" />
               {resume.isPending
                 ? 'Sending…'

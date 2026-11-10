@@ -86,10 +86,12 @@ export function TrendChart({
   data,
   valueLabel = 'present',
   referenceLabel = 'at the door',
+  title,
 }: {
   data: TrendDatum[]
   valueLabel?: string
   referenceLabel?: string
+  title?: string
 }) {
   const gradientId = useId()
   const titleId = useId()
@@ -143,7 +145,7 @@ export function TrendChart({
         {/* A <title> child rather than role="img" + aria-label: same result for
             a screen reader, and it is the element SVG actually defines for it. */}
         <title id={titleId}>
-          {`Attendance trend over the last ${data.length} closed gatherings.`}
+          {title ?? `Attendance trend over ${data.length} closed gatherings.`}
         </title>
         <defs>
           <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -267,11 +269,11 @@ export function TrendChart({
         <figcaption className="mt-2 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
             <span className="h-0.5 w-4 rounded-full bg-primary" />
-            Named present
+            {valueLabel}
           </span>
           <span className="flex items-center gap-1.5">
             <span className="h-0.5 w-4 rounded-full bg-muted-foreground opacity-65" />
-            Counted at the door
+            {referenceLabel}
           </span>
         </figcaption>
       ) : null}

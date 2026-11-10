@@ -24,6 +24,49 @@ Design and decisions: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | ✅  | Installable on phones (PWA) — online only, by design                |
 | ✅  | Visual workflow builder, follow-up tasks and private staff inbox    |
 
+## Church management reports
+
+`/reports` is the overview. Dedicated report views cover people and membership,
+services and attendance, visitors and integration, cells, pastoral follow-up,
+events and programmes, and data quality. Ministry staffing and finance are outside
+this reporting scope. Existing watchlists and birthday reports remain available.
+
+Reports support preset/custom periods, an equal-length preceding comparison or
+custom comparison dates, relevant cell/stage/service filters, linked detail tables,
+and permission-checked PDF/XLSX exports. Active participants means distinct people
+present at least once in a closed service. Registrations and attendance are separate
+figures. First recorded attendance is not necessarily a person's first actual visit.
+Newcomer return windows are configurable from 1 to 52 weeks. Outcomes still within
+the window are pending and excluded from the rate denominator.
+
+Migration `0025_church_reporting.sql` is additive. Apply it before deploying this
+code. It adds event/registration records and reporting history. Database triggers
+capture member changes and service roster snapshots across application and import
+writes. Older services have no fabricated snapshots; the UI labels limited history.
+Authorised attendance amendments update presence while preserving captured profile
+and eligibility details. Cell renames start a new observed member state. Follow-up
+status at period end uses existing audited task changes, with saved completion dates
+as the fallback for older unaudited tasks. Historical event figures remain editable
+through explicit event corrections.
+
+Exports use the same report model as the screen, include period/filter context,
+and write an audit entry without contact values. Care reports enforce the existing
+assigned/created-task scope. No phone values are included in the new report model.
+Interactive reports accept ranges up to three years and reject oversized datasets
+rather than returning silently truncated totals. The Workers spreadsheet export
+uses ExcelJS's browser bundle to avoid Node stream dependencies.
+
+Local verification scripts:
+
+- `pnpm exec tsx scripts/check-reporting-model.ts` checks date and calculation rules.
+- `REPORT_CAPTURE_TEST_DATABASE_URL=<disposable *_test URL> pnpm exec tsx scripts/check-reporting-capture.ts` checks database capture in a rolled-back fixture transaction.
+- `scripts/check-church-reports.ts` exercises all new reports and both export formats over HTTP against the synthetic reporting preview.
+- `scripts/check-reporting-access.ts` requires a disposable `DATABASE_URL` and exercises read/export permissions, scoped care, contact redaction, and event registration transitions over HTTP.
+
+`scripts/demo-reporting.ts` only accepts the task-owned
+`church_reporting_capture_test` database and creates synthetic preview records.
+No production migration or deployment is performed by these scripts.
+
 ## Getting started
 
 Requires Node 22+, pnpm, and PostgreSQL 15+.
@@ -109,7 +152,7 @@ Two things on that screen behave differently from the rest of the app:
 ### Configurable automations
 
 Open **Automations** to build a workflow from a blank canvas. Connect app-event,
-audience-entry, or interval triggers to conditions, yes/no branches, waits,
+audience-entry, interval, or manual triggers to conditions, yes/no branches, waits,
 bounded repeats, and actions. Actions can send SMS, create assigned follow-up
 tasks, notify staff, update allowed member fields, or change ministry membership.
 Drag blocks from the floating left palette onto the full-workspace canvas, or
@@ -130,6 +173,14 @@ membership-stage change is a policy you choose. A draft sends nothing. Validate
 and simulate it before publishing; pause it before editing. Published runs retain
 their version, so changing a draft does not silently rewrite work already waiting.
 
+For an on-demand workflow, choose **I run it manually** under its start condition,
+then choose one execution per matching person or one for the matching audience.
+Publish and use **Run now** to queue the saved revision. Manual workflows never
+auto-enroll on scheduler ticks. Running requires publish permission plus every
+permission needed by the workflow's conditions and actions. Re-entry rules and
+allowed dates apply; repeated delivery of the same start request is deduplicated.
+Queued work advances through the existing processor and respects sending hours.
+
 **Tasks** shows assigned or self-created follow-ups with due dates and completion
 controls. Staff with settings management can also see the wider task list.
 **Staff inbox** shows only notifications addressed to the signed-in account,
@@ -139,7 +190,10 @@ phone notifications use an SMS block.
 Checks: `pnpm check:automation-rules`, `pnpm check:automation-canvas`,
 `pnpm check:automations`, and `pnpm check:work`. The integration checks use the
 isolated local `ghlc_automation_test` database. `pnpm check:automation-runtime`
-checks the built application through a local Workers runtime on port 3010.
+also checks manual starts and retries through a local Workers runtime on port 3010.
+
+`pnpm check:manual-automations` checks enrollment, permissions, and re-entry against
+the isolated `church_reporting_regression_test` database with `SMS_DRY_RUN=true`.
 
 The runner needs its separate minute scheduler and shared secret before workflows
 advance unattended. See [scheduler setup](workers/automation-cron/README.md).
@@ -415,3 +469,32 @@ Marking a first timer present at a second distinct service changes their stage
 to Regular and records the change in the audit log. Repeated marks at one service
 count once. Later stages are preserved, and unmarking attendance does not reverse
 a stage change. No database migration is required.
+
+### Mobile navigation troubleshooting
+
+The app shell owns viewport height and page padding. On phones, the shell follows
+`visualViewport.height` and `offsetTop`; pinch zoom retains the existing layout.
+The inner page area scrolls within an isolated layer below the opaque bottom tabs.
+Portalled menus and dialogs remain above the shell. CSS and JavaScript share the
+same `64rem` navigation breakpoint.
+
+`pnpm exec tsx scripts/check-mobile-viewport.ts` checks keyboard sizing, viewport
+restoration, offsets, pinch zoom, and invalid readings. Real Android Chrome and
+Safari keyboard testing is still required before treating the intermittent
+on-device disappearance as resolved.
+
+### Attendance list navigation
+
+The attendance roster virtualizes against the shared app content scroller, not
+`window`. Header and viewport resizing remeasure the list offset; stable member
+keys keep names in place while presence changes. Its opaque sticky header covers
+the shell's top padding when scrolling, preventing rows from appearing above it.
+
+Use **Present only** to review or correct marked people. It combines with the
+name search and cell filter and includes pending taps immediately. **All people**
+keeps names in their existing order when marking; unmarking in Present only removes
+the person from that filtered view. Changing a filter returns to the top of the
+list. Empty results offer **Show everyone** to clear the filters.
+
+`pnpm exec tsx scripts/check-attendance-roster.ts` checks presence filtering,
+pending marks/unmarks, rollback, and stable row ordering.
