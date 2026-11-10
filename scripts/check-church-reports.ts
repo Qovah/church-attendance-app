@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fromCrossJSON, toJSON } from 'seroval'
 import { z } from 'zod'
+import { toCsv } from '../src/lib/csv'
 import { reportAreas } from '../src/lib/reporting'
 const base = process.env.REPORT_TEST_BASE ?? 'http://localhost:3001'
 const login = await fetch(`${base}/api/auth/sign-in/email`, {
@@ -98,6 +99,58 @@ for (const format of ['pdf', 'xlsx']) {
   )
   assertions += 2
 }
+const scopedReport = z
+  .object({
+    tables: z.array(
+      z.object({
+        key: z.string(),
+        columns: z.array(z.string()),
+        rows: z.array(z.object({ cells: z.array(z.union([z.string(), z.number(), z.null()])) })),
+      }),
+    ),
+  })
+  .parse(await call('church-reports', 'fetchChurchReport', { ...filters, area: 'overview' }))
+const registrations = scopedReport.tables.find((table) => table.key === 'registrations')
+assert.ok(registrations)
+for (const format of ['csv', 'pdf', 'xlsx']) {
+  const result = z
+    .object({ filename: z.string(), base64: z.string() })
+    .parse(
+      await call(
+        'church-reports',
+        'exportChurchReport',
+        { ...filters, area: 'overview', format, tableKey: 'registrations' },
+        true,
+      ),
+    )
+  assert.ok(result.filename.includes('-registrations-'))
+  const bytes = Buffer.from(result.base64, 'base64')
+  if (format === 'csv')
+    assert.equal(
+      bytes.toString('utf8'),
+      toCsv([
+        registrations.columns,
+        ...registrations.rows.map((row) =>
+          row.cells.map((cell) => (cell === null ? null : String(cell))),
+        ),
+      ]),
+    )
+  else
+    assert.equal(
+      bytes.subarray(0, format === 'pdf' ? 4 : 2).toString(),
+      format === 'pdf' ? '%PDF' : 'PK',
+    )
+  assertions += 2
+}
+await assert.rejects(
+  call(
+    'church-reports',
+    'exportChurchReport',
+    { ...filters, area: 'overview', format: 'csv', tableKey: 'unavailable' },
+    true,
+  ),
+)
+assertions++
 const denied = await call(
   'church-reports',
   'fetchChurchReport',

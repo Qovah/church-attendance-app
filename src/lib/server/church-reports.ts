@@ -1,3 +1,5 @@
+import { selectReportExport } from '@/lib/reporting'
+import { toCsv } from '@/lib/csv'
 import { createServerFn } from '@tanstack/react-start'
 import { and, asc, eq, gte, lte, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -23,7 +25,10 @@ import { recordAudit } from './audit'
 import { requirePermission } from './middleware'
 
 const input = reportFilterSchema.safeExtend({ area: z.enum(reportAreas) })
-const exportInput = input.safeExtend({ format: z.enum(['pdf', 'xlsx']) })
+const exportInput = input.safeExtend({
+  format: z.enum(['pdf', 'xlsx', 'csv']),
+  tableKey: z.string().min(1).max(100).optional(),
+})
 const MAX_ROWS = 250_000
 
 async function reportData(
@@ -265,8 +270,9 @@ export const exportChurchReport = createServerFn({ method: 'POST' })
   .middleware([requirePermission('reports.read'), requirePermission('reports.export')])
   .validator((data: unknown) => exportInput.parse(data))
   .handler(async ({ data, context }) => {
-    const report = await reportData(data, context)
-    const filename = `church-${data.area}-${data.from}-${data.to}.${data.format}`
+    const report = selectReportExport(await reportData(data, context), data.tableKey)
+    const selectedTable = data.tableKey ? report.tables[0] : undefined
+    const filename = `church-${data.area}${data.tableKey ? `-${data.tableKey}` : ''}-${data.from}-${data.to}.${data.format}`
     let buffer: Buffer
     const filterNotes = [
       `Period: ${data.from} to ${data.to}`,
@@ -287,19 +293,43 @@ export const exportChurchReport = createServerFn({ method: 'POST' })
               `${m.label}: ${m.value ?? 'Not available'}${m.previous === null ? '' : ` (comparison ${m.previous})`}`,
           ),
         ],
-        columns: [
-          { header: 'Report section', width: 'auto' },
-          { header: 'Record', width: '*' },
-        ],
-        rows: report.tables.flatMap((t) =>
-          t.rows.map((r) => [
-            t.title,
-            r.cells.map((c, i) => `${t.columns[i]}: ${c ?? 'Not recorded'}`).join(' · '),
-          ]),
-        ),
+        columns: selectedTable
+          ? selectedTable.columns.map((header) => ({ header, width: '*' as const }))
+          : [
+              { header: 'Report section', width: 'auto' },
+              { header: 'Record', width: '*' },
+            ],
+        rows: selectedTable
+          ? selectedTable.rows.map((row) => row.cells.map((cell) => cell ?? 'Not recorded'))
+          : report.tables.flatMap((t) =>
+              t.rows.map((r) => [
+                t.title,
+                r.cells.map((c, i) => `${t.columns[i]}: ${c ?? 'Not recorded'}`).join(' · '),
+              ]),
+            ),
         generatedBy: context.user.name,
         emptyMessage: 'No records match these filters.',
       })
+    } else if (data.format === 'csv') {
+      const rows = selectedTable
+        ? [
+            selectedTable.columns,
+            ...selectedTable.rows.map((row) =>
+              row.cells.map((cell) => (cell === null ? null : String(cell))),
+            ),
+          ]
+        : [
+            ['Report section', 'Record'],
+            ...report.tables.flatMap((table) =>
+              table.rows.map((row) => [
+                table.title,
+                row.cells
+                  .map((cell, index) => `${table.columns[index]}: ${cell ?? 'Not recorded'}`)
+                  .join(' · '),
+              ]),
+            ),
+          ]
+      buffer = Buffer.from(toCsv(rows), 'utf8')
     } else {
       const { default: ExcelJS } = await import('exceljs/dist/exceljs.min.js')
       const workbook = new ExcelJS.Workbook()

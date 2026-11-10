@@ -135,3 +135,18 @@ export function reportPeriodRange(
   if (preset === 'year') return { from: `${year}-01-01`, to: today }
   return { from: `${today.slice(0, 7)}-01`, to: today }
 }
+
+/** Select only a permitted section from the already-authorised report. */
+export function selectReportExport(report: ChurchReport, tableKey?: string): ChurchReport {
+  if (!tableKey) return report
+  const table = report.tables.find((table) => table.key === tableKey)
+  if (!table) throw new Error('This report section is not available with your access and filters.')
+  return {
+    ...report,
+    title: table.title,
+    tables: [table],
+    metrics: report.metrics.filter((metric) => metric.tableKey === tableKey),
+    trend: [],
+    breakdowns: [],
+  }
+}
