@@ -36,7 +36,17 @@ custom comparison dates, relevant cell/stage/service filters, linked detail tabl
 and permission-checked PDF/CSV/XLSX exports. Each detailed list has its own download
 controls, so new registrations, first recorded attendees, and other sections can be
 exported separately. Section downloads include all matching records for the report
-filters, across all pages; the table search only changes the on-screen view. Active participants means distinct people
+filters, across all pages; the table search only changes the on-screen view. The overview separates the total list (up to the end date) from people added,
+people marked present, and people with their first saved attendance during the period.
+The first-attendance group is included in people marked present. Older profiles
+without registration records use their profile creation dates, clearly labelled
+in the downloaded details; these dates do not claim when a person joined the church.
+The added-names card breaks its own filtered total down into First timers, Visitors,
+Regulars, and Members. Downloaded rows include membership stage; PDF and spreadsheet
+summaries retain this breakdown. Older stage history limitations are disclosed.
+Extra filters and custom comparisons are folded under More filters.
+
+Active participants means distinct people
 present at least once in a closed service. Registrations and attendance are separate
 figures. First recorded attendance is not necessarily a person's first actual visit.
 Newcomer return windows are configurable from 1 to 52 weeks. Outcomes still within

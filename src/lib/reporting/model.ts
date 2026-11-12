@@ -1,5 +1,7 @@
 import {
   comparisonRange,
+  reportDateLabel,
+  reportPeriodLabel,
   returnOutcome,
   type ChurchReport,
   type ReportArea,
@@ -60,7 +62,12 @@ export type SnapshotFact = {
   birthYear: number | null
   historyKnown: boolean
 }
-export type RegistrationFact = { memberId: string; serviceId: string | null; registeredAt: string }
+export type RegistrationFact = {
+  memberId: string
+  serviceId: string | null
+  registeredAt: string
+  inferredFromProfile?: boolean
+}
 export type TaskFact = {
   id: string
   memberId: string | null
@@ -99,6 +106,7 @@ export function buildChurchReport(
   canExport: boolean,
 ): ChurchReport {
   const memberById = new Map(facts.members.map((m) => [m.id, m]))
+  const trackedMemberIds = new Set(facts.registrations.map((registration) => registration.memberId))
   const canonical = (id: string): string => {
     const seen = new Set<string>()
     let current = id
@@ -214,7 +222,18 @@ export function buildChurchReport(
       .map((m) => memberState(m, range.to))
       .filter((m) => !m.mergedIntoId && m.createdAt.slice(0, 10) <= range.to && matches(m))
     const firstRegistrations = new Map<string, RegistrationFact>()
-    for (const r of facts.registrations.toSorted((a, b) =>
+    const allRegistrations: RegistrationFact[] = [
+      ...facts.registrations,
+      ...facts.members
+        .filter((member) => !trackedMemberIds.has(member.id))
+        .map((member) => ({
+          memberId: member.id,
+          serviceId: null,
+          registeredAt: member.createdAt,
+          inferredFromProfile: true,
+        })),
+    ]
+    for (const r of allRegistrations.toSorted((a, b) =>
       a.registeredAt.localeCompare(b.registeredAt),
     )) {
       const id = canonical(r.memberId)
@@ -322,10 +341,21 @@ export function buildChurchReport(
         ? null
         : (previous?.counts[key] ?? null),
     tableKey,
+    description: (
+      {
+        registered: 'Everyone on the list by the end date, including names added earlier.',
+        registrations:
+          'People whose names were added to the app during these dates. They may already attend church.',
+        participants:
+          'People ticked present at one or more services during these dates. Each person counts once. Only completed attendance lists count.',
+        first:
+          'People whose earliest saved attendance is in these dates. This may not be their first visit to church.',
+      } as Record<string, string>
+    )[key],
   })
   const populationTable = table(
     'population',
-    'Registered people at period end',
+    'People on the list at the end of this period',
     ['Name', 'Membership stage', 'Status', 'Group'],
     population.map((m) =>
       personRow(m.id, [
@@ -353,15 +383,20 @@ export function buildChurchReport(
   )
   const registrationTable = table(
     'registrations',
-    'New registrations',
-    ['Name', 'Registered on', 'Service'],
+    'People added to the list',
+    ['Name', 'Added on', 'Membership stage', 'Service', 'Date source'],
     registrations.map((r) =>
       personRow(r.memberId, [
         memberById.get(canonical(r.memberId))?.displayName ?? 'Unknown member',
         r.registeredAt.slice(0, 10),
+        pretty(
+          memberState(memberById.get(canonical(r.memberId))!, r.registeredAt.slice(0, 10))
+            .membershipStage,
+        ),
         r.serviceId
           ? `${knownServices.get(r.serviceId)?.typeName ?? 'Service'} · ${knownServices.get(r.serviceId)?.date ?? ''}`
-          : 'Not attributed',
+          : 'Not linked to a service',
+        r.inferredFromProfile ? 'Profile creation date' : 'Registration record',
       ]),
     ),
   )
@@ -443,10 +478,14 @@ export function buildChurchReport(
   switch (area) {
     case 'overview':
       metrics = [
-        metric('registered', 'Registered people', 'population'),
-        metric('participants', 'Active participants', 'participants'),
-        metric('registrations', 'New registrations', 'registrations'),
-        metric('first', 'First recorded attendees', 'newcomers'),
+        metric('registered', `Names on the list by ${reportDateLabel(filters.to)}`, 'population'),
+        metric('participants', 'People marked present during these dates', 'participants'),
+        metric(
+          'registrations',
+          `Names added ${reportPeriodLabel(filters.from, filters.to)}`,
+          'registrations',
+        ),
+        metric('first', 'People marked present for the first time in our records', 'newcomers'),
       ]
       tables.push(
         populationTable,
@@ -458,8 +497,12 @@ export function buildChurchReport(
       break
     case 'people':
       metrics = [
-        metric('registered', 'Registered people', 'population'),
-        metric('registrations', 'New registrations', 'registrations'),
+        metric('registered', `Names on the list by ${reportDateLabel(filters.to)}`, 'population'),
+        metric(
+          'registrations',
+          `Names added ${reportPeriodLabel(filters.from, filters.to)}`,
+          'registrations',
+        ),
         metric('noGroup', 'Without a group', 'no-group'),
       ]
       tables.push(populationTable, registrationTable, {
@@ -536,7 +579,11 @@ export function buildChurchReport(
         metric('visits', 'Total attendances', 'attendances'),
         metric('participants', 'Unique people', 'participants'),
         metric('average', 'Average per closed service', 'services'),
-        metric('registrations', 'New registrations', 'registrations'),
+        metric(
+          'registrations',
+          `Names added ${reportPeriodLabel(filters.from, filters.to)}`,
+          'registrations',
+        ),
       ]
       tables.push(
         servicesTable,
@@ -595,7 +642,7 @@ export function buildChurchReport(
         ],
       })
       metrics = [
-        metric('first', 'First recorded attendees', 'newcomers'),
+        metric('first', 'People marked present for the first time in our records', 'newcomers'),
         metric('returned', 'Returned within window', 'returned'),
         metric('pending', 'Return window pending', 'pending'),
         { ...metric('returnRate', 'Newcomer return rate', 'newcomers'), unit: 'percent' },
@@ -778,11 +825,54 @@ export function buildChurchReport(
       )
       break
   }
+  if (metrics.some((metric) => metric.key === 'registrations')) {
+    const stages = new Map<string, number>([
+      ['first_timer', 0],
+      ['visitor', 0],
+      ['regular', 0],
+      ['member', 0],
+    ])
+    let limited = false
+    for (const registration of registrations) {
+      const member = memberById.get(canonical(registration.memberId))
+      if (!member) continue
+      const state = memberState(member, registration.registeredAt.slice(0, 10))
+      limited ||= !state.historyKnown
+      stages.set(state.membershipStage, (stages.get(state.membershipStage) ?? 0) + 1)
+    }
+    const labels: Record<string, string> = {
+      first_timer: 'First timers',
+      visitor: 'Visitors',
+      regular: 'Regulars',
+      member: 'Members',
+    }
+    breakdowns.push({
+      tableKey: 'registrations',
+      title: 'Membership stages of names added during these dates',
+      description: limited
+        ? 'Only these added names. Some older stage history is missing, so current stages are used where needed.'
+        : 'Only these added names, using their saved stage when they were added.',
+      rows: [...stages].map(([stage, value]) => ({ label: labels[stage] ?? pretty(stage), value })),
+    })
+  }
   const notes = [
-    'Active participants are unique people marked present at least once in closed services. Open and awaiting-approval services do not imply absence.',
-    'Registered people is the register at period end, including all member statuses. Service-type filters apply to attendance and attributed registrations, not the church register.',
-    'New registrations count profile registrations, not first visits. Imported records and service attribution may be incomplete in older data.',
+    'People marked present counts each person once, using completed attendance lists. Open lists and lists waiting for approval are not counted yet.',
+    'Names on the list is the total by the end date, including names added before these dates and people of any active/inactive status. Service filters do not change this total.',
+    'People added to the list counts profiles added during these dates, including imported profiles. It does not mean they first joined the church then.',
   ]
+  if (
+    filters.serviceTypeId &&
+    facts.members.some(
+      (member) => !trackedMemberIds.has(member.id) && inRange(member.createdAt, filters),
+    )
+  )
+    notes.push(
+      'Some older profiles have no service recorded. They cannot be included when a service filter is selected.',
+    )
+  if (registrations.some((registration) => registration.inferredFromProfile))
+    notes.push(
+      'Some older entries use profile creation dates because they have no registration record. Their first church visit and service are not guessed.',
+    )
   if (
     current.closed.some(
       (s) =>

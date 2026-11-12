@@ -288,6 +288,13 @@ export const exportChurchReport = createServerFn({ method: 'POST' })
         subtitle: `${data.from} to ${data.to}`,
         notes: [
           ...filterNotes,
+          ...report.breakdowns
+            .filter((breakdown) => breakdown.tableKey === 'registrations')
+            .flatMap((breakdown) => [
+              breakdown.title,
+              ...(breakdown.description ? [breakdown.description] : []),
+              ...breakdown.rows.map((row) => `${row.label}: ${row.value}`),
+            ]),
           ...report.metrics.map(
             (m) =>
               `${m.label}: ${m.value ?? 'Not available'}${m.previous === null ? '' : ` (comparison ${m.previous})`}`,
@@ -340,6 +347,14 @@ export const exportChurchReport = createServerFn({ method: 'POST' })
       summary.addRow(['Metric', 'Selected period', 'Comparison period'])
       for (const metric of report.metrics)
         summary.addRow([metric.label, metric.value, metric.previous])
+      for (const breakdown of report.breakdowns.filter(
+        (breakdown) => breakdown.tableKey === 'registrations',
+      )) {
+        summary.addRow([])
+        summary.addRow([breakdown.title])
+        if (breakdown.description) summary.addRow([breakdown.description])
+        for (const row of breakdown.rows) summary.addRow([row.label, row.value])
+      }
       summary.getColumn(1).width = 90
       for (const table of report.tables) {
         const sheet = workbook.addWorksheet(table.title.slice(0, 31))

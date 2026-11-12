@@ -72,6 +72,26 @@ for (const area of reportAreas) {
       metrics: z.array(z.object({ key: z.string(), value: z.number().nullable() })),
     })
     .parse(result)
+  const breakdowns = z
+    .object({
+      breakdowns: z.array(
+        z.object({
+          tableKey: z.string().optional(),
+          rows: z.array(z.object({ label: z.string(), value: z.number() })),
+        }),
+      ),
+    })
+    .parse(result).breakdowns
+  const registrationMetric = report.metrics.find((metric) => metric.key === 'registrations')
+  if (registrationMetric) {
+    const split = breakdowns.find((breakdown) => breakdown.tableKey === 'registrations')
+    assert.ok(split)
+    assert.equal(
+      split.rows.reduce((sum, row) => sum + row.value, 0),
+      registrationMetric.value,
+    )
+    assertions++
+  }
   assert.equal(report.area, area)
   assertions++
   for (const table of report.tables)
