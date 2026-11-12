@@ -1,3 +1,4 @@
+import { reportDateLabel as reportDate } from '@/lib/reporting'
 import { useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useId, useState } from 'react'
@@ -254,6 +255,24 @@ export function ReportView({
       )
     },
   })
+  const registrationStages = report.breakdowns.find(
+    (breakdown) => breakdown.tableKey === 'registrations',
+  )
+  const otherBreakdowns = report.breakdowns.filter(
+    (breakdown) => breakdown.tableKey !== 'registrations',
+  )
+  const register =
+    report.area === 'overview'
+      ? report.metrics.find((metric) => metric.key === 'registered')
+      : undefined
+  const headlineMetrics =
+    report.area === 'overview'
+      ? report.metrics.filter((metric) => metric.key !== 'registered')
+      : report.metrics
+  const periodLabel =
+    report.filters.from === report.filters.to
+      ? reportDate(report.filters.from)
+      : `${reportDate(report.filters.from)} – ${reportDate(report.filters.to)}`
   const rangeSearch = {
     from: report.filters.from,
     to: report.filters.to,
@@ -308,21 +327,24 @@ export function ReportView({
           ) : null}
         </div>
       </header>
-      <nav aria-label="Report areas" className="flex flex-wrap gap-2">
+      <nav
+        aria-label="Report areas"
+        className="flex max-w-full gap-2 overflow-x-auto pb-1 lg:flex-wrap"
+      >
         {reportAreas.map((area) => (
           <Link
             key={area}
             to={area === 'overview' ? '/reports' : '/reports/explore'}
             search={{ ...rangeSearch, area: area === 'overview' ? undefined : area }}
             aria-current={report.area === area ? 'page' : undefined}
-            className={`rounded-full border px-3 py-2 text-sm transition-colors ${report.area === area ? 'border-primary/30 bg-primary/10 font-medium text-primary' : 'hover:bg-muted'}`}
+            className={`inline-flex min-h-11 shrink-0 items-center rounded-full border px-3 text-sm transition-colors ${report.area === area ? 'border-primary/30 bg-primary/10 font-medium text-primary' : 'hover:bg-muted'}`}
           >
             {reportTitles[area]}
           </Link>
         ))}
         <Link
           to="/reports/events"
-          className="rounded-full border px-3 py-2 text-sm transition-colors hover:bg-muted"
+          className="inline-flex min-h-11 shrink-0 items-center rounded-full border px-3 text-sm transition-colors hover:bg-muted"
         >
           Events and programmes
         </Link>
@@ -347,56 +369,148 @@ export function ReportView({
           pending={pending}
         />
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <p>
-          {report.filters.from} to {report.filters.to}
-          {report.comparison
-            ? ` · Compared with ${report.comparison.from} to ${report.comparison.to}`
-            : ''}
-        </p>
-        <p>Updated {report.evaluatedAt.slice(0, 16).replace('T', ' ')} UTC</p>
-      </div>
-      <section aria-label="Key figures" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {report.metrics.map((metric) => {
-          const delta =
-            metric.previous === null || metric.value === null
-              ? null
-              : metric.value - metric.previous
-          return (
-            <a
+      {register ? (
+        <section
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 px-5 py-4"
+          aria-label="Total names on the list"
+        >
+          <div>
+            <p className="text-sm font-medium">
+              Names already on the list by {reportDate(report.filters.to)}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Includes earlier dates.{' '}
+              {report.filters.stage || report.filters.groupId
+                ? 'Only people matching your filters.'
+                : 'Everyone on the church list.'}
+            </p>
+          </div>
+          <Link
+            to="."
+            search={(previous) => previous}
+            hash="report-table-population"
+            className="inline-flex min-h-11 items-center gap-4 rounded-md px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="text-3xl tabular-nums">{formatValue(register.value)}</span>
+            <span className="text-sm text-primary">See names →</span>
+          </Link>
+        </section>
+      ) : null}
+      <section aria-label="People during the selected dates" className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-display text-xl">During {periodLabel}</h2>
+          <p className="text-xs text-muted-foreground">Tap a number to see the names</p>
+        </div>
+        {report.filters.stage === 'first_timer' ? (
+          <p className="text-sm text-muted-foreground">
+            Showing people saved as “First timer”. This is their membership stage, not the date of
+            their first visit.
+          </p>
+        ) : null}
+        {(report.filters.stage || report.filters.groupId) &&
+        report.notes.some((note) => note.includes('Historical coverage is limited')) ? (
+          <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm leading-relaxed">
+            Some older membership stages or group assignments were not saved. This filtered count
+            uses current profile details where past details are missing. To count every name added
+            during these dates, choose “All stages” and “All cells and groups”.
+          </p>
+        ) : null}
+        <div
+          className={`grid gap-3 sm:grid-cols-2 ${report.area === 'overview' ? 'xl:grid-cols-3' : 'xl:grid-cols-4'}`}
+        >
+          {headlineMetrics.map((metric) => (
+            <Link
               key={metric.key}
-              href={`#report-table-${metric.tableKey}`}
-              className="group rounded-xl border bg-card p-5 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              to="."
+              search={(previous) => previous}
+              hash={`report-table-${metric.tableKey}`}
+              className={`group flex flex-col rounded-xl border p-5 transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${metric.key === 'registrations' ? 'border-primary/20 bg-primary/5' : 'bg-card'}`}
             >
               <div className="flex items-start justify-between gap-3">
-                <span className="text-sm text-muted-foreground">{metric.label}</span>
-                <ArrowRight className="mt-0.5 size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                <h3 className="text-sm font-medium leading-relaxed">{metric.label}</h3>
+                <ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
               </div>
-              <p className="mt-3 text-3xl font-light tabular-nums">
+              <p className="my-4 font-display text-5xl tabular-nums">
                 {formatValue(metric.value, metric)}
               </p>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {delta === null
-                  ? 'View underlying records'
-                  : `${delta > 0 ? '+' : ''}${formatValue(delta)}${metric.unit === 'percent' ? ' percentage points' : ''} · previous ${formatValue(metric.previous ?? 0, metric)}`}
-              </p>
-            </a>
-          )
-        })}
+              {metric.description ? (
+                <p className="mb-4 text-sm leading-relaxed text-muted-foreground">
+                  {metric.description}
+                </p>
+              ) : null}
+              {metric.key === 'registrations' && registrationStages ? (
+                <div className="mb-4 space-y-3" aria-label="Membership stages of these added names">
+                  <p className="text-xs font-medium">
+                    Of these {formatValue(metric.value)} added names:
+                  </p>
+                  <ul
+                    className="grid grid-cols-2 gap-3"
+                    aria-label="Added names by membership stage"
+                  >
+                    {registrationStages.rows.map((row) => (
+                      <li key={row.label}>
+                        <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+                          <span>{row.label}</span>
+                          <strong className="tabular-nums">{row.value}</strong>
+                        </div>
+                        <div className="h-1 rounded-full bg-muted" aria-hidden="true">
+                          <div
+                            className="h-1 rounded-full bg-primary/70"
+                            style={{
+                              width: `${metric.value ? (row.value / metric.value) * 100 : 0}%`,
+                            }}
+                          />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {registrationStages.description}
+                  </p>
+                </div>
+              ) : null}
+              {report.area === 'overview' && metric.key === 'first' ? (
+                <p className="mb-4 text-xs font-medium text-primary">
+                  Already included in “People marked present”
+                </p>
+              ) : null}
+              <div className="mt-auto border-t pt-3 text-xs text-muted-foreground">
+                {metric.previous === null ? (
+                  'See the people behind this number →'
+                ) : (
+                  <>
+                    Previous period:{' '}
+                    <strong className="font-medium text-foreground">
+                      {formatValue(metric.previous, metric)}
+                    </strong>
+                  </>
+                )}
+              </div>
+            </Link>
+          ))}
+        </div>
+        {report.comparison ? (
+          <p className="text-xs text-muted-foreground">
+            Previous period means {reportDate(report.comparison.from)} to{' '}
+            {reportDate(report.comparison.to)}.
+          </p>
+        ) : null}
       </section>
       {report.notes.length > 0 ? (
-        <aside
-          className="rounded-xl border border-primary/20 bg-primary/5 p-4"
-          aria-label="Reporting context"
-        >
-          <h2 className="text-sm font-medium">About these figures</h2>
-          <ul className="mt-2 space-y-1.5 text-sm text-muted-foreground">
+        <details className="group rounded-xl border bg-card">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
+            How we count these people & data limits
+          </summary>
+          <ul className="space-y-2 border-t px-5 py-4 text-sm leading-relaxed text-muted-foreground">
             {report.notes.map((note) => (
               <li key={note}>{note}</li>
             ))}
           </ul>
-        </aside>
+        </details>
       ) : null}
+      <p className="text-xs text-muted-foreground">
+        Updated {report.evaluatedAt.slice(0, 16).replace('T', ' ')} UTC
+      </p>
       {report.trend.length > 0 && report.area !== 'care' && report.area !== 'quality' ? (
         <section className="rounded-xl border bg-card p-4 sm:p-5">
           <h2 className="mb-4 font-medium">Attendance over the selected period</h2>
@@ -408,9 +522,9 @@ export function ReportView({
           />
         </section>
       ) : null}
-      {report.breakdowns.length > 0 ? (
+      {otherBreakdowns.length > 0 ? (
         <div className="grid gap-4 lg:grid-cols-2">
-          {report.breakdowns.map((breakdown) => (
+          {otherBreakdowns.map((breakdown) => (
             <section key={breakdown.title} className="rounded-xl border bg-card p-4 sm:p-5">
               <h2 className="mb-5 font-medium">{breakdown.title}</h2>
               {breakdown.title.startsWith('Visitor progression') ? (

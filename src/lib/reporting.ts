@@ -55,6 +55,7 @@ export type ReportTable = { key: string; title: string; columns: string[]; rows:
 export type ReportMetric = {
   key: string
   label: string
+  description?: string
   value: number | null
   previous: number | null
   tableKey: string
@@ -68,7 +69,12 @@ export type ChurchReport = {
   comparison: { from: string; to: string } | null
   metrics: ReportMetric[]
   trend: { label: string; value: number; reference: number | null }[]
-  breakdowns: { title: string; rows: { label: string; value: number }[] }[]
+  breakdowns: {
+    title: string
+    description?: string
+    tableKey?: string
+    rows: { label: string; value: number }[]
+  }[]
   tables: ReportTable[]
   notes: string[]
   options: {
@@ -147,6 +153,21 @@ export function selectReportExport(report: ChurchReport, tableKey?: string): Chu
     tables: [table],
     metrics: report.metrics.filter((metric) => metric.tableKey === tableKey),
     trend: [],
-    breakdowns: [],
+    breakdowns: report.breakdowns.filter((breakdown) => breakdown.tableKey === tableKey),
   }
+}
+
+/** Calendar-only display, stable in server and browser time zones. */
+export function reportDateLabel(date: string): string {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+}
+export function reportPeriodLabel(from: string, to: string): string {
+  return from === to
+    ? `on ${reportDateLabel(from)}`
+    : `from ${reportDateLabel(from)} to ${reportDateLabel(to)}`
 }

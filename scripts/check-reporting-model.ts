@@ -209,3 +209,146 @@ assert.equal(selectReportExport(sectionReport), sectionReport)
 console.info(
   'Section export selection passed: only selected rows and metrics, retained filters, rejected unavailable sections.',
 )
+
+// Regression: profiles entered before registration capture must not disappear from the period count.
+const legacyRegistrationFacts: Facts = {
+  ...facts,
+  members: [
+    ...Array.from({ length: 85 }, (_, i) => ({
+      ...person(`older-${i}`),
+      membershipStage: 'first_timer',
+      createdAt: '2026-11-07T10:00:00Z',
+    })),
+    ...Array.from({ length: 7 }, (_, i) => ({
+      ...person(`added-${i}`),
+      membershipStage: 'first_timer',
+      createdAt: '2026-11-08T10:00:00Z',
+    })),
+  ],
+  history: [],
+  registrations: [],
+  visits: [],
+  snapshots: [],
+  captures: [],
+  services: [],
+}
+const legacyRegistrationReport = buildChurchReport(
+  legacyRegistrationFacts,
+  { ...filters, from: '2026-11-08', to: '2026-11-08', stage: 'first_timer' },
+  'overview',
+  true,
+)
+assert.equal(legacyRegistrationReport.metrics.find((m) => m.key === 'registered')?.value, 92)
+assert.equal(legacyRegistrationReport.metrics.find((m) => m.key === 'registered')?.previous, 85)
+assert.equal(legacyRegistrationReport.metrics.find((m) => m.key === 'registrations')?.value, 7)
+assert.equal(legacyRegistrationReport.tables.find((t) => t.key === 'registrations')?.rows.length, 7)
+assert.ok(legacyRegistrationReport.notes.some((note) => note.includes('profile creation dates')))
+const capturedRegistrationReport = buildChurchReport(
+  {
+    ...legacyRegistrationFacts,
+    registrations: [{ memberId: 'added-0', registeredAt: '2026-11-08T10:00:00Z', serviceId: null }],
+  },
+  { ...filters, from: '2026-11-08', to: '2026-11-08', stage: 'first_timer' },
+  'overview',
+  true,
+)
+assert.equal(
+  capturedRegistrationReport.metrics.find((m) => m.key === 'registrations')?.value,
+  7,
+  'Tracked and fallback records do not double count a person',
+)
+console.info(
+  'Legacy registration regression passed: 85 previous + 7 profiles added = 92 total, without duplicate tracked records.',
+)
+
+assert.equal(
+  legacyRegistrationReport.metrics.find((metric) => metric.key === 'registrations')?.label,
+  'Names added on 8 Nov 2026',
+)
+const legacyServiceFilter = buildChurchReport(
+  legacyRegistrationFacts,
+  { ...filters, from: '2026-11-08', to: '2026-11-08', serviceTypeId: 't' },
+  'overview',
+  true,
+)
+assert.equal(
+  legacyServiceFilter.metrics.find((metric) => metric.key === 'registrations')?.value,
+  0,
+  'Do not invent service attribution for older profiles',
+)
+assert.ok(legacyServiceFilter.notes.some((note) => note.includes('no service recorded')))
+
+// Reproduce the verified aggregate production discrepancy using synthetic profiles only.
+const mixedStageFacts: Facts = {
+  ...legacyRegistrationFacts,
+  members: [
+    ...Array.from({ length: 85 }, (_, i) => ({
+      ...person(`existing-first-${i}`),
+      membershipStage: 'first_timer',
+      createdAt: '2026-11-07T10:00:00Z',
+    })),
+    ...Array.from({ length: 950 }, (_, i) => ({
+      ...person(`existing-member-${i}`),
+      membershipStage: 'member',
+      createdAt: '2026-11-07T10:00:00Z',
+    })),
+    ...Array.from({ length: 47 }, (_, i) => ({
+      ...person(`sunday-profile-${i}`),
+      membershipStage: i < 7 ? 'first_timer' : i < 40 ? 'member' : i < 45 ? 'regular' : 'visitor',
+      createdAt: '2026-11-08T10:00:00Z',
+    })),
+  ],
+}
+const mixedFilters = { ...filters, from: '2026-11-08', to: '2026-11-08' }
+const allStageReport = buildChurchReport(
+  mixedStageFacts,
+  { ...mixedFilters, stage: null },
+  'overview',
+  true,
+)
+const firstStageReport = buildChurchReport(
+  mixedStageFacts,
+  { ...mixedFilters, stage: 'first_timer' },
+  'overview',
+  true,
+)
+assert.equal(allStageReport.metrics.find((metric) => metric.key === 'registrations')?.value, 47)
+assert.equal(allStageReport.metrics.find((metric) => metric.key === 'registered')?.value, 1082)
+assert.equal(allStageReport.metrics.find((metric) => metric.key === 'registered')?.previous, 1035)
+assert.equal(firstStageReport.metrics.find((metric) => metric.key === 'registrations')?.value, 7)
+assert.equal(firstStageReport.metrics.find((metric) => metric.key === 'registered')?.value, 92)
+assert.equal(firstStageReport.metrics.find((metric) => metric.key === 'registered')?.previous, 85)
+console.info(
+  'Verified-discrepancy fixture passed: 1,035 + 47 = 1,082 across all stages; 85 + 7 = 92 for First timers.',
+)
+
+const stageSplit = allStageReport.breakdowns.find(
+  (breakdown) => breakdown.tableKey === 'registrations',
+)
+assert.ok(stageSplit)
+assert.deepEqual(stageSplit.rows, [
+  { label: 'First timers', value: 7 },
+  { label: 'Visitors', value: 2 },
+  { label: 'Regulars', value: 5 },
+  { label: 'Members', value: 33 },
+])
+assert.equal(
+  stageSplit.rows.reduce((sum, row) => sum + row.value, 0),
+  47,
+)
+assert.equal(
+  firstStageReport.breakdowns
+    .find((breakdown) => breakdown.tableKey === 'registrations')
+    ?.rows.reduce((sum, row) => sum + row.value, 0),
+  7,
+)
+assert.deepEqual(selectReportExport(allStageReport, 'registrations').breakdowns, [stageSplit])
+assert.equal(selectReportExport(allStageReport, 'participants').breakdowns.length, 0)
+assert.ok(
+  allStageReport.tables
+    .find((table) => table.key === 'registrations')
+    ?.columns.includes('Membership stage'),
+)
+console.info(
+  'Added-name stage breakdown passed: same filtered cohort, totals reconcile, scoped exports retain only the matching breakdown.',
+)
