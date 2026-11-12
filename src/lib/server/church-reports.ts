@@ -35,6 +35,22 @@ async function reportData(
   data: z.infer<typeof input>,
   context: { permissions: Parameters<typeof can>[0]; user: { id: string } },
 ) {
+  if (data.mode === 'service' && !['overview', 'services'].includes(data.area))
+    throw new Error('Choose Overview or Services and attendance for a service report.')
+  if (data.mode === 'service' && data.serviceId) {
+    const selected = await db.query.services.findFirst({
+      where: eq(services.id, data.serviceId),
+      columns: { serviceDate: true },
+    })
+    if (!selected) throw new Error('This service no longer exists.')
+    data = {
+      ...data,
+      from: selected.serviceDate,
+      to: selected.serviceDate,
+      serviceTypeId: null,
+      compare: false,
+    }
+  }
   const evaluatedAt = new Date().toISOString()
   const comparison = comparisonRange(data)
   const earliest = comparison && comparison.from < data.from ? comparison.from : data.from
@@ -91,7 +107,9 @@ async function reportData(
         .innerJoin(services, eq(services.id, attendance.serviceId))
         .where(
           and(
-            sql`${services.rollClosedAt} is not null`,
+            data.mode === 'service' || data.mode === 'day'
+              ? undefined
+              : sql`${services.rollClosedAt} is not null`,
             lte(services.serviceDate, evaluatedAt.slice(0, 10)),
             or(
               and(
@@ -251,7 +269,21 @@ async function reportData(
           createdAt: t.createdAt.toISOString(),
           completedAt: t.completedAt?.toISOString() ?? null,
         })),
-        options: { groups: groupRows, serviceTypes: types },
+        registrationTrackingStartedAt: history
+          .filter((row) => row.baseline)
+          .map((row) => row.effectiveAt.toISOString())
+          .sort()[0],
+        options: {
+          groups: groupRows,
+          serviceTypes: types,
+          services: serviceRows.map((service) => ({
+            id: service.id,
+            date: service.date,
+            name: service.title ?? service.typeName,
+            closed: service.closed,
+            submitted: service.submitted,
+          })),
+        },
         evaluatedAt,
         canReadTasks,
       } satisfies ReportingFacts
@@ -272,27 +304,30 @@ export const exportChurchReport = createServerFn({ method: 'POST' })
   .handler(async ({ data, context }) => {
     const report = selectReportExport(await reportData(data, context), data.tableKey)
     const selectedTable = data.tableKey ? report.tables[0] : undefined
-    const filename = `church-${data.area}${data.tableKey ? `-${data.tableKey}` : ''}-${data.from}-${data.to}.${data.format}`
+    const filename = `church-${data.area}${data.tableKey ? `-${data.tableKey}` : ''}-${report.filters.from}-${report.filters.to}.${data.format}`
     let buffer: Buffer
     const filterNotes = [
-      `Period: ${data.from} to ${data.to}`,
+      `Period: ${report.filters.from} to ${report.filters.to}`,
       `Comparison: ${report.comparison ? `${report.comparison.from} to ${report.comparison.to}` : 'None'}`,
       `Service type: ${report.options.serviceTypes.find((t) => t.id === data.serviceTypeId)?.name ?? 'All'}`,
       `Group: ${report.options.groups.find((g) => g.id === data.groupId)?.name ?? 'All'}; stage: ${data.stage ?? 'All'}; return window: ${data.returnWeeks} weeks`,
-      ...report.notes,
+      ...(report.filters.mode === 'service'
+        ? [
+            `Service: ${report.options.services?.find((service) => service.id === report.filters.serviceId)?.name ?? 'Selected service'}`,
+          ]
+        : []),
     ]
     if (data.format === 'pdf') {
       const { renderTablePdf } = await import('./pdf')
       buffer = await renderTablePdf({
         title: report.title,
-        subtitle: `${data.from} to ${data.to}`,
+        subtitle: `${report.filters.from} to ${report.filters.to}`,
         notes: [
           ...filterNotes,
           ...report.breakdowns
             .filter((breakdown) => breakdown.tableKey === 'registrations')
             .flatMap((breakdown) => [
               breakdown.title,
-              ...(breakdown.description ? [breakdown.description] : []),
               ...breakdown.rows.map((row) => `${row.label}: ${row.value}`),
             ]),
           ...report.metrics.map(
@@ -352,7 +387,6 @@ export const exportChurchReport = createServerFn({ method: 'POST' })
       )) {
         summary.addRow([])
         summary.addRow([breakdown.title])
-        if (breakdown.description) summary.addRow([breakdown.description])
         for (const row of breakdown.rows) summary.addRow([row.label, row.value])
       }
       summary.getColumn(1).width = 90
@@ -376,7 +410,7 @@ export const exportChurchReport = createServerFn({ method: 'POST' })
       after: {
         report: report.title,
         format: data.format,
-        filters: data,
+        filters: report.filters,
         rows: report.tables.reduce((sum, t) => sum + t.rows.length, 0),
         includedPhoneNumbers: false,
       },

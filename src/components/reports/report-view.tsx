@@ -1,10 +1,9 @@
 import { reportDateLabel as reportDate } from '@/lib/reporting'
 import { useMutation } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 import {
   ArrowDownToLine,
-  ArrowRight,
   ChevronLeft,
   ChevronRight,
   BarChart3,
@@ -21,25 +20,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { saveBase64File } from '@/lib/download'
 import { reportAreas, reportTitles } from '@/lib/reporting'
-import type {
-  ChurchReport,
-  ReportArea,
-  ReportFilters,
-  ReportMetric,
-  ReportTable,
-} from '@/lib/reporting'
+import type { ChurchReport, ReportFilters, ReportMetric, ReportTable } from '@/lib/reporting'
 import { exportChurchReport } from '@/lib/server/church-reports'
 import { ReportFiltersForm } from './report-filters'
-
-const descriptions: Record<ReportArea, string> = {
-  overview: 'People, participation, and care at a glance.',
-  people: 'Understand your congregation and how membership is changing.',
-  services: 'Explore attendance and registrations across your gatherings.',
-  visitors: 'See who is new, who returns, and how people are finding a place in the church.',
-  groups: 'Understand membership, participation, and people without a group.',
-  care: 'Keep track of follow-up, outstanding care, and the people doing the work.',
-  quality: 'Find incomplete records and attendance submissions that need attention.',
-}
 
 function formatValue(value: number | null, metric?: ReportMetric): string {
   if (value === null) return 'Not available'
@@ -255,100 +238,146 @@ export function ReportView({
       )
     },
   })
+  const navigate = useNavigate()
+  const [detailKey, setDetailKey] = useState('registrations')
   const registrationStages = report.breakdowns.find(
     (breakdown) => breakdown.tableKey === 'registrations',
   )
+  const simple = report.area === 'overview' || report.area === 'services'
+  const summaryMetrics = simple
+    ? report.metrics.filter((metric) => ['participants', 'registrations'].includes(metric.key))
+    : report.metrics
+  const labels: Record<string, string> = {
+    participants: 'Attendance',
+    registrations: 'New registrations',
+    registered: 'People on the list',
+    first: 'First attendance',
+    visits: 'Total attendances',
+    average: 'Average attendance',
+  }
+  const selectedService = report.options.services?.find(
+    (service) => service.id === report.filters.serviceId,
+  )
+  const selectionLabel =
+    report.filters.mode === 'service' && selectedService
+      ? `${selectedService.name} · ${reportDate(selectedService.date)}`
+      : report.filters.from === report.filters.to
+        ? reportDate(report.filters.from)
+        : `${reportDate(report.filters.from)} – ${reportDate(report.filters.to)}`
+  const tableLabels: Record<string, string> = {
+    registrations: 'New registrations',
+    participants: 'Attendance',
+    services: 'Services',
+    population: 'People',
+    newcomers: 'First attendance',
+  }
+  const availableTables = simple
+    ? report.tables.filter((table) =>
+        ['registrations', 'participants', 'services'].includes(table.key),
+      )
+    : report.tables
+  const selectedTable =
+    availableTables.find((table) => table.key === detailKey) ?? availableTables[0]
+  const displayTable = selectedTable
+    ? {
+        ...selectedTable,
+        title: tableLabels[selectedTable.key] ?? selectedTable.title,
+        columns: selectedTable.columns.filter((column) => column !== 'Date source'),
+        rows: selectedTable.rows.map((row) => ({
+          ...row,
+          cells: row.cells.filter((_, index) => selectedTable.columns[index] !== 'Date source'),
+        })),
+      }
+    : undefined
   const otherBreakdowns = report.breakdowns.filter(
     (breakdown) => breakdown.tableKey !== 'registrations',
   )
-  const register =
-    report.area === 'overview'
-      ? report.metrics.find((metric) => metric.key === 'registered')
-      : undefined
-  const headlineMetrics =
-    report.area === 'overview'
-      ? report.metrics.filter((metric) => metric.key !== 'registered')
-      : report.metrics
-  const periodLabel =
-    report.filters.from === report.filters.to
-      ? reportDate(report.filters.from)
-      : `${reportDate(report.filters.from)} – ${reportDate(report.filters.to)}`
-  const rangeSearch = {
-    from: report.filters.from,
-    to: report.filters.to,
-    compare: report.filters.compare,
-    compareFrom: report.filters.compareFrom,
-    compareTo: report.filters.compareTo,
+  const rangeSearch = { ...report.filters, compare: false }
+  const changeArea = (value: string) => {
+    const area = reportAreas.find((candidate) => candidate === value)
+    if (!area) return
+    const filters = {
+      ...rangeSearch,
+      ...(!['overview', 'services'].includes(area) && rangeSearch.mode === 'service'
+        ? { mode: 'day' as const, serviceId: null }
+        : {}),
+    }
+    void navigate({
+      to: area === 'overview' ? '/reports' : '/reports/explore',
+      search: { ...filters, area: area === 'overview' ? undefined : area },
+    })
   }
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="mb-1 text-xs font-medium uppercase tracking-widest text-muted-foreground">
-            Church reports
-          </p>
-          <h1 className="font-display text-3xl font-light sm:text-4xl">{report.title}</h1>
-          <p className="mt-2 max-w-xl text-sm text-muted-foreground">{descriptions[report.area]}</p>
+      <header className="flex flex-wrap items-center gap-2">
+        <h1 className="sr-only">Reports</h1>
+        <div className="min-w-32 flex-1">
+          <label htmlFor="report-area" className="sr-only">
+            Report
+          </label>
+          <select
+            id="report-area"
+            value={report.area}
+            className="h-11 w-full rounded-lg border bg-background px-3 text-sm"
+            onChange={(event) => changeArea(event.target.value)}
+          >
+            {reportAreas.map((area) => (
+              <option value={area} key={area}>
+                {reportTitles[area]}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" disabled={pending} onClick={onRefresh}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={onRefresh}
+            aria-label="Refresh report"
+            className="w-11 px-0 sm:w-auto sm:px-3"
+          >
             <RefreshCw className={`size-4 ${pending ? 'animate-spin' : ''}`} />
-            Refresh
+            <span className="hidden sm:inline">Refresh</span>
           </Button>
           {report.canExport ? (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={exportMutation.isPending}
-                onClick={() => exportMutation.mutate({ format: 'pdf' })}
-              >
-                <ArrowDownToLine data-icon="inline-start" />
-                PDF summary
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={exportMutation.isPending}
-                onClick={() => exportMutation.mutate({ format: 'xlsx' })}
-              >
-                <FileSpreadsheet data-icon="inline-start" />
-                Spreadsheet
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={exportMutation.isPending}
-                onClick={() => exportMutation.mutate({ format: 'csv' })}
-              >
-                CSV
-              </Button>
-            </>
+            <details className="relative">
+              <summary className="inline-flex h-11 cursor-pointer list-none items-center gap-2 rounded-lg border bg-background px-3 text-sm font-medium">
+                <ArrowDownToLine className="size-4" />
+                Download
+              </summary>
+              <div className="absolute right-0 z-10 mt-2 grid min-w-44 gap-1 rounded-lg border bg-popover p-2 shadow-md">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={exportMutation.isPending}
+                  onClick={() => exportMutation.mutate({ format: 'pdf' })}
+                >
+                  <ArrowDownToLine data-icon="inline-start" />
+                  PDF summary
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={exportMutation.isPending}
+                  onClick={() => exportMutation.mutate({ format: 'xlsx' })}
+                >
+                  <FileSpreadsheet data-icon="inline-start" />
+                  Spreadsheet
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={exportMutation.isPending}
+                  onClick={() => exportMutation.mutate({ format: 'csv' })}
+                >
+                  CSV
+                </Button>
+              </div>
+            </details>
           ) : null}
         </div>
       </header>
-      <nav
-        aria-label="Report areas"
-        className="flex max-w-full gap-2 overflow-x-auto pb-1 lg:flex-wrap"
-      >
-        {reportAreas.map((area) => (
-          <Link
-            key={area}
-            to={area === 'overview' ? '/reports' : '/reports/explore'}
-            search={{ ...rangeSearch, area: area === 'overview' ? undefined : area }}
-            aria-current={report.area === area ? 'page' : undefined}
-            className={`inline-flex min-h-11 shrink-0 items-center rounded-full border px-3 text-sm transition-colors ${report.area === area ? 'border-primary/30 bg-primary/10 font-medium text-primary' : 'hover:bg-muted'}`}
-          >
-            {reportTitles[area]}
-          </Link>
-        ))}
-        <Link
-          to="/reports/events"
-          className="inline-flex min-h-11 shrink-0 items-center rounded-full border px-3 text-sm transition-colors hover:bg-muted"
-        >
-          Events and programmes
-        </Link>
-      </nav>
       {exportMutation.isError ? (
         <p
           role="alert"
@@ -369,149 +398,46 @@ export function ReportView({
           pending={pending}
         />
       </div>
-      {register ? (
-        <section
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 px-5 py-4"
-          aria-label="Total names on the list"
-        >
-          <div>
-            <p className="text-sm font-medium">
-              Names already on the list by {reportDate(report.filters.to)}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Includes earlier dates.{' '}
-              {report.filters.stage || report.filters.groupId
-                ? 'Only people matching your filters.'
-                : 'Everyone on the church list.'}
-            </p>
+      <section aria-label="Report totals" className="space-y-4">
+        <h2 className="text-base font-semibold">{selectionLabel}</h2>
+        <dl className="flex flex-wrap gap-x-12 gap-y-5 border-y py-5">
+          {summaryMetrics.map((metric) => (
+            <div key={metric.key} className="min-w-28">
+              <dt className="text-sm text-muted-foreground">
+                {labels[metric.key] ?? metric.label}
+              </dt>
+              <dd
+                className="mt-1 text-3xl font-semibold tabular-nums"
+                title={
+                  metric.value === null
+                    ? 'No registration records linked to this service.'
+                    : undefined
+                }
+              >
+                {formatValue(metric.value, metric)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      {registrationStages &&
+      report.metrics.find((metric) => metric.key === 'registrations')?.value !== null ? (
+        <section aria-label="Registration breakdown" className="space-y-3">
+          <h2 className="text-base font-semibold">Registration breakdown</h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {registrationStages.rows.map((row) => (
+              <div
+                key={row.label}
+                className="flex items-center justify-between gap-3 border-b pb-3 text-sm"
+              >
+                <span className="text-muted-foreground">{row.label}</span>
+                <strong className="text-lg tabular-nums">{row.value}</strong>
+              </div>
+            ))}
           </div>
-          <Link
-            to="."
-            search={(previous) => previous}
-            hash="report-table-population"
-            className="inline-flex min-h-11 items-center gap-4 rounded-md px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <span className="text-3xl tabular-nums">{formatValue(register.value)}</span>
-            <span className="text-sm text-primary">See names →</span>
-          </Link>
         </section>
       ) : null}
-      <section aria-label="People during the selected dates" className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-display text-xl">During {periodLabel}</h2>
-          <p className="text-xs text-muted-foreground">Tap a number to see the names</p>
-        </div>
-        {report.filters.stage === 'first_timer' ? (
-          <p className="text-sm text-muted-foreground">
-            Showing people saved as “First timer”. This is their membership stage, not the date of
-            their first visit.
-          </p>
-        ) : null}
-        {(report.filters.stage || report.filters.groupId) &&
-        report.notes.some((note) => note.includes('Historical coverage is limited')) ? (
-          <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm leading-relaxed">
-            Some older membership stages or group assignments were not saved. This filtered count
-            uses current profile details where past details are missing. To count every name added
-            during these dates, choose “All stages” and “All cells and groups”.
-          </p>
-        ) : null}
-        <div
-          className={`grid gap-3 sm:grid-cols-2 ${report.area === 'overview' ? 'xl:grid-cols-3' : 'xl:grid-cols-4'}`}
-        >
-          {headlineMetrics.map((metric) => (
-            <Link
-              key={metric.key}
-              to="."
-              search={(previous) => previous}
-              hash={`report-table-${metric.tableKey}`}
-              className={`group flex flex-col rounded-xl border p-5 transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${metric.key === 'registrations' ? 'border-primary/20 bg-primary/5' : 'bg-card'}`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <h3 className="text-sm font-medium leading-relaxed">{metric.label}</h3>
-                <ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-              </div>
-              <p className="my-4 font-display text-5xl tabular-nums">
-                {formatValue(metric.value, metric)}
-              </p>
-              {metric.description ? (
-                <p className="mb-4 text-sm leading-relaxed text-muted-foreground">
-                  {metric.description}
-                </p>
-              ) : null}
-              {metric.key === 'registrations' && registrationStages ? (
-                <div className="mb-4 space-y-3" aria-label="Membership stages of these added names">
-                  <p className="text-xs font-medium">
-                    Of these {formatValue(metric.value)} added names:
-                  </p>
-                  <ul
-                    className="grid grid-cols-2 gap-3"
-                    aria-label="Added names by membership stage"
-                  >
-                    {registrationStages.rows.map((row) => (
-                      <li key={row.label}>
-                        <div className="mb-1 flex items-center justify-between gap-2 text-xs">
-                          <span>{row.label}</span>
-                          <strong className="tabular-nums">{row.value}</strong>
-                        </div>
-                        <div className="h-1 rounded-full bg-muted" aria-hidden="true">
-                          <div
-                            className="h-1 rounded-full bg-primary/70"
-                            style={{
-                              width: `${metric.value ? (row.value / metric.value) * 100 : 0}%`,
-                            }}
-                          />
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {registrationStages.description}
-                  </p>
-                </div>
-              ) : null}
-              {report.area === 'overview' && metric.key === 'first' ? (
-                <p className="mb-4 text-xs font-medium text-primary">
-                  Already included in “People marked present”
-                </p>
-              ) : null}
-              <div className="mt-auto border-t pt-3 text-xs text-muted-foreground">
-                {metric.previous === null ? (
-                  'See the people behind this number →'
-                ) : (
-                  <>
-                    Previous period:{' '}
-                    <strong className="font-medium text-foreground">
-                      {formatValue(metric.previous, metric)}
-                    </strong>
-                  </>
-                )}
-              </div>
-            </Link>
-          ))}
-        </div>
-        {report.comparison ? (
-          <p className="text-xs text-muted-foreground">
-            Previous period means {reportDate(report.comparison.from)} to{' '}
-            {reportDate(report.comparison.to)}.
-          </p>
-        ) : null}
-      </section>
-      {report.notes.length > 0 ? (
-        <details className="group rounded-xl border bg-card">
-          <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
-            How we count these people & data limits
-          </summary>
-          <ul className="space-y-2 border-t px-5 py-4 text-sm leading-relaxed text-muted-foreground">
-            {report.notes.map((note) => (
-              <li key={note}>{note}</li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-      <p className="text-xs text-muted-foreground">
-        Updated {report.evaluatedAt.slice(0, 16).replace('T', ' ')} UTC
-      </p>
-      {report.trend.length > 0 && report.area !== 'care' && report.area !== 'quality' ? (
+      {report.trend.length > 0 && report.filters.mode === 'range' && report.area === 'services' ? (
         <section className="rounded-xl border bg-card p-4 sm:p-5">
           <h2 className="mb-4 font-medium">Attendance over the selected period</h2>
           <TrendChart
@@ -556,20 +482,34 @@ export function ReportView({
           ))}
         </div>
       ) : null}
-      <div className="space-y-5">
-        {report.tables.map((table) => (
+      <section className="space-y-3" aria-label="Report records">
+        <div className="flex gap-1 overflow-x-auto border-b" aria-label="Choose a list">
+          {availableTables.map((table) => (
+            <Button
+              key={table.key}
+              type="button"
+              variant="ghost"
+              aria-pressed={selectedTable?.key === table.key}
+              className={`shrink-0 rounded-none border-b-2 ${selectedTable?.key === table.key ? 'border-b-foreground border-x-transparent border-t-transparent font-semibold' : 'border-transparent text-muted-foreground'}`}
+              onClick={() => setDetailKey(table.key)}
+            >
+              {tableLabels[table.key] ?? table.title}
+            </Button>
+          ))}
+        </div>
+        {displayTable ? (
           <DetailTable
-            key={`${table.key}-${JSON.stringify(report.filters)}`}
-            table={table}
+            key={`${displayTable.key}-${JSON.stringify(report.filters)}`}
+            table={displayTable}
             exporting={exportMutation.isPending}
             onExport={
               report.canExport
-                ? (format) => exportMutation.mutate({ format, tableKey: table.key })
+                ? (format) => exportMutation.mutate({ format, tableKey: displayTable.key })
                 : undefined
             }
           />
-        ))}
-      </div>
+        ) : null}
+      </section>
       <details className="rounded-xl border px-4 py-3 text-sm">
         <summary className="cursor-pointer font-medium">More reports and tools</summary>
         <div className="mt-3 grid gap-3 pb-1 sm:grid-cols-2">

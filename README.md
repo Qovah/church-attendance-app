@@ -31,24 +31,21 @@ services and attendance, visitors and integration, cells, pastoral follow-up,
 events and programmes, and data quality. Ministry staffing and finance are outside
 this reporting scope. Existing watchlists and birthday reports remain available.
 
-Reports support preset/custom periods, an equal-length preceding comparison or
-custom comparison dates, relevant cell/stage/service filters, linked detail tables,
-and permission-checked PDF/CSV/XLSX exports. Each detailed list has its own download
-controls, so new registrations, first recorded attendees, and other sections can be
-exported separately. Section downloads include all matching records for the report
-filters, across all pages; the table search only changes the on-screen view. The overview separates the total list (up to the end date) from people added,
-people marked present, and people with their first saved attendance during the period.
-The first-attendance group is included in people marked present. Older profiles
-without registration records use their profile creation dates, clearly labelled
-in the downloaded details; these dates do not claim when a person joined the church.
-The added-names card breaks its own filtered total down into First timers, Visitors,
-Regulars, and Members. Downloaded rows include membership stage; PDF and spreadsheet
-summaries retain this breakdown. Older stage history limitations are disclosed.
-Extra filters and custom comparisons are folded under More filters.
+Reports offer Day, Service, and Date range views, with Day as the default.
+Day reports use one calendar date; Service reports isolate a selected gathering,
+including registrations explicitly linked to it even if entered later. Date ranges
+retain multi-service reporting. Day/service attendance includes marks already
+recorded in open rolls; open rolls never imply absences. Older services without
+linked registration records show an unavailable registration total rather than a
+confirmed zero.
 
-Active participants means distinct people
-present at least once in a closed service. Registrations and attendance are separate
-figures. First recorded attendance is not necessarily a person's first actual visit.
+The screen uses neutral totals, a registration-stage breakdown, and switchable
+lists. Computation explanations, oversized metric cards, and previous-period
+captions are omitted. PDF/CSV/XLSX downloads retain report filters and permissions;
+each detail list can be downloaded separately. Exported registration rows include
+membership stage and date provenance. Profiles without registration records use
+profile creation dates, without guessing their service or first church visit.
+
 Newcomer return windows are configurable from 1 to 52 weeks. Outcomes still within
 the window are pending and excluded from the rate denominator.
 

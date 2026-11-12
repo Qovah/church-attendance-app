@@ -90,6 +90,7 @@ export type ReportingFacts = {
   captures: { serviceId: string; historyComplete: boolean }[]
   options: ChurchReport['options']
   evaluatedAt: string
+  registrationTrackingStartedAt?: string
 }
 const inRange = (date: string, range: { from: string; to: string }) =>
   date.slice(0, 10) >= range.from && date.slice(0, 10) <= range.to
@@ -135,7 +136,8 @@ export function buildChurchReport(
     (!filters.stage || state.membershipStage === filters.stage)
   const knownServices = new Map(facts.services.map((s) => [s.id, s]))
   const serviceMatches = (s: ServiceFact) =>
-    !filters.serviceTypeId || s.typeId === filters.serviceTypeId
+    (filters.mode !== 'service' || s.id === filters.serviceId) &&
+    (!filters.serviceTypeId || s.typeId === filters.serviceTypeId)
   const captureIds = new Set(facts.captures.map((c) => c.serviceId))
   const snapshotByService = new Map<string, SnapshotFact[]>()
   for (const row of facts.snapshots) {
@@ -194,10 +196,14 @@ export function buildChurchReport(
   const analyze = (range: { from: string; to: string }) => {
     const services = facts.services.filter((s) => inRange(s.date, range) && serviceMatches(s))
     const closed = services.filter((s) => s.closed)
-    const rawRows = closed.flatMap((s) =>
-      rowsForService(s).filter((r) =>
-        matches({ primaryCellId: r.cellId, membershipStage: r.membershipStage }),
-      ),
+    const attendanceServices =
+      filters.mode === 'service' || filters.mode === 'day' ? services : closed
+    const rawRows = attendanceServices.flatMap((service) =>
+      rowsForService(service)
+        .filter((row) =>
+          matches({ primaryCellId: row.cellId, membershipStage: row.membershipStage }),
+        )
+        .map((row) => ({ ...row, eligible: service.closed && row.eligible })),
     )
     const deduplicated = new Map<string, SnapshotFact>()
     for (const row of rawRows) {
@@ -240,7 +246,11 @@ export function buildChurchReport(
       if (!firstRegistrations.has(id)) firstRegistrations.set(id, { ...r, memberId: id })
     }
     const registrations = [...firstRegistrations.values()]
-      .filter((r) => inRange(r.registeredAt, range))
+      .filter((r) =>
+        filters.mode === 'service'
+          ? r.serviceId === filters.serviceId
+          : inRange(r.registeredAt, range),
+      )
       .filter((r) => {
         const m = memberById.get(canonical(r.memberId))
         if (!m || !matches(memberState(m, r.registeredAt.slice(0, 10)))) return false
@@ -291,7 +301,9 @@ export function buildChurchReport(
       participants: participants.size,
       registrations: new Set(registrations.map((r) => canonical(r.memberId))).size,
       visits: present.size,
-      average: closed.length ? Math.round((present.size / closed.length) * 10) / 10 : 0,
+      average: attendanceServices.length
+        ? Math.round((present.size / attendanceServices.length) * 10) / 10
+        : 0,
       first: newcomers.length,
       returned: newcomers.filter((n) => n.outcome === 'returned').length,
       pending: newcomers.filter((n) => n.outcome === 'pending').length,
@@ -333,9 +345,15 @@ export function buildChurchReport(
     key,
     label,
     value:
-      key === 'returnRate' && current.counts.first === current.counts.pending
+      key === 'registrations' &&
+      filters.mode === 'service' &&
+      !registrations.length &&
+      (!facts.registrationTrackingStartedAt ||
+        filters.to < facts.registrationTrackingStartedAt.slice(0, 10))
         ? null
-        : (current.counts[key] ?? 0),
+        : key === 'returnRate' && current.counts.first === current.counts.pending
+          ? null
+          : (current.counts[key] ?? 0),
     previous:
       key === 'returnRate' && previous?.counts.first === previous?.counts.pending
         ? null
@@ -482,7 +500,9 @@ export function buildChurchReport(
         metric('participants', 'People marked present during these dates', 'participants'),
         metric(
           'registrations',
-          `Names added ${reportPeriodLabel(filters.from, filters.to)}`,
+          filters.mode === 'service'
+            ? 'New registrations'
+            : `Names added ${reportPeriodLabel(filters.from, filters.to)}`,
           'registrations',
         ),
         metric('first', 'People marked present for the first time in our records', 'newcomers'),
@@ -500,7 +520,9 @@ export function buildChurchReport(
         metric('registered', `Names on the list by ${reportDateLabel(filters.to)}`, 'population'),
         metric(
           'registrations',
-          `Names added ${reportPeriodLabel(filters.from, filters.to)}`,
+          filters.mode === 'service'
+            ? 'New registrations'
+            : `Names added ${reportPeriodLabel(filters.from, filters.to)}`,
           'registrations',
         ),
         metric('noGroup', 'Without a group', 'no-group'),
@@ -578,10 +600,18 @@ export function buildChurchReport(
       metrics = [
         metric('visits', 'Total attendances', 'attendances'),
         metric('participants', 'Unique people', 'participants'),
-        metric('average', 'Average per closed service', 'services'),
+        metric(
+          'average',
+          filters.mode === 'day' || filters.mode === 'service'
+            ? 'Average per service'
+            : 'Average per closed service',
+          'services',
+        ),
         metric(
           'registrations',
-          `Names added ${reportPeriodLabel(filters.from, filters.to)}`,
+          filters.mode === 'service'
+            ? 'New registrations'
+            : `Names added ${reportPeriodLabel(filters.from, filters.to)}`,
           'registrations',
         ),
       ]
