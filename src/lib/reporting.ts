@@ -22,6 +22,8 @@ export const reportTitles: Record<ReportArea, string> = {
 const dateSchema = z.iso.date()
 export const reportFilterSchema = z
   .object({
+    mode: z.enum(['day', 'service', 'range']).optional(),
+    serviceId: z.string().uuid().nullable().optional(),
     from: dateSchema,
     to: dateSchema,
     compareFrom: dateSchema.optional(),
@@ -33,6 +35,10 @@ export const reportFilterSchema = z
     returnWeeks: z.number().int().min(1).max(52).default(4),
   })
   .superRefine((v, ctx) => {
+    if (v.mode === 'day' && v.from !== v.to)
+      ctx.addIssue({ code: 'custom', message: 'Choose one date for a day report.' })
+    if (v.mode === 'service' && !v.serviceId)
+      ctx.addIssue({ code: 'custom', message: 'Choose a service.' })
     if (v.from > v.to || dayDistance(v.from, v.to) > 1095)
       ctx.addIssue({
         code: 'custom',
@@ -78,6 +84,7 @@ export type ChurchReport = {
   tables: ReportTable[]
   notes: string[]
   options: {
+    services?: { id: string; date: string; name: string; closed: boolean; submitted: boolean }[]
     serviceTypes: { id: string; name: string }[]
     groups: { id: string; name: string; isUnassignedBucket?: boolean }[]
   }
@@ -90,7 +97,7 @@ export function shiftDay(date: string, days: number): string {
   return new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10)
 }
 export function comparisonRange(filters: ReportFilters): { from: string; to: string } | null {
-  if (!filters.compare) return null
+  if (!filters.compare || (filters.mode && filters.mode !== 'range')) return null
   if (filters.compareFrom && filters.compareTo)
     return { from: filters.compareFrom, to: filters.compareTo }
   return {

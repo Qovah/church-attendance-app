@@ -352,3 +352,106 @@ assert.ok(
 console.info(
   'Added-name stage breakdown passed: same filtered cohort, totals reconcile, scoped exports retain only the matching breakdown.',
 )
+
+const scopedFacts: Facts = {
+  ...facts,
+  members: [person('scope-a'), person('scope-b')],
+  history: [],
+  snapshots: [],
+  captures: [],
+  services: [service('scope-service-a', '2026-03-08'), service('scope-service-b', '2026-03-08')],
+  visits: [
+    { serviceId: 'scope-service-a', memberId: 'scope-a', date: '2026-03-08', typeId: 't' },
+    { serviceId: 'scope-service-b', memberId: 'scope-b', date: '2026-03-08', typeId: 't' },
+  ],
+  registrations: [
+    { memberId: 'scope-a', serviceId: 'scope-service-a', registeredAt: '2026-03-09T10:00:00Z' },
+    { memberId: 'scope-b', serviceId: 'scope-service-b', registeredAt: '2026-03-08T10:00:00Z' },
+  ],
+}
+const serviceFilters = {
+  ...filters,
+  mode: 'service' as const,
+  serviceId: 'scope-service-a',
+  from: '2026-03-08',
+  to: '2026-03-08',
+}
+const scoped = buildChurchReport(scopedFacts, serviceFilters, 'overview', true)
+assert.equal(scoped.metrics.find((m) => m.key === 'participants')?.value, 1)
+assert.equal(
+  scoped.metrics.find((m) => m.key === 'registrations')?.value,
+  1,
+  'Service registrations include explicit links entered after the service date',
+)
+assert.deepEqual(
+  scoped.tables.find((table) => table.key === 'registrations')?.rows.map((row) => row.id),
+  ['scope-a'],
+)
+assert.equal(scoped.tables.find((table) => table.key === 'services')?.rows.length, 1)
+assert.equal(scoped.comparison, null)
+const day = buildChurchReport(
+  scopedFacts,
+  { ...filters, mode: 'day', from: '2026-03-08', to: '2026-03-08' },
+  'overview',
+  true,
+)
+assert.equal(day.metrics.find((m) => m.key === 'participants')?.value, 2)
+assert.equal(
+  day.metrics.find((m) => m.key === 'registrations')?.value,
+  1,
+  'Day registrations use the registration date, across services',
+)
+assert.equal(day.comparison, null)
+assert.equal(reportFilterSchema.safeParse({ ...filters, mode: 'day' }).success, false)
+assert.equal(reportFilterSchema.safeParse({ ...filters, mode: 'service' }).success, false)
+const missingLinks = buildChurchReport(
+  { ...scopedFacts, registrations: [] },
+  serviceFilters,
+  'overview',
+  true,
+)
+assert.equal(
+  missingLinks.metrics.find((m) => m.key === 'registrations')?.value,
+  null,
+  'An old service without registration links must not claim a confirmed zero',
+)
+const recentEmpty = buildChurchReport(
+  { ...scopedFacts, registrations: [], registrationTrackingStartedAt: '2026-01-01' },
+  serviceFilters,
+  'overview',
+  true,
+)
+assert.equal(recentEmpty.metrics.find((m) => m.key === 'registrations')?.value, 0)
+console.info(
+  'Day/service/range contracts passed: one-service isolation, date versus explicit linkage, comparisons off, and unknown historical service data.',
+)
+
+const liveDay = buildChurchReport(
+  {
+    ...scopedFacts,
+    services: scopedFacts.services.map((service) => ({ ...service, closed: false })),
+  },
+  { ...filters, mode: 'day', from: '2026-03-08', to: '2026-03-08' },
+  'overview',
+  true,
+)
+assert.equal(
+  liveDay.metrics.find((metric) => metric.key === 'participants')?.value,
+  2,
+  'Day totals include marked attendance in open services',
+)
+assert.equal(
+  liveDay.tables.find((table) => table.key === 'services')?.rows[0]?.cells.at(-1),
+  null,
+  'An open service does not imply absence',
+)
+
+const { filtersFromSearch } = await import('../src/components/reports/report-search')
+const defaultView = filtersFromSearch({})
+assert.equal(defaultView.mode, 'day')
+assert.equal(defaultView.from, defaultView.to)
+assert.equal(defaultView.compare, false)
+assert.equal(
+  filtersFromSearch({ mode: 'range', from: '2026-03-01', to: '2026-03-08', compare: true }).compare,
+  false,
+)

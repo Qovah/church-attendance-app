@@ -171,6 +171,53 @@ await assert.rejects(
   ),
 )
 assertions++
+const serviceChoices = z
+  .object({
+    options: z.object({ services: z.array(z.object({ id: z.string(), date: z.string() })) }),
+  })
+  .parse(await call('church-reports', 'fetchChurchReport', { ...filters, area: 'overview' }))
+  .options.services
+const chosenService = serviceChoices[0]
+assert.ok(chosenService)
+const serviceScope = {
+  ...filters,
+  area: 'overview',
+  mode: 'service',
+  serviceId: chosenService.id,
+  from: '2000-01-01',
+  to: '2000-01-01',
+}
+const serviceReport = z
+  .object({
+    filters: z.object({ from: z.string(), to: z.string() }),
+    comparison: z.null(),
+    tables: z.array(z.object({ key: z.string(), rows: z.array(z.unknown()) })),
+  })
+  .parse(await call('church-reports', 'fetchChurchReport', serviceScope))
+assert.equal(serviceReport.filters.from, chosenService.date)
+assert.equal(serviceReport.filters.to, chosenService.date)
+assert.equal(serviceReport.tables.find((table) => table.key === 'services')?.rows.length, 1)
+const serviceCsv = z
+  .object({ filename: z.string() })
+  .parse(
+    await call(
+      'church-reports',
+      'exportChurchReport',
+      { ...serviceScope, format: 'csv', tableKey: 'registrations' },
+      true,
+    ),
+  )
+assert.ok(
+  serviceCsv.filename.includes(chosenService.date),
+  'Service exports use the actual service date',
+)
+await assert.rejects(
+  call('church-reports', 'fetchChurchReport', {
+    ...serviceScope,
+    serviceId: '00000000-0000-4000-8000-000000000000',
+  }),
+)
+assertions += 5
 const denied = await call(
   'church-reports',
   'fetchChurchReport',

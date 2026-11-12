@@ -3,6 +3,8 @@ import { defaultReportFilters, reportAreas, reportFilterSchema } from '@/lib/rep
 
 export const reportSearchSchema = z.object({
   area: z.enum(reportAreas).optional(),
+  mode: z.enum(['day', 'service', 'range']).optional(),
+  serviceId: z.string().uuid().nullable().optional(),
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
   compareFrom: z.iso.date().optional(),
@@ -18,8 +20,16 @@ export type ReportSearch = z.infer<typeof reportSearchSchema>
 
 export function filtersFromSearch(search: ReportSearch) {
   const defaults = defaultReportFilters()
+  const initial =
+    search.from || search.to
+      ? {}
+      : { mode: 'day' as const, from: defaults.to, to: defaults.to, compare: false }
   return reportFilterSchema.parse({
     ...defaults,
+    ...initial,
     ...Object.fromEntries(Object.entries(search).filter(([, v]) => v !== undefined)),
+    compare: false,
+    compareFrom: undefined,
+    compareTo: undefined,
   })
 }
