@@ -397,7 +397,7 @@ function MarkAttendancePage() {
                 </p>
               </div>
 
-              {!closed && !awaitingApproval ? (
+              {data.canApprove && !closed && !awaitingApproval ? (
                 <Button className="h-11" onClick={() => setCloseOpen(true)}>
                   Done
                 </Button>
@@ -627,7 +627,7 @@ function MarkAttendancePage() {
       )}
 
       <CloseDialog
-        open={closeOpen}
+        open={closeOpen && data.canApprove}
         onOpenChange={setCloseOpen}
         presentCount={presentCount}
         canApprove={data.canApprove}
