@@ -27,7 +27,8 @@ import Workbook from 'exceljs/lib/doc/workbook.js'
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '@/db'
 import { groups, importBatches, importRows, members, mergeCandidates } from '@/db/schema'
-import { nameMatchKey, nameSimilarity, parseFullName } from '@/lib/names'
+import { type MatchCandidate, findDuplicatePairs } from '@/lib/duplicate-match'
+import { parseFullName } from '@/lib/names'
 import { parsePhone } from '@/lib/phone'
 
 /** The tab Google Forms writes its responses to. */
@@ -284,80 +285,6 @@ export async function parseMemberSheet(
   }
 }
 
-/** The shape duplicate scoring needs. Both new and existing members fit it. */
-type Candidate = {
-  id: string
-  displayName: string
-  phoneE164: string | null
-  gender: string | null
-  birthMonth: number | null
-  residentialAddress: string | null
-}
-
-/**
- * Score a pair, and say why.
- *
- * Positive evidence adds, contradictions subtract hard: a different gender or
- * a different birth month is the strongest signal available that two similar
- * names are two different people, and this roster has many shared names.
- */
-function scorePair(a: Candidate, b: Candidate): { score: number; reasons: string[] } {
-  let score = 0
-  const reasons: string[] = []
-
-  if (a.phoneE164 && a.phoneE164 === b.phoneE164) {
-    score += 0.45
-    reasons.push('same phone number')
-  }
-
-  const keyA = nameMatchKey(a.displayName)
-  const keyB = nameMatchKey(b.displayName)
-  if (keyA && keyA === keyB) {
-    score += 0.4
-    reasons.push(
-      a.displayName.toLowerCase() === b.displayName.toLowerCase()
-        ? 'identical name'
-        : 'same name parts in a different order',
-    )
-  } else {
-    const similarity = nameSimilarity(a.displayName, b.displayName)
-    if (similarity > 0.86) {
-      score += 0.25 + (0.1 * (similarity - 0.86)) / 0.14
-      reasons.push(`names ${(similarity * 100).toFixed(0)}% similar`)
-    }
-  }
-
-  if (a.gender && b.gender) {
-    if (a.gender === b.gender) {
-      score += 0.05
-    } else {
-      score -= 0.35
-      reasons.push('DIFFERENT gender')
-    }
-  }
-
-  if (a.birthMonth && b.birthMonth) {
-    if (a.birthMonth === b.birthMonth) {
-      score += 0.12
-      reasons.push('same birth month')
-    } else {
-      score -= 0.3
-      reasons.push('DIFFERENT birth month')
-    }
-  }
-
-  if (
-    a.residentialAddress &&
-    b.residentialAddress &&
-    a.residentialAddress.trim().toLowerCase() === b.residentialAddress.trim().toLowerCase()
-  ) {
-    score += 0.08
-    reasons.push('same address')
-  }
-
-  return { score: Math.max(0, Math.min(1, score)), reasons }
-}
-
 /**
  * Find pairs worth a human looking at, between the rows just imported and the
  * whole live roster.
@@ -367,59 +294,22 @@ function scorePair(a: Candidate, b: Candidate): { score: number; reasons: string
  * batch-only comparison is blind to it. At least one side of every pair is
  * newly imported, so re-importing does not re-raise pairs already decided
  * between two older records.
+ *
+ * The blocking and the queueing rule now live in `@/lib/duplicate-match` and
+ * are shared with the rescan on the Duplicates screen, so the two cannot
+ * disagree about what counts as a duplicate.
  */
 function findCandidates(
-  fresh: Candidate[],
-  all: Candidate[],
+  fresh: MatchCandidate[],
+  all: MatchCandidate[],
 ): (typeof mergeCandidates.$inferInsert)[] {
   const freshIds = new Set(fresh.map((f) => f.id))
-  const byPhone = new Map<string, Candidate[]>()
-  const byKey = new Map<string, Candidate[]>()
-  const byBlock = new Map<string, Candidate[]>()
-
-  const push = (map: Map<string, Candidate[]>, key: string, row: Candidate) => {
-    const list = map.get(key)
-    if (list) list.push(row)
-    else map.set(key, [row])
-  }
-
-  for (const row of all) {
-    if (row.phoneE164) push(byPhone, row.phoneE164, row)
-    const key = nameMatchKey(row.displayName)
-    if (key) push(byKey, key, row)
-    for (const token of key.split(' ')) {
-      if (token.length >= 4) push(byBlock, token.slice(0, 4), row)
-    }
-  }
-
-  const pairs = new Map<string, { a: Candidate; b: Candidate }>()
-  const addPair = (a: Candidate, b: Candidate) => {
-    /* Skip pairs where neither side is new: those were judged long ago. */
-    if (!freshIds.has(a.id) && !freshIds.has(b.id)) return
-    const [x, y] = a.id < b.id ? [a, b] : [b, a]
-    pairs.set(`${x.id}:${y.id}`, { a: x, b: y })
-  }
-  const combine = (map: Map<string, Candidate[]>, maxBucket = 60) => {
-    for (const list of map.values()) {
-      if (list.length < 2 || list.length > maxBucket) continue
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++)
-          addPair(list[i] as Candidate, list[j] as Candidate)
-      }
-    }
-  }
-  combine(byPhone)
-  combine(byKey)
-  combine(byBlock)
-
-  const out: (typeof mergeCandidates.$inferInsert)[] = []
-  for (const { a, b } of pairs.values()) {
-    const { score, reasons } = scorePair(a, b)
-    if (score >= 0.45) {
-      out.push({ memberAId: a.id, memberBId: b.id, score: score.toFixed(3), reasons })
-    }
-  }
-  return out
+  return findDuplicatePairs(all, freshIds).map(({ a, b, verdict }) => ({
+    memberAId: a.id,
+    memberBId: b.id,
+    score: verdict.score.toFixed(3),
+    reasons: verdict.reasons,
+  }))
 }
 
 export type ImportOutcome = {
