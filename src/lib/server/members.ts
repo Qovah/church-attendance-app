@@ -27,6 +27,7 @@ import {
   groups,
   members,
   memberRegistrations,
+  mergeCandidates,
   services,
   serviceTypes,
 } from '@/db/schema'
@@ -38,7 +39,13 @@ import {
   followUpFor,
 } from '@/lib/employment'
 import { can } from '@/lib/permission-catalog'
-import { parsePhone } from '@/lib/phone'
+import {
+  SUGGEST_MATCH_THRESHOLD,
+  findDuplicatePairs,
+  scoreRegistrationMatch,
+} from '@/lib/duplicate-match'
+import { nameMatchKey } from '@/lib/names'
+import { formatPhoneForDisplay, parsePhone } from '@/lib/phone'
 import { toCsv } from '@/lib/csv'
 import { MONTH_NAMES } from '@/lib/dates'
 import { recordAudit } from './audit'
@@ -184,6 +191,122 @@ export const downloadMembersCsv = createServerFn({ method: 'POST' })
       base64: buffer.toString('base64'),
       byteLength: buffer.byteLength,
     }
+  })
+
+/**
+ * One existing member who might be the person being registered.
+ *
+ * `phoneDisplay` is redacted exactly like every other contact detail: a viewer
+ * without `members.read.phone` is told only *that* a number matched, never
+ * what it is. Without that, this endpoint would be a phone-number oracle —
+ * type numbers until a row lights up.
+ */
+export type SimilarMember = {
+  id: string
+  displayName: string
+  cellName: string | null
+  membershipStage: string
+  status: string
+  phoneDisplay: string | null
+  samePhone: boolean
+  /** 0..1, for ordering. Not shown as a percentage: it is not a probability. */
+  score: number
+  reasons: string[]
+}
+
+const similarInput = z.object({
+  name: z.string().trim().max(120).default(''),
+  phone: z.string().trim().max(40).nullable().default(null),
+  gender: z.enum(['male', 'female']).nullable().default(null),
+  /** The record being edited, which is never a match for itself. */
+  excludeId: z.string().uuid().nullable().default(null),
+})
+
+/** How many suggestions a registrar is shown. More than this is a roster dump. */
+const MAX_SUGGESTIONS = 5
+
+/**
+ * "Is this person already on the roll?", asked while the form is being filled.
+ *
+ * This exists because the old answer arrived too late to act on: `createMember`
+ * returned a `possibleDuplicateOf` note *after* the record had been written,
+ * on an exact phone match only, so a name typed a second way created a silent
+ * duplicate that surfaced weeks later in the review queue.
+ *
+ * Matching is order-insensitive and tolerant of spelling and of missing middle
+ * names — see `scoreRegistrationMatch`. "Nana Kojo" finds "Kojo Nana", because
+ * reversed pairs are a real and common shape in this dataset.
+ *
+ * It warns; it never blocks. Families share handsets and genuinely distinct
+ * people share names here, so refusing a registration on this evidence would
+ * turn a good hint into a door somebody cannot get through on a Sunday
+ * morning. Creating the member stays the registrar's decision.
+ *
+ * Scored in JS over the whole roster rather than in SQL: it is ~1,000 rows,
+ * the ranking is the same code the importer uses, and expressing
+ * token-order-insensitive matching in SQL would be a second implementation to
+ * keep in step with the first.
+ */
+export const findSimilarMembers = createServerFn({ method: 'GET' })
+  .middleware([requirePermission('members.read')])
+  .validator((data: unknown) => similarInput.parse(data))
+  .handler(async ({ data, context }): Promise<SimilarMember[]> => {
+    const typedName = data.name.trim()
+
+    /*
+     * An unparseable number is simply not matched on, rather than an error:
+     * this runs against a field somebody is still typing, and half a phone
+     * number is the normal state of it, not a mistake to report.
+     */
+    let phoneE164: string | null = null
+    if (data.phone) {
+      const parsed = parsePhone(data.phone)
+      if (parsed.ok) phoneE164 = parsed.e164
+    }
+
+    /* Nothing to go on yet. A single short token matches half the roster. */
+    if (nameMatchKey(typedName).split(' ').filter(Boolean).length === 0 && !phoneE164) {
+      return []
+    }
+
+    const canSeeContacts = can(context.permissions, 'members.read.phone')
+
+    const rows = await db
+      .select({
+        id: members.id,
+        displayName: members.displayName,
+        phoneE164: members.phoneE164,
+        gender: members.gender,
+        birthMonth: members.birthMonth,
+        residentialAddress: members.residentialAddress,
+        membershipStage: members.membershipStage,
+        status: members.status,
+        cellName: groups.name,
+      })
+      .from(members)
+      .leftJoin(groups, eq(groups.id, members.primaryCellId))
+      .where(notMerged)
+
+    const typed = { displayName: typedName, phoneE164, gender: data.gender }
+
+    return rows
+      .filter((row) => row.id !== data.excludeId)
+      .map((row) => ({ row, ...scoreRegistrationMatch(typed, row) }))
+      .filter((m) => m.score >= SUGGEST_MATCH_THRESHOLD)
+      .toSorted((a, b) => b.score - a.score || a.row.displayName.localeCompare(b.row.displayName))
+      .slice(0, MAX_SUGGESTIONS)
+      .map(({ row, score, reasons }) => ({
+        id: row.id,
+        displayName: row.displayName,
+        cellName: row.cellName,
+        membershipStage: row.membershipStage,
+        status: row.status,
+        /* Redacted here, not in the component. See the module comment. */
+        phoneDisplay: canSeeContacts && row.phoneE164 ? formatPhoneForDisplay(row.phoneE164) : null,
+        samePhone: phoneE164 !== null && row.phoneE164 === phoneE164,
+        score,
+        reasons,
+      }))
   })
 
 const assignCellInput = z.object({
@@ -704,6 +827,46 @@ export const fetchRegistrationServices = createServerFn({ method: 'GET' })
     }))
   })
 
+/**
+ * Compare one member against the roster and queue anything worth reviewing.
+ *
+ * Only pairs involving `memberId` are considered, so registering somebody
+ * never re-raises a pair between two older records that was decided long ago.
+ * `onConflictDoNothing` against the unique (a, b) index means a pair already
+ * merged, or already marked "different people", stays decided.
+ */
+async function queueDuplicatesFor(memberId: string): Promise<number> {
+  const roster = await db
+    .select({
+      id: members.id,
+      displayName: members.displayName,
+      phoneE164: members.phoneE164,
+      gender: members.gender,
+      birthMonth: members.birthMonth,
+      residentialAddress: members.residentialAddress,
+    })
+    .from(members)
+    .where(notMerged)
+
+  const pairs = findDuplicatePairs(roster, new Set([memberId]))
+  if (pairs.length === 0) return 0
+
+  const inserted = await db
+    .insert(mergeCandidates)
+    .values(
+      pairs.slice(0, 20).map(({ a, b, verdict }) => ({
+        memberAId: a.id,
+        memberBId: b.id,
+        score: verdict.score.toFixed(3),
+        reasons: verdict.reasons,
+      })),
+    )
+    .onConflictDoNothing()
+    .returning({ id: mergeCandidates.id })
+
+  return inserted.length
+}
+
 export const createMember = createServerFn({ method: 'POST' })
   .middleware([requirePermission('members.create')])
   .validator((data: unknown) => createMemberInput.parse(data))
@@ -807,6 +970,26 @@ export const createMember = createServerFn({ method: 'POST' })
     if (!created) throw new Error('Could not save that member.')
 
     const appliedMinistries = await setMinistries(created.id, data.ministryIds)
+
+    /*
+     * Put any look-alike into the duplicate review queue.
+     *
+     * Until now this only ever happened during a spreadsheet import, so
+     * somebody registered twice at the desk — which is how duplicates actually
+     * get made here — was never compared against anybody and never surfaced
+     * for review. The registrar already saw a live warning while typing, but
+     * they can have good reason to continue, and the pair still deserves a
+     * second look later by someone who knows both people.
+     *
+     * Best-effort on purpose: a failure here must never cost somebody their
+     * registration on a Sunday morning. The queue is a convenience, the member
+     * record is the point, and `rescanDuplicates` will find the pair anyway.
+     */
+    try {
+      await queueDuplicatesFor(created.id)
+    } catch (error) {
+      console.error('Could not queue duplicate candidates for the new member', error)
+    }
 
     await recordAudit({
       actorUserId: context.user.id,

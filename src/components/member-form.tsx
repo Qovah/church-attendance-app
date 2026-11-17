@@ -6,10 +6,14 @@
  * record as far as this form is concerned, and the "birthdays still to
  * collect" worklist is where the missing days get filled in.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { ExternalLink, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { similarMembersQueryOptions } from '@/lib/queries/members'
 import {
   EDUCATION_LEVELS,
   EDUCATION_LEVEL_LABELS,
@@ -124,6 +128,7 @@ export function MemberForm({
   ministries,
   registrationServices,
   allowMarkPresent = false,
+  existingMemberId = null,
   canSeeContacts,
   canSeeAddress,
   submitLabel,
@@ -135,6 +140,11 @@ export function MemberForm({
   cells: { id: string; name: string }[]
   ministries: { id: string; name: string }[]
   allowMarkPresent?: boolean
+  /**
+   * The record being edited, so it is not offered as a match for itself.
+   * Null when registering somebody new.
+   */
+  existingMemberId?: string | null
   registrationServices?: { id: string; date: string; typeName: string; canMarkPresent?: boolean }[]
   canSeeContacts: boolean
   canSeeAddress: boolean
@@ -192,6 +202,13 @@ export function MemberForm({
           placeholder="As they write it themselves"
         />
       </Field>
+
+      <PossibleMatches
+        name={values.displayName}
+        phone={canSeeContacts ? values.phone : null}
+        gender={values.gender}
+        excludeId={existingMemberId}
+      />
 
       {registrationServices ? (
         <Field
@@ -589,6 +606,121 @@ export function MemberForm({
         </Button>
       </div>
     </form>
+  )
+}
+
+/**
+ * "This person may already be on the roll."
+ *
+ * Shown while the name is being typed, because the only moment this warning is
+ * worth anything is before the record exists. Three deliberate restraints:
+ *
+ *  - **It never blocks.** Families share handsets and distinct people share
+ *    names on this roster, so the registrar decides — the panel is evidence,
+ *    not a gate. Nothing here disables the submit button.
+ *  - **It opens matches in a new tab.** Checking a suspected match must not
+ *    throw away a half-filled form, which is what navigating in place would
+ *    do on a phone.
+ *  - **It stays quiet until it has something to say.** No spinner, no "no
+ *    matches found" — a registrar entering a genuinely new person should see
+ *    nothing at all, so that when something does appear it is read.
+ */
+function PossibleMatches({
+  name,
+  phone,
+  gender,
+  excludeId,
+}: {
+  name: string
+  phone: string | null
+  gender: 'male' | 'female' | null
+  excludeId: string | null
+}) {
+  /*
+   * Debounced: each call scans the whole roster, and a request per keystroke
+   * for a name nobody has finished spelling is wasted work on a phone with one
+   * bar of signal.
+   */
+  const [debounced, setDebounced] = useState({ name: '', phone: null as string | null })
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced({ name, phone }), 350)
+    return () => clearTimeout(id)
+  }, [name, phone])
+
+  const trimmed = debounced.name.trim()
+  const { data } = useQuery({
+    ...similarMembersQueryOptions({
+      name: trimmed,
+      phone: debounced.phone,
+      gender,
+      excludeId,
+    }),
+    /*
+     * Two characters is the floor for a name, matching every other search in
+     * the app; a phone number on its own is enough by itself.
+     */
+    enabled: trimmed.length >= 2 || Boolean(debounced.phone && debounced.phone.length >= 9),
+  })
+
+  if (!data || data.length === 0) return null
+
+  return (
+    <output
+      className="block rounded-xl border border-accent/40 bg-accent/5 p-4"
+      data-possible-matches
+    >
+      <p className="flex items-start gap-2 text-sm font-medium">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-accent" />
+        <span>
+          {data.length === 1
+            ? 'Someone on the roll looks like this person'
+            : `${data.length} people on the roll look like this person`}
+        </span>
+      </p>
+
+      <ul className="mt-3 space-y-2">
+        {data.map((match) => (
+          <li key={match.id}>
+            <Link
+              to="/members/$memberId"
+              params={{ memberId: match.id }}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-start gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm hover:bg-accent/10"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{match.displayName}</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {[
+                    match.cellName ?? 'No cell',
+                    STAGES.find((s) => s.value === match.membershipStage)?.label,
+                    /*
+                     * The number, where the viewer may see it. "Same number"
+                     * is still said when they may not, because that is the
+                     * strongest signal on offer and withholding the digits is
+                     * not a reason to withhold the fact.
+                     */
+                    match.phoneDisplay ?? (match.samePhone ? 'same number' : null),
+                    match.status === 'active' ? null : match.status,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                <span className="mt-1 block text-xs text-muted-foreground/80">
+                  {match.reasons.join(', ')}
+                </span>
+              </span>
+              <ExternalLink className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+
+      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+        Opens in a new tab, so nothing typed here is lost. If none of them is the same person, carry
+        on — two people really can share a name.
+      </p>
+    </output>
   )
 }
 

@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '@/db'
 import { attendance, members, mergeCandidates, services } from '@/db/schema'
+import { findDuplicatePairs } from '@/lib/duplicate-match'
 import { recordAudit } from './audit'
 import { type FieldChoices, applyDistinct, applyMerge } from './merge'
 import { requirePermission } from './middleware'
@@ -75,6 +76,85 @@ export const fetchDuplicates = createServerFn({ method: 'GET' })
       .filter((c): c is NonNullable<typeof c> => c !== null)
 
     return { candidates, remaining: candidates.length }
+  })
+
+/**
+ * Re-examine the whole roster for duplicates nobody has judged yet.
+ *
+ * This closes two gaps, and the second is the bigger one.
+ *
+ * 1. **Detection only ever ran during a spreadsheet import.** A duplicate
+ *    created any other way — someone registered twice at the desk on a Sunday,
+ *    which is the common case — was never compared against anybody and so
+ *    never appeared in this queue at all. There was no way to ask the question
+ *    again short of re-importing a sheet.
+ * 2. **The old queueing bar missed misspellings.** A pair whose names are the
+ *    same name spelt two ways scores about 0.42, under the old flat 0.45 cut,
+ *    so it was computed and then discarded. See `evaluateMemberPair`.
+ *
+ * Decided pairs never come back. The unique index on (member_a_id,
+ * member_b_id) plus `onConflictDoNothing` means a pair already merged or
+ * already marked "different people" is left exactly as it was — so this is
+ * safe to run as often as anybody likes, and marking two people as distinct is
+ * permanent rather than something a rescan undoes.
+ */
+export const rescanDuplicates = createServerFn({ method: 'POST' })
+  .middleware([requirePermission('duplicates.resolve')])
+  .handler(async ({ context }) => {
+    const roster = await db
+      .select({
+        id: members.id,
+        displayName: members.displayName,
+        phoneE164: members.phoneE164,
+        gender: members.gender,
+        birthMonth: members.birthMonth,
+        residentialAddress: members.residentialAddress,
+      })
+      .from(members)
+      .where(isNull(members.mergedIntoId))
+
+    const pairs = findDuplicatePairs(roster)
+
+    /*
+     * Capped. The insert is cheap but a queue of thousands is not a worklist,
+     * and a roster that produces one has a data problem this screen cannot
+     * fix. Worst-first, so the cap keeps the pairs most likely to be real.
+     */
+    const rows = pairs.slice(0, 500).map(({ a, b, verdict }) => ({
+      memberAId: a.id,
+      memberBId: b.id,
+      score: verdict.score.toFixed(3),
+      reasons: verdict.reasons,
+    }))
+
+    const inserted =
+      rows.length === 0
+        ? []
+        : await db
+            .insert(mergeCandidates)
+            .values(rows)
+            .onConflictDoNothing()
+            .returning({ id: mergeCandidates.id })
+
+    await recordAudit({
+      actorUserId: context.user.id,
+      action: 'duplicate.rescanned',
+      entityType: 'merge_candidate',
+      entityId: 'rescan',
+      after: {
+        rosterSize: roster.length,
+        pairsFound: pairs.length,
+        newCandidates: inserted.length,
+      },
+    })
+
+    return {
+      ok: true as const,
+      rosterSize: roster.length,
+      pairsFound: pairs.length,
+      /** Pairs that were not already in the queue or already decided. */
+      added: inserted.length,
+    }
   })
 
 const decideInput = z.object({
