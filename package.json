@@ -44,7 +44,8 @@
     "check:reporting-capture": "tsx scripts/check-reporting-capture.ts",
     "check:church-reports": "tsx scripts/check-church-reports.ts",
     "check:reporting-access": "tsx scripts/check-reporting-access.ts",
-    "check:manual-automations": "tsx scripts/check-manual-automations.ts"
+    "check:manual-automations": "tsx scripts/check-manual-automations.ts",
+    "check:duplicate-match": "tsx scripts/check-duplicate-match.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.0",

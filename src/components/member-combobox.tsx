@@ -150,17 +150,26 @@ export function MemberCombobox({
   }
 
   return (
-    <div className="space-y-2">
+    /* `min-w-0` so the picker shrinks with its container rather than widening
+       it — the dialogs it lives in are grids, where the default is the latter. */
+    <div className="min-w-0 space-y-2">
       {/*
        * The current answer, stated in words rather than implied by a
        * highlighted row somewhere in a scrolling list.
        */}
-      <div className="flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
-        <span className="min-w-0 flex-1 truncate">
+      <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+        <span className="flex min-w-0 flex-1 items-baseline">
           {selected ? (
             <>
-              <span className="font-medium">{selected.name}</span>
-              <span className="text-muted-foreground">
+              {/*
+               * The NAME is what truncates, and the detail after it does not.
+               * Ghanaian names here run to four and five parts, and letting the
+               * whole line truncate as one unit cut off the cell — which is the
+               * very field that tells two people of the same name apart, and so
+               * the last thing that should disappear.
+               */}
+              <span className="truncate font-medium">{selected.name}</span>
+              <span className="shrink-0 whitespace-nowrap text-muted-foreground">
                 {/*
                  * The number comes before the cell on the confirmed selection:
                  * this line is the last thing read before granting access, and
@@ -171,7 +180,7 @@ export function MemberCombobox({
               </span>
             </>
           ) : (
-            <span className="text-muted-foreground">{emptyLabel}</span>
+            <span className="truncate text-muted-foreground">{emptyLabel}</span>
           )}
         </span>
         {selected ? (

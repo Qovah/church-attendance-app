@@ -72,6 +72,7 @@ export const AUDIT_ACTIONS = [
 
   'duplicate.merged',
   'duplicate.kept_separate',
+  'duplicate.rescanned',
   'member.deleted',
 
   'group.created',
@@ -160,6 +161,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'duplicate.merged': 'Duplicate records merged',
   'member.deleted': 'Member permanently deleted',
   'duplicate.kept_separate': 'Duplicates kept separate',
+  'duplicate.rescanned': 'Roll checked for duplicates',
 
   'group.created': 'Group created',
   'group.updated': 'Group edited',

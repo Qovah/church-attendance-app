@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Check, PartyPopper, Pencil, Trash2, TriangleAlert, Users2 } from 'lucide-react'
+import { Check, PartyPopper, Pencil, RefreshCw, Trash2, Users2 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { MemberDeleteDialog } from '@/components/member-delete-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -16,11 +17,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { sessionQueryOptions } from '@/lib/queries/session'
 import { duplicatesQueryOptions } from '@/lib/queries/duplicates'
-import {
-  decideDuplicate,
-  deleteMemberPermanently,
-  fetchDeletionImpact,
-} from '@/lib/server/duplicates'
+import { decideDuplicate, deleteMemberPermanently, rescanDuplicates } from '@/lib/server/duplicates'
 import { formatPhoneForDisplay } from '@/lib/phone'
 
 export const Route = createFileRoute('/_app/duplicates')({
@@ -114,6 +111,34 @@ function DuplicatesPage() {
     onError: (error: Error) => toast.error(error.message),
   })
 
+  /**
+   * Re-examine the whole roster on demand.
+   *
+   * Needed because detection used to run only during a spreadsheet import, so
+   * a duplicate made at the registration desk never reached this queue, and
+   * because the old bar discarded pairs whose only evidence was a misspelt
+   * name. Pairs already decided are never re-raised.
+   */
+  const rescan = useMutation({
+    mutationFn: () => rescanDuplicates(),
+    onSuccess: async (result) => {
+      toast.success(
+        result.added > 0
+          ? `${result.added} new ${result.added === 1 ? 'pair' : 'pairs'} to review`
+          : 'Nothing new found',
+        {
+          description:
+            result.added > 0
+              ? `Checked all ${result.rosterSize.toLocaleString()} people on the roll.`
+              : `Checked all ${result.rosterSize.toLocaleString()} people. Anything already decided stays decided.`,
+        },
+      )
+      await queryClient.invalidateQueries({ queryKey: ['duplicates'] })
+      setIndex(0)
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
   const candidates = data.candidates
   const current = candidates[Math.min(index, candidates.length - 1)]
 
@@ -123,9 +148,19 @@ function DuplicatesPage() {
         <PartyPopper className="mx-auto size-10 text-accent" />
         <h1 className="mt-5 font-display text-3xl font-light">No duplicates left to review</h1>
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-          Every suspected pair has been decided. New ones will appear here if an import or a
-          registration creates another possible match.
+          Every suspected pair has been decided. New ones appear here when an import or a
+          registration creates another possible match — or you can check the whole roll again now,
+          which also looks for names that were simply spelt two different ways.
         </p>
+        <Button
+          variant="outline"
+          className="mt-5"
+          disabled={rescan.isPending}
+          onClick={() => rescan.mutate()}
+        >
+          <RefreshCw className={`size-4 ${rescan.isPending ? 'animate-spin' : ''}`} />
+          {rescan.isPending ? 'Checking the roll…' : 'Check for duplicates again'}
+        </Button>
       </div>
     )
   }
@@ -148,9 +183,20 @@ function DuplicatesPage() {
           </p>
           <h1 className="mt-2 font-display text-4xl font-light">Are these the same person?</h1>
         </div>
-        <p className="text-sm text-muted-foreground tabular-nums">
-          {candidates.length} left to review
-        </p>
+        <div className="flex items-center gap-3">
+          <p className="text-sm text-muted-foreground tabular-nums">
+            {candidates.length} left to review
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={rescan.isPending}
+            onClick={() => rescan.mutate()}
+          >
+            <RefreshCw className={`size-4 ${rescan.isPending ? 'animate-spin' : ''}`} />
+            {rescan.isPending ? 'Checking…' : 'Check again'}
+          </Button>
+        </div>
       </header>
 
       <div className="mt-6 flex flex-wrap items-center gap-2">
@@ -201,7 +247,9 @@ function DuplicatesPage() {
           <Users2 className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
           <p className="text-sm leading-relaxed text-muted-foreground">
             Families often share one phone, so a shared number alone does{' '}
-            <span className="font-medium text-foreground">not</span> mean one person.
+            <span className="font-medium text-foreground">not</span> mean one person.{' '}
+            <span className="font-medium text-foreground">Not the same person</span> settles this
+            pair for good — it will not come back the next time the roll is checked.
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
@@ -211,7 +259,7 @@ function DuplicatesPage() {
             onClick={() => decide.mutate({ candidateId: current.id, decision: 'distinct' })}
             className="h-11"
           >
-            Different people
+            Not the same person
           </Button>
           <Button
             variant="ghost"
@@ -242,7 +290,7 @@ function DuplicatesPage() {
       ) : null}
 
       {deleting ? (
-        <DeleteDialog
+        <MemberDeleteDialog
           memberId={deleting}
           name={deleting === a.id ? a.displayName : b.displayName}
           pending={destroy.isPending}
@@ -511,104 +559,6 @@ function ReviewDialog({
             }
           >
             {pending ? 'Merging…' : 'Save and merge'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-/**
- * Permanent deletion, with the cascade shown before it happens.
- *
- * The impact is fetched rather than assumed, because the number that matters
- * — how many closed rolls this person is counted in — is not visible on the
- * card. Deleting somebody who was marked present at eleven services quietly
- * changes eleven published figures, and that has to be read before it is
- * done, not discovered afterwards.
- */
-function DeleteDialog({
-  memberId,
-  name,
-  pending,
-  onCancel,
-  onConfirm,
-}: {
-  memberId: string
-  name: string
-  pending: boolean
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  const { data: impact, isPending } = useQuery({
-    queryKey: ['deletion-impact', memberId],
-    queryFn: () => fetchDeletionImpact({ data: { memberId } }),
-  })
-
-  const [typed, setTyped] = useState('')
-  const confirmed = typed.trim().toLowerCase() === 'delete'
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Delete {name} permanently?</DialogTitle>
-          <DialogDescription>
-            This removes the record from the database. It is not a merge and not reversible from
-            inside the app.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-3 py-2">
-          {isPending ? (
-            <p className="text-sm text-muted-foreground">Checking what this would affect…</p>
-          ) : impact && impact.attendanceRows > 0 ? (
-            <p className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
-              <span>
-                Their <strong>{impact.attendanceRows}</strong> attendance{' '}
-                {impact.attendanceRows === 1 ? 'record goes' : 'records go'} too
-                {impact.closedRolls > 0 ? (
-                  <>
-                    , including <strong>{impact.closedRolls}</strong> closed{' '}
-                    {impact.closedRolls === 1 ? 'roll' : 'rolls'} whose published figures will drop
-                    by one
-                  </>
-                ) : null}
-                . If you want to keep that history, merge instead.
-              </span>
-            </p>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              They have no attendance history, so nothing else is affected.
-            </p>
-          )}
-
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            The full record is written to the activity log first, so the details can be re-entered
-            by hand. The attendance history cannot be.
-          </p>
-
-          <div className="space-y-1.5 pt-1">
-            <Label htmlFor="confirm-delete">
-              Type <span className="font-mono">delete</span> to confirm
-            </Label>
-            <Input
-              id="confirm-delete"
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              className="h-11"
-              autoComplete="off"
-            />
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button variant="destructive" disabled={pending || !confirmed} onClick={onConfirm}>
-            {pending ? 'Deleting…' : 'Delete permanently'}
           </Button>
         </DialogFooter>
       </DialogContent>

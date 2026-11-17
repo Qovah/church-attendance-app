@@ -1,10 +1,11 @@
 import { BackLink } from '@/components/back-link'
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
-import { Link, createFileRoute, notFound } from '@tanstack/react-router'
-import { ChevronLeft, KeyRound, Pencil, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { Link, createFileRoute, notFound, useNavigate } from '@tanstack/react-router'
+import { ChevronLeft, KeyRound, Pencil, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { type MemberFormValues, MemberForm } from '@/components/member-form'
+import { MemberDeleteDialog } from '@/components/member-delete-dialog'
 import { RouteNotFound } from '@/components/route-states'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -29,6 +30,7 @@ import {
 import { memberHistoryQueryOptions } from '@/lib/queries/reports'
 import { sessionQueryOptions } from '@/lib/queries/session'
 import { deliverySettingQueryOptions } from '@/lib/queries/users'
+import { deleteMemberPermanently } from '@/lib/server/duplicates'
 import { updateMember } from '@/lib/server/members'
 import { grantMemberAccess } from '@/lib/server/users'
 
@@ -142,6 +144,7 @@ function MemberDetailPage() {
           ) : null}
           <MemberForm
             initial={initial}
+            existingMemberId={memberId}
             registrationServices={registrationServices.data}
             cells={list.cells}
             ministries={list.ministries}
@@ -209,6 +212,7 @@ function MemberDetailPage() {
             hasEmail={member.email !== null}
           />
           <AttendanceHistory memberId={memberId} />
+          <DangerZone memberId={memberId} name={member.displayName} />
         </>
       ) : null}
     </div>
@@ -452,6 +456,96 @@ function AppAccess({
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      ) : null}
+    </section>
+  )
+}
+
+/**
+ * Deleting a member, from the member's own record.
+ *
+ * Until now the only way to remove somebody was through the duplicate review
+ * queue, which meant a junk record that never had a twin — a test entry, a
+ * mis-scanned form, somebody entered at the wrong church — could not be got
+ * rid of at all.
+ *
+ * Three things keep it survivable, and all three already existed; this is the
+ * missing route to them (DECISIONS.md §6):
+ *
+ *  - `members.delete`, which no seeded role except Administrator has. The
+ *    check here only decides whether to draw the section; `deleteMemberPermanently`
+ *    re-checks it, because every server function is a publicly POST-able
+ *    endpoint and a route guard is UX (CLAUDE.md §2).
+ *  - The complete row is written to the audit log before the delete.
+ *  - The dialog shows what cascades — attendance rows, and how many of them
+ *    sit inside closed rolls whose published figures will change.
+ *
+ * It sits at the bottom, after the record and the history, because deleting
+ * should be the thing you scroll to rather than the thing you reach for.
+ */
+function DangerZone({ memberId, name }: { memberId: string; name: string }) {
+  const { data: session } = useSuspenseQuery(sessionQueryOptions)
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
+
+  const destroy = useMutation({
+    mutationFn: () => deleteMemberPermanently({ data: { memberId } }),
+    onSuccess: async (result) => {
+      toast.success(`${name} deleted`, {
+        description:
+          result.attendanceRowsRemoved > 0
+            ? `${result.attendanceRowsRemoved} attendance ${result.attendanceRowsRemoved === 1 ? 'record went' : 'records went'} with it. The deleted details are in the activity log.`
+            : 'The deleted details are in the activity log.',
+      })
+      setConfirming(false)
+      /*
+       * Everything that counted this person is now wrong until it refetches:
+       * the roster, the duplicate queue, the dashboard's roster health, and
+       * every report. Navigating away first would leave the list showing a
+       * row that 404s when tapped.
+       */
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['members'] }),
+        queryClient.invalidateQueries({ queryKey: ['duplicates'] }),
+        queryClient.invalidateQueries({ queryKey: ['roster-health'] }),
+        queryClient.invalidateQueries({
+          predicate: (query) => String(query.queryKey[0]).includes('report'),
+        }),
+      ])
+      await navigate({ to: '/members' })
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  if (!session.permissions.includes('members.delete')) return null
+
+  return (
+    <section className="mt-10">
+      <h2 className="font-display text-2xl font-light">Delete</h2>
+      <div className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3.5">
+        <p className="text-sm text-muted-foreground">
+          Removes {name} from the database for good, along with their attendance history. If this is
+          the same person as another record, use{' '}
+          <Link to="/duplicates" className="underline underline-offset-4">
+            Duplicates
+          </Link>{' '}
+          to merge them instead — that keeps both records&rsquo; history.
+        </p>
+        <Button className="mt-3" variant="destructive" onClick={() => setConfirming(true)}>
+          <Trash2 className="size-4" />
+          Delete member
+        </Button>
+      </div>
+
+      {confirming ? (
+        <MemberDeleteDialog
+          memberId={memberId}
+          name={name}
+          pending={destroy.isPending}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => destroy.mutate()}
+        />
       ) : null}
     </section>
   )

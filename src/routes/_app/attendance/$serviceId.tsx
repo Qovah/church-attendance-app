@@ -86,6 +86,36 @@ function MarkAttendancePage() {
   const [approveOpen, setApproveOpen] = useState(false)
 
   /**
+   * Whether the header is folded down to just the search box.
+   *
+   * On a phone with the keyboard up there is about 350px of visible page. The
+   * full header — back link, service name and date, the register/count/close
+   * row, search, the status chips and the cell chips — is most of that, so
+   * searching for somebody showed the keyboard, the filters, and none of the
+   * people. Which is the one thing the screen is for.
+   *
+   * So while the search box has focus (or has something in it) everything
+   * above it folds away on small screens. Desktop is untouched: there is no
+   * keyboard eating the viewport there, and collapsing on focus would just be
+   * a jolt.
+   */
+  const [searchFocused, setSearchFocused] = useState(false)
+  const condensed = searchFocused || query.trim().length > 0
+
+  /*
+   * Unfolding is delayed, and that delay is doing real work.
+   *
+   * Blur fires on pointer-down. Expanding the header right then moves the list
+   * down between the finger landing and the tap completing, so the tap marks
+   * the person *above* the one aimed at — a wrong attendance record, entered
+   * silently. Waiting lets the click land against the layout it was aimed at.
+   * A non-empty query keeps it folded anyway, so this only covers the case of
+   * blurring an empty box.
+   */
+  const unfoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => void (unfoldTimer.current && clearTimeout(unfoldTimer.current)), [])
+
+  /**
    * Taps not yet acknowledged by the server, kept apart from server state so
    * a refetch mid-burst cannot resurrect a row the user just toggled.
    */
@@ -257,7 +287,9 @@ function MarkAttendancePage() {
     observer.observe(header)
     observer.observe(scroller)
     return () => observer.disconnect()
-  }, [getScrollElement, visible.length, closed, awaitingApproval])
+    /* `condensed` changes the header's height, which is the virtualizer's
+       scroll margin — remeasure or the list sits under or below the header. */
+  }, [getScrollElement, visible.length, closed, awaitingApproval, condensed])
 
   const resetListScroll = useCallback(() => {
     const scroller = getScrollElement()
@@ -360,130 +392,137 @@ function MarkAttendancePage() {
         className="sticky -top-6 z-30 -mx-5 border-b bg-background px-5 pt-1 pb-4 sm:-mx-8 sm:px-8 lg:-top-10 lg:-mx-12 lg:px-12"
       >
         <div>
-          <Button asChild variant="ghost" size="sm" className="-ml-2">
-            <BackLink to="/attendance">
-              <ChevronLeft className="size-4" />
-              Back
-            </BackLink>
-          </Button>
+          {/*
+           * Everything from here to the search box folds away on a phone while
+           * the search box is in use — `hidden sm:block` only when condensed,
+           * so a desktop user never sees the header move.
+           */}
+          <div className={condensed ? 'hidden sm:block' : undefined}>
+            <Button asChild variant="ghost" size="sm" className="-ml-2">
+              <BackLink to="/attendance">
+                <ChevronLeft className="size-4" />
+                Back
+              </BackLink>
+            </Button>
 
-          <div className="mt-2 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-            <div className="min-w-0">
-              <h1 className="font-display text-2xl font-light leading-tight">
-                {data.service.typeName}
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                {formatServiceDate(data.service.date)}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-end gap-4">
-              {session.permissions.includes('members.create') ? (
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/members/new" search={{ serviceId }}>
-                    Register person
-                  </Link>
-                </Button>
-              ) : null}
-              <div className="text-right">
-                <p className="font-display text-3xl font-light leading-none tabular-nums">
-                  {presentCount}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  present
-                  {inFlight > 0 ? (
-                    <Loader2 className="ml-1.5 inline size-3 animate-spin align-[-1px]" />
-                  ) : null}
+            <div className="mt-2 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+              <div className="min-w-0">
+                <h1 className="font-display text-2xl font-light leading-tight">
+                  {data.service.typeName}
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {formatServiceDate(data.service.date)}
                 </p>
               </div>
 
-              {data.canApprove && !closed && !awaitingApproval ? (
-                <Button className="h-11" onClick={() => setCloseOpen(true)}>
-                  Done
-                </Button>
-              ) : null}
-            </div>
-          </div>
+              <div className="flex flex-wrap items-end gap-4">
+                {session.permissions.includes('members.create') ? (
+                  <Button asChild variant="outline" size="sm">
+                    <Link to="/members/new" search={{ serviceId }}>
+                      Register person
+                    </Link>
+                  </Button>
+                ) : null}
+                <div className="text-right">
+                  <p className="font-display text-3xl font-light leading-none tabular-nums">
+                    {presentCount}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    present
+                    {inFlight > 0 ? (
+                      <Loader2 className="ml-1.5 inline size-3 animate-spin align-[-1px]" />
+                    ) : null}
+                  </p>
+                </div>
 
-          {awaitingApproval ? (
-            <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5">
-              <div className="flex items-start gap-3">
-                <Clock className="mt-0.5 size-4 shrink-0 text-primary" />
-                <p className="min-w-0 flex-1 text-sm">
-                  Waiting for approval
-                  {data.service.closureRequestedByName
-                    ? `, sent by ${data.service.closureRequestedByName}`
-                    : ''}
-                  . Marking is locked so the approver sees exactly these numbers
-                  {data.service.closureRequestedHeadcount !== null
-                    ? `, with ${data.service.closureRequestedHeadcount} counted at the door`
-                    : ''}
-                  .
-                </p>
+                {data.canApprove && !closed && !awaitingApproval ? (
+                  <Button className="h-11" onClick={() => setCloseOpen(true)}>
+                    Done
+                  </Button>
+                ) : null}
               </div>
+            </div>
 
-              <div className="mt-3 flex flex-wrap gap-2">
-                {/*
-                 * An approver who did not submit it can sign off right here.
-                 * Approving your own submission is refused by the server — one
-                 * person pressing two buttons is not a second pair of eyes —
-                 * so they get the in-person dialog instead, same as everyone.
-                 */}
-                {data.canApprove && !submittedByMe ? (
+            {awaitingApproval ? (
+              <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5">
+                <div className="flex items-start gap-3">
+                  <Clock className="mt-0.5 size-4 shrink-0 text-primary" />
+                  <p className="min-w-0 flex-1 text-sm">
+                    Waiting for approval
+                    {data.service.closureRequestedByName
+                      ? `, sent by ${data.service.closureRequestedByName}`
+                      : ''}
+                    . Marking is locked so the approver sees exactly these numbers
+                    {data.service.closureRequestedHeadcount !== null
+                      ? `, with ${data.service.closureRequestedHeadcount} counted at the door`
+                      : ''}
+                    .
+                  </p>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {/*
+                   * An approver who did not submit it can sign off right here.
+                   * Approving your own submission is refused by the server — one
+                   * person pressing two buttons is not a second pair of eyes —
+                   * so they get the in-person dialog instead, same as everyone.
+                   */}
+                  {data.canApprove && !submittedByMe ? (
+                    <Button
+                      size="sm"
+                      disabled={closeMutation.isPending}
+                      onClick={() => closeMutation.mutate(null)}
+                    >
+                      <Check className="size-3.5" />
+                      {closeMutation.isPending ? 'Closing…' : 'Approve and close'}
+                    </Button>
+                  ) : (
+                    <Button size="sm" onClick={() => setApproveOpen(true)}>
+                      <Check className="size-3.5" />
+                      An approver is here
+                    </Button>
+                  )}
+
                   <Button
                     size="sm"
-                    disabled={closeMutation.isPending}
-                    onClick={() => closeMutation.mutate(null)}
+                    variant="outline"
+                    disabled={withdrawMutation.isPending}
+                    onClick={() => withdrawMutation.mutate()}
                   >
-                    <Check className="size-3.5" />
-                    {closeMutation.isPending ? 'Closing…' : 'Approve and close'}
+                    <Undo2 className="size-3.5" />
+                    {submittedByMe ? 'Withdraw' : 'Send back'}
                   </Button>
-                ) : (
-                  <Button size="sm" onClick={() => setApproveOpen(true)}>
-                    <Check className="size-3.5" />
-                    An approver is here
-                  </Button>
-                )}
-
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={withdrawMutation.isPending}
-                  onClick={() => withdrawMutation.mutate()}
-                >
-                  <Undo2 className="size-3.5" />
-                  {submittedByMe ? 'Withdraw' : 'Send back'}
-                </Button>
+                </div>
               </div>
-            </div>
-          ) : null}
+            ) : null}
 
-          {closed ? (
-            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-accent/30 bg-accent/5 px-3 py-2.5">
-              <Check className="size-4 shrink-0 text-accent" />
-              <p className="min-w-0 flex-1 text-sm">
-                Closed{data.service.closedByName ? ` by ${data.service.closedByName}` : ''}.{' '}
-                {data.canAmend
-                  ? 'Everyone unmarked now counts as absent.'
-                  : 'Ask a pastor or an administrator if something needs changing.'}
-              </p>
-              {data.canAmend ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={reopenMutation.isPending}
-                  onClick={() => reopenMutation.mutate()}
-                >
-                  <LockOpen className="size-3.5" />
-                  Reopen
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
+            {closed ? (
+              <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-accent/30 bg-accent/5 px-3 py-2.5">
+                <Check className="size-4 shrink-0 text-accent" />
+                <p className="min-w-0 flex-1 text-sm">
+                  Closed{data.service.closedByName ? ` by ${data.service.closedByName}` : ''}.{' '}
+                  {data.canAmend
+                    ? 'Everyone unmarked now counts as absent.'
+                    : 'Ask a pastor or an administrator if something needs changing.'}
+                </p>
+                {data.canAmend ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={reopenMutation.isPending}
+                    onClick={() => reopenMutation.mutate()}
+                  >
+                    <LockOpen className="size-3.5" />
+                    Reopen
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
 
           {/* Search. Autofocus is deliberately omitted: on mobile it would
               throw up the keyboard and hide the list before anyone scrolls. */}
-          <div className="relative mt-4">
+          <div className={`relative ${condensed ? 'mt-2 sm:mt-4' : 'mt-4'}`}>
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
@@ -494,6 +533,16 @@ function MarkAttendancePage() {
               placeholder="Search by name…"
               className="h-11 pl-9 pr-9"
               aria-label="Search the roster by name"
+              onFocus={() => {
+                if (unfoldTimer.current) clearTimeout(unfoldTimer.current)
+                setSearchFocused(true)
+              }}
+              onBlur={() => {
+                /* See `unfoldTimer`: unfolding under a landing finger
+                   re-targets the tap and marks the wrong person. */
+                if (unfoldTimer.current) clearTimeout(unfoldTimer.current)
+                unfoldTimer.current = setTimeout(() => setSearchFocused(false), 250)
+              }}
             />
             {query ? (
               <button
@@ -510,7 +559,15 @@ function MarkAttendancePage() {
             ) : null}
           </div>
 
-          <fieldset className="mt-3 flex min-w-0 flex-wrap gap-1.5" aria-label="Attendance status">
+          {/*
+           * The status chips stay while searching: they are two taps wide, and
+           * "Present only (311)" is where the running count is read once the
+           * big number above has folded away.
+           */}
+          <fieldset
+            className={`flex min-w-0 flex-wrap gap-1.5 ${condensed ? 'mt-2 sm:mt-3' : 'mt-3'}`}
+            aria-label="Attendance status"
+          >
             <FilterChip
               active={!presentOnly}
               onClick={() => {
@@ -532,7 +589,14 @@ function MarkAttendancePage() {
           </fieldset>
 
           {data.cells.length > 0 ? (
-            <div className="-mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-1">
+            <div
+              className={`-mx-1 mt-3 gap-1.5 overflow-x-auto px-1 pb-1 ${
+                /* Folded while searching: a name search already crosses cells,
+                   so the cell chips are the least useful row on screen when
+                   the keyboard has taken half of it. */
+                condensed ? 'hidden sm:flex' : 'flex'
+              }`}
+            >
               <FilterChip
                 active={cellFilter === null}
                 onClick={() => {
