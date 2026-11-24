@@ -124,6 +124,14 @@ The critical consequence: **we must know whether the roll was actually taken.** 
 
 `group_rolls` survives as optional per-cell bookkeeping: it answers "was Grace cell actually walked through?", which is what tells a pastor whether a cell's zero is real or merely unmarked. It is a progress marker, not the source of truth.
 
+**It is now written to** (`src/lib/server/cell-rolls.ts`). A leader working their own cell on the attendance screen gets a "Done — cell reported" action, and that claim is what makes a cell's zero legible: _nobody came_ and _nobody looked_ need opposite responses — visit the members, or ring the leader — and every report downstream showed the same blank for both. Three properties are deliberate:
+
+- **Reporting with nobody present is allowed.** A cell where genuinely nobody came is a real report. Requiring a mark first would push leaders into marking somebody present to make the button work, which corrupts the attendance data to satisfy the progress marker.
+- **Reporting twice is accepted, and the first report wins.** It is a phone, and a double tap must not rewrite who reported it or when.
+- **Nothing here changes absence.** `services.roll_closed_at` is still the only thing that turns blanks into absences. Completing is `attendance.create`, the same permission as marking and not cell-scoped, because on a Sunday the bottleneck must never be a permission; withdrawing a completion is `attendance.update`, because by then a region leader has been told that cell is done.
+
+The **accountability grid** (`/reports/regions`) reads these rows as cells × recent gatherings, rolled up per region, and counts **only services whose roll has closed** — before closing, "has not reported" is not a finding, it is a Sunday in progress, and a grid that was red every Sunday morning would train everyone to ignore it.
+
 ### 4.2 Schema
 
 ```

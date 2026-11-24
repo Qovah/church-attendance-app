@@ -113,6 +113,15 @@ export const AUDIT_ACTIONS = [
   'attendance.amended.marked',
   'attendance.amended.unmarked',
 
+  /*
+   * Per-cell bookkeeping, separate from the service-wide roll above. A cell
+   * leader saying "I have walked my people" is a different claim from the
+   * secretary closing the whole gathering, and conflating them would make the
+   * audit log unable to say which one somebody did.
+   */
+  'cell_roll.completed',
+  'cell_roll.reopened',
+
   'service_type.created',
   'service_type.updated',
   'service_type.absence_counting_enabled',
@@ -200,6 +209,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'attendance.reopened': 'Roll reopened',
   'attendance.amended.marked': 'Closed roll: marked present',
   'attendance.amended.unmarked': 'Closed roll: unmarked',
+  'cell_roll.completed': 'Cell reported',
+  'cell_roll.reopened': 'Cell report withdrawn',
 
   'service_type.created': 'Kind of service added',
   'service_type.updated': 'Kind of service edited',

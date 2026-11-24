@@ -21,7 +21,7 @@ import { BackLink } from '@/components/back-link'
  *  - **The list is virtualised.** ~900 rows of real DOM stutters badly on the
  *    cheap Android phones this will actually run on.
  */
-import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Check, ChevronLeft, Clock, Loader2, LockOpen, Search, Undo2, X } from 'lucide-react'
@@ -42,6 +42,8 @@ import { Label } from '@/components/ui/label'
 import { filterRosterPresence, rosterPresence } from '@/lib/attendance-roster'
 import { formatServiceDate } from '@/lib/dates'
 import { attendanceSessionQueryOptions } from '@/lib/queries/attendance'
+import { cellRollsQueryOptions } from '@/lib/queries/cell-rolls'
+import { completeCellRoll, reopenCellRoll } from '@/lib/server/cell-rolls'
 import { createSearcher } from '@/lib/search'
 import {
   type AttendanceRosterRow,
@@ -614,11 +616,32 @@ function MarkAttendancePage() {
                     setCellFilter(cellFilter === c.id ? null : c.id)
                     resetListScroll()
                   }}
+                  /* Several cells are called "Unassigned" — one per region — so
+                     the chip alone cannot say which. The region goes in the
+                     tooltip rather than the label to keep the chip tappable. */
+                  title={c.regionName ? `${c.name} — ${c.regionName} region` : c.name}
                 >
                   {c.name}
                 </FilterChip>
               ))}
             </div>
+          ) : null}
+
+          {/*
+            Per-cell reporting, shown only while a leader has narrowed to their
+            own cell. This is what makes a cell's zero legible: without it,
+            "nobody marked" and "nobody came" are the same blank row in every
+            report downstream.
+          */}
+          {cellFilter ? (
+            <CellRollBar
+              serviceId={serviceId}
+              cellId={cellFilter}
+              /* From the whole roster, not `visible` — a name search or
+                 "present only" must not change what the cell's progress says. */
+              markedCount={data.roster.filter((r) => r.cellId === cellFilter && r.present).length}
+              rosterSize={data.roster.filter((r) => r.cellId === cellFilter).length}
+            />
           ) : null}
         </div>
       </header>
@@ -716,16 +739,20 @@ function FilterChip({
   active,
   onClick,
   children,
+  title,
 }: {
   active: boolean
   onClick: () => void
   children: React.ReactNode
+  /** Disambiguates chips that share a label — one "Unassigned" per region. */
+  title?: string
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
+      title={title}
       className={`inline-flex h-11 shrink-0 items-center justify-center rounded-full border px-3 text-sm font-medium whitespace-nowrap transition-colors ${
         active
           ? 'border-primary bg-primary text-primary-foreground'
@@ -969,5 +996,105 @@ function ApproveInPersonDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * "I have walked my cell" — per-cell reporting, under the cell chips.
+ *
+ * Why a cell reports at all, when the *service* roll is what turns blanks into
+ * absences (ARCHITECTURE.md §4.1): a cell with no marks is ambiguous between
+ * "nobody came" and "nobody looked", and those need opposite responses — visit
+ * the members, or ring the leader. Every report downstream shows the same
+ * blank for both until somebody says which it was.
+ *
+ * Deliberately available with nothing marked. A cell where genuinely nobody
+ * came is a real report, and refusing it would push leaders into marking
+ * somebody present to make the button work.
+ */
+function CellRollBar({
+  serviceId,
+  cellId,
+  markedCount,
+  rosterSize,
+}: {
+  serviceId: string
+  cellId: string
+  markedCount: number
+  rosterSize: number
+}) {
+  const queryClient = useQueryClient()
+  const { data } = useQuery(cellRollsQueryOptions(serviceId))
+  const roll = data?.rolls.find((r) => r.cellId === cellId)
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['cell-rolls', serviceId] })
+
+  const complete = useMutation({
+    mutationFn: () => completeCellRoll({ data: { serviceId, cellId } }),
+    onSuccess: async (r) => {
+      toast.success(
+        r.alreadyComplete ? `${r.cellName} was already reported` : `${r.cellName} reported`,
+      )
+      await refresh()
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  const withdraw = useMutation({
+    mutationFn: () => reopenCellRoll({ data: { serviceId, cellId } }),
+    onSuccess: async (r) => {
+      toast.success(`${r.cellName} is no longer reported`)
+      await refresh()
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  /* Nothing at all until the query lands, rather than a flash of "not
+     reported" that then contradicts itself. */
+  if (!data) return null
+
+  const reported = roll?.completedAt !== null && roll?.completedAt !== undefined
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border bg-muted/40 px-3 py-2">
+      <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+        {reported ? (
+          <>
+            <Check className="mr-1 inline size-3.5 text-primary" />
+            Reported{roll?.completedByName ? ` by ${roll.completedByName}` : ''}
+            {roll?.completedAt
+              ? ` at ${new Date(roll.completedAt).toLocaleTimeString(undefined, {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}`
+              : ''}
+            {' · '}
+            {markedCount} of {rosterSize} present
+          </>
+        ) : (
+          <>
+            {markedCount} of {rosterSize} marked in this cell. Say when you have been through
+            everyone — otherwise an empty cell reads the same as one nobody checked.
+          </>
+        )}
+      </p>
+
+      {reported ? (
+        data.canReopen ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={withdraw.isPending}
+            onClick={() => withdraw.mutate()}
+          >
+            {withdraw.isPending ? 'Withdrawing…' : 'Withdraw'}
+          </Button>
+        ) : null
+      ) : (
+        <Button size="sm" disabled={complete.isPending} onClick={() => complete.mutate()}>
+          {complete.isPending ? 'Saving…' : 'Done — cell reported'}
+        </Button>
+      )}
+    </div>
   )
 }
