@@ -57,6 +57,9 @@ const markable = and(isNull(members.mergedIntoId), ne(members.status, 'deceased'
  */
 const submitter = alias(userTable, 'submitter')
 
+/** The region a cell sits under, for naming a cell unambiguously. */
+const cellRegion = alias(groups, 'cell_region')
+
 export type AttendanceRosterRow = {
   id: string
   displayName: string
@@ -86,8 +89,13 @@ export type AttendanceSession = {
   }
   roster: AttendanceRosterRow[]
   presentCount: number
-  /** Cells offered as a narrowing filter, never as a requirement. */
-  cells: { id: string; name: string }[]
+  /**
+   * Cells offered as a narrowing filter, never as a requirement.
+   *
+   * `regionName` because every region has a cell called "Unassigned": a row of
+   * identical chips cannot say which one a leader is filtering to.
+   */
+  cells: { id: string; name: string; regionName: string | null }[]
   canAmend: boolean
   /** Whether this user can sign off a submitted roll themselves. */
   canApprove: boolean
@@ -306,10 +314,12 @@ export const fetchAttendanceSession = createServerFn({ method: 'GET' })
         .where(markable)
         .orderBy(asc(byName)),
       db
-        .select({ id: groups.id, name: groups.name })
+        .select({ id: groups.id, name: groups.name, regionName: cellRegion.name })
         .from(groups)
+        .leftJoin(cellRegion, eq(cellRegion.id, groups.parentId))
         .where(and(eq(groups.type, 'cell'), eq(groups.isActive, true)))
-        .orderBy(asc(groups.name)),
+        /* Region first, so one region's cells sit together in the chip row. */
+        .orderBy(asc(cellRegion.name), asc(groups.name)),
     ])
 
     return {

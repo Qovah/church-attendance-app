@@ -14,16 +14,90 @@ import { formatServiceDate } from '@/lib/dates'
 import type { PendingApprovalRow } from '@/lib/server/attendance'
 import type { RosterHealth } from '@/lib/server/roster'
 import { pendingApprovalsQueryOptions } from '@/lib/queries/attendance'
+import { myLeadershipQueryOptions } from '@/lib/queries/cell-rolls'
 import { rosterHealthQueryOptions } from '@/lib/queries/roster'
+import type { MyLeadership } from '@/lib/server/cell-rolls'
 
 export const Route = createFileRoute('/_app/dashboard')({
   loader: ({ context }) =>
     Promise.all([
       context.queryClient.query(rosterHealthQueryOptions),
       context.queryClient.query(pendingApprovalsQueryOptions),
+      context.queryClient.query(myLeadershipQueryOptions),
     ]),
   component: Dashboard,
 })
+
+/**
+ * "My cell" / "My region" for a leader who also has a login.
+ *
+ * Renders nothing when the viewer leads nothing, which is the common case —
+ * most logins are office staff. An empty card saying "you lead no cells" would
+ * be noise on every dashboard in the church.
+ *
+ * This is a view, not a permission boundary: everyone who may read attendance
+ * still reads all of it (ARCHITECTURE.md §5). It puts a leader's own people
+ * first; it does not hide anybody else's.
+ */
+function MyScope({ leadership }: { leadership: MyLeadership }) {
+  const { service, regions, cells } = leadership
+  if (!service || (regions.length === 0 && cells.length === 0)) return null
+
+  return (
+    <section className="mt-8 rounded-xl border bg-card p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-display text-xl font-light">Your people</h2>
+        <p className="text-xs text-muted-foreground">
+          {service.typeName} · {formatServiceDate(service.date)}
+          {service.closedAt ? ' · roll closed' : ' · roll open'}
+        </p>
+      </div>
+
+      <ul className="mt-4 space-y-2">
+        {regions.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="font-medium">{r.name} region</span>
+            <span
+              className={
+                r.reportedCount === r.cellCount
+                  ? 'text-muted-foreground'
+                  : 'font-medium text-destructive'
+              }
+            >
+              {r.reportedCount} of {r.cellCount} {r.cellCount === 1 ? 'cell' : 'cells'} reported
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {r.memberCount.toLocaleString()} {r.memberCount === 1 ? 'member' : 'members'}
+            </span>
+          </li>
+        ))}
+
+        {cells.map((c) => (
+          <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="font-medium">{c.name}</span>
+            <span className="text-muted-foreground">
+              {c.markedCount} of {c.rosterSize} marked
+            </span>
+            {c.completedAt ? (
+              <span className="text-xs text-muted-foreground">Reported</span>
+            ) : (
+              <span className="text-xs font-medium text-destructive">Not reported yet</span>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      <Link
+        to="/attendance/$serviceId"
+        params={{ serviceId: service.id }}
+        className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+      >
+        Open the roll
+        <ArrowRight className="size-4" />
+      </Link>
+    </section>
+  )
+}
 
 const MONTH_NAMES = [
   '',
@@ -44,6 +118,7 @@ const MONTH_NAMES = [
 function Dashboard() {
   const { data } = useSuspenseQuery(rosterHealthQueryOptions)
   const { data: pending } = useSuspenseQuery(pendingApprovalsQueryOptions)
+  const { data: leadership } = useSuspenseQuery(myLeadershipQueryOptions)
   // Month comes from the server with the count, so the two can never disagree.
   const thisMonth = MONTH_NAMES[data.birthdayMonth] ?? ''
 
@@ -77,6 +152,13 @@ function Dashboard() {
        * another hour.
        */}
       <ApprovalQueue rows={pending} />
+
+      {/*
+       * Before the roster to-do list: if the person reading this leads a cell
+       * or a region, their own people are the most actionable thing on the
+       * page. Office staff who lead nothing see nothing here at all.
+       */}
+      <MyScope leadership={leadership} />
 
       {/* What needs a human. Deliberately the first thing on the page. */}
       <TodoSection issues={data.issues} />

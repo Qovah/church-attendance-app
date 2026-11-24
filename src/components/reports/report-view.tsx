@@ -10,6 +10,7 @@ import {
   Cake,
   CalendarPlus,
   ClipboardList,
+  MapPin,
   Network,
   UserMinus,
   FileSpreadsheet,
@@ -537,6 +538,12 @@ export function ReportView({
               icon: Network,
               title: 'Cell comparison',
               description: 'Which cells need pastoral help.',
+            },
+            {
+              to: '/reports/regions',
+              icon: MapPin,
+              title: 'Regions and reporting',
+              description: 'Whether each cell was walked through, by region.',
             },
             {
               to: '/reports/birthdays',
