@@ -59,6 +59,7 @@ import {
 } from '@/lib/server/segment-engine'
 import { recordAudit } from '@/lib/server/audit'
 import { requirePermission } from '@/lib/server/middleware'
+import { listCellOptions } from '@/lib/server/group-tree'
 import { byName } from '@/lib/server/roster-filters'
 
 /* ------------------------------------------------------------------ */
@@ -787,7 +788,7 @@ export const fetchCampaign = createServerFn({ method: 'GET' })
      */
     const namedIds = parsed.success ? (parsed.data.memberIds ?? []) : []
     const [cells, ministries, named] = await Promise.all([
-      db.select({ id: groups.id, name: groups.name }).from(groups).where(eq(groups.type, 'cell')),
+      listCellOptions(),
       db
         .select({ id: groups.id, name: groups.name })
         .from(groups)

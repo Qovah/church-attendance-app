@@ -94,7 +94,28 @@ export const educationLevelEnum = pgEnum('education_level', [
   'phd',
 ])
 
-export const groupTypeEnum = pgEnum('group_type', ['cell', 'ministry'])
+/**
+ * Three kinds, because there are now three behaviours.
+ *
+ * A `region` CONTAINS CELLS and nothing else: no member ever points at one, it
+ * never marks a roll, and its leader is accountable for whether the cells
+ * under them reported. A `cell` OWNS attendance — exactly one per member, via
+ * `members.primaryCellId`. A `ministry` is overlapping segmentation and owns
+ * nothing.
+ *
+ * The hierarchy is deliberately exactly two deep: a cell's `parentId` is its
+ * region, a region's `parentId` is always null, and a ministry has none. The
+ * column allows deeper nesting and nothing in the app uses it — a Zone between
+ * region and cell is a later decision, not a shape to half-support now.
+ *
+ * Declared parent-first rather than appended, because Postgres sorts an enum
+ * by declaration order: `order by type` then reads region → cell → ministry,
+ * which is the order the groups screen wants. Migration 0029 recreates the
+ * type instead of `ALTER TYPE ... ADD VALUE` to get it, which it had to do
+ * regardless — a value added by `ADD VALUE` cannot be *used* in the same
+ * transaction, and that migration inserts a region.
+ */
+export const groupTypeEnum = pgEnum('group_type', ['region', 'cell', 'ministry'])
 
 export const groupMemberRoleEnum = pgEnum('group_member_role', ['member', 'leader', 'assistant'])
 
