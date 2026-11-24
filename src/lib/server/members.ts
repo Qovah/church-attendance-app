@@ -57,6 +57,14 @@ import { notMerged, byName } from './roster-filters'
 /** The region a cell sits under — joined for its name, never for filtering. */
 const cellRegion = alias(groups, 'cell_region')
 
+/**
+ * The member who leads a cell, joined only so the picker can show the name.
+ *
+ * Shown because "which cell is Esi's?" is the question people actually have —
+ * the leader is remembered and the cell's own name is not.
+ */
+const cellLeader = alias(members, 'cell_leader')
+
 export type MemberListRow = {
   id: string
   displayName: string
@@ -76,12 +84,22 @@ export type MemberListRow = {
 export type MembersPayload = {
   members: MemberListRow[]
   /**
-   * Cells to put a member in. `regionName` is carried because every region has
-   * a cell called "Unassigned": three rows reading "Unassigned" in one
-   * dropdown is how somebody files a member under the wrong region, so the UI
-   * qualifies the name with `qualifiedCellName`.
+   * Cells to put a member in.
+   *
+   * `regionId` is what the picker groups by, and `regionName` what it shows:
+   * every region has a cell called "Unassigned", and three rows reading
+   * "Unassigned" in one flat dropdown is how somebody files a member under the
+   * wrong region. `leaderName` is carried so a cell can be found by who leads
+   * it, which is the thing people remember.
    */
-  cells: { id: string; name: string; isUnassignedBucket: boolean; regionName: string | null }[]
+  cells: {
+    id: string
+    name: string
+    isUnassignedBucket: boolean
+    regionId: string | null
+    regionName: string | null
+    leaderName: string | null
+  }[]
   /** Ministries someone can be put in. Overlapping, unlike cells. */
   ministries: { id: string; name: string }[]
   /** Whether the viewer was given contact details, so the UI knows not to offer them. */
@@ -128,10 +146,13 @@ export const fetchMembers = createServerFn({ method: 'GET' })
           id: groups.id,
           name: groups.name,
           isUnassignedBucket: groups.isUnassignedBucket,
+          regionId: groups.parentId,
           regionName: cellRegion.name,
+          leaderName: cellLeader.displayName,
         })
         .from(groups)
         .leftJoin(cellRegion, eq(cellRegion.id, groups.parentId))
+        .leftJoin(cellLeader, eq(cellLeader.id, groups.leaderMemberId))
         .where(and(eq(groups.type, 'cell'), eq(groups.isActive, true)))
         /* Region first, so the picker groups a region's cells together. */
         .orderBy(asc(cellRegion.name), asc(groups.name)),

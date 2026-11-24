@@ -1,0 +1,1 @@
+ALTER TABLE "ai_import_drafts" ADD COLUMN "structure" jsonb DEFAULT '{"regions":[],"cells":[]}'::jsonb NOT NULL;

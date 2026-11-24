@@ -28,17 +28,28 @@ import {
 import { findDuplicatePairs } from '@/lib/duplicate-match'
 import {
   type DraftRow,
+  EMPTY_PLAN,
   type ExtractedPerson,
   MEMBERSHIP_STAGES,
   type MembershipStage,
   ROW_BY_ROW_LIMIT,
+  type StructurePlan,
   extractedPersonSchema,
   isBlocked,
+  planCreatesGroups,
 } from '@/lib/member-intake'
 import { parseFullName } from '@/lib/names'
-import { can } from '@/lib/permission-catalog'
+import { type PermissionSet, can } from '@/lib/permission-catalog'
 import { recordAudit } from './audit'
-import { analyseRows, extractPeople, loadRoster } from './member-ai-import'
+import { ensureRegionBucketCell, requireUnassignedRegionId } from './group-tree'
+import {
+  type ExtractionResult,
+  analyseRows,
+  extractPeople,
+  loadGroupTree,
+  loadRoster,
+  resolveStructure,
+} from './member-ai-import'
 import {
   type ParsedSheet,
   csvToTable,
@@ -169,6 +180,13 @@ function stagedToPeople(parsed: ParsedSheet): {
       email: v.email ?? null,
       residentialAddress: v.residentialAddress ?? null,
       note: v.invitedByText ? `Invited by ${v.invitedByText}` : null,
+      /*
+       * The template has no region or cell column, so a sheet says nothing
+       * about structure and must not be made to. Everyone lands in the cell
+       * chosen in the review toolbar, exactly as before.
+       */
+      regionName: null,
+      cellName: null,
       /* The provenance line, same role as the model's quoted fragment. */
       sourceText: `Row ${row.sourceRowNumber}: ${[v.displayName, v.phoneRaw].filter(Boolean).join(' — ')}`,
     })
@@ -185,6 +203,10 @@ export type DraftView = {
   model: string
   rows: DraftRow[]
   notes: string[]
+  /** The regions and cells this list implies. Empty when it implies none. */
+  structure: StructurePlan
+  /** Whether this reviewer may act on the structure half of the plan. */
+  canChangeStructure: boolean
   sourceText: string | null
   sourceFiles: { filename: string; mediaType: string; bytes: number }[]
   createdAt: string
@@ -205,16 +227,37 @@ function normaliseRows(rows: DraftRow[]): DraftRow[] {
     ...row,
     stage: row.stage ?? 'first_timer',
     present: row.present ?? false,
+    cellId: row.cellId ?? null,
+    plannedCellKey: row.plannedCellKey ?? null,
+    person: {
+      ...row.person,
+      regionName: row.person.regionName ?? null,
+      cellName: row.person.cellName ?? null,
+    },
   }))
 }
 
-function toView(row: typeof aiImportDrafts.$inferSelect): DraftView {
+/** Same job as `normaliseRows`, for a draft saved before plans existed. */
+function normalisePlan(plan: StructurePlan | null | undefined): StructurePlan {
+  if (!plan) return EMPTY_PLAN
+  return { regions: plan.regions ?? [], cells: plan.cells ?? [] }
+}
+
+function toView(row: typeof aiImportDrafts.$inferSelect, permissions: PermissionSet): DraftView {
   return {
     id: row.id,
     status: row.status,
     model: row.model,
     rows: normaliseRows(row.rows),
     notes: row.notes,
+    structure: normalisePlan(row.structure),
+    /*
+     * Sent so the dialog can say *why* the structure switches are off, rather
+     * than silently rendering dead controls. It is not the check — the check
+     * is in `commitMemberDraft`, because this is a POST-able endpoint and a
+     * flag in a response is a suggestion.
+     */
+    canChangeStructure: can(permissions, 'groups.create'),
     sourceText: row.sourceText,
     sourceFiles: row.sourceFiles,
     createdAt: row.createdAt.toISOString(),
@@ -252,6 +295,8 @@ export const ingestMemberList = createServerFn({ method: 'POST' })
     let stages: (MembershipStage | null)[] | undefined
     let notes: string[]
     let readBy: string
+    /** Leaders the list stated for a cell. A spreadsheet never states any. */
+    let cellLeaders: ExtractionResult['cellLeaders'] = []
 
     const parsedTable = spreadsheet ? await tableFrom(spreadsheet) : null
 
@@ -309,6 +354,7 @@ export const ingestMemberList = createServerFn({ method: 'POST' })
       }
       people = extraction.people
       notes = extraction.notes
+      cellLeaders = extraction.cellLeaders
       readBy = extraction.model
       if (spreadsheet) {
         notes = [
@@ -325,10 +371,25 @@ export const ingestMemberList = createServerFn({ method: 'POST' })
      */
     const rowByRow = people.length <= ROW_BY_ROW_LIMIT
     const roster = rowByRow ? await loadRoster() : []
+    const canSeePhones = can(context.permissions, 'members.read.phone')
+
+    /*
+     * What the headings mean, worked out against the real group tree.
+     *
+     * Skipped entirely when nobody was read with a region or a cell, which is
+     * the common case for a pasted list of names — there is then no plan, the
+     * Structure tab does not appear, and the dialog is exactly what it was.
+     */
+    const mentionsStructure = people.some((p) => p.regionName || p.cellName)
+    const resolved = mentionsStructure
+      ? resolveStructure(people, cellLeaders, await loadGroupTree(), roster, { canSeePhones })
+      : null
+
     const rows = analyseRows(people, roster, {
-      canSeePhones: can(context.permissions, 'members.read.phone'),
+      canSeePhones,
       matchRoster: rowByRow,
       stages,
+      placements: resolved?.placements,
     })
 
     const [draft] = await db
@@ -346,6 +407,7 @@ export const ingestMemberList = createServerFn({ method: 'POST' })
         model: readBy,
         rows,
         notes,
+        structure: resolved?.plan ?? EMPTY_PLAN,
       })
       .returning()
 
@@ -373,7 +435,7 @@ export const ingestMemberList = createServerFn({ method: 'POST' })
       },
     })
 
-    return toView(draft)
+    return toView(draft, context.permissions)
   })
 
 /**
@@ -421,7 +483,7 @@ export const fetchMemberDraft = createServerFn({ method: 'GET' })
     if (draft.createdBy !== context.user.id) {
       throw new Error('That draft belongs to somebody else.')
     }
-    return toView(draft)
+    return toView(draft, context.permissions)
   })
 
 /**
@@ -443,9 +505,34 @@ const saveDraftInput = z.object({
         keepDespiteMatch: z.boolean(),
         stage: z.enum(MEMBERSHIP_STAGES),
         present: z.boolean(),
+        /** A cell the reviewer moved this person to. Validated on commit. */
+        cellId: z.string().uuid().nullable().default(null),
+        plannedCellKey: z.string().max(200).nullable().default(null),
       }),
     )
     .max(1200),
+
+  /*
+   * Only the DECISIONS come from the client — which plan rows are on, and
+   * which candidate was picked as leader. The names, the matched cells and
+   * the candidate lists stay as the server resolved them: a client that
+   * posted its own `matchedCellId` could otherwise make the import write a
+   * leader onto any group it liked.
+   */
+  structure: z
+    .object({
+      regions: z.array(z.object({ key: z.string().max(200), create: z.boolean() })).max(60),
+      cells: z
+        .array(
+          z.object({
+            key: z.string().max(200),
+            create: z.boolean(),
+            leaderMemberId: z.string().uuid().nullable().default(null),
+          }),
+        )
+        .max(200),
+    })
+    .optional(),
 })
 
 export const saveMemberDraft = createServerFn({ method: 'POST' })
@@ -478,6 +565,8 @@ export const saveMemberDraft = createServerFn({ method: 'POST' })
       keepDespiteMatch: data.rows[i]?.keepDespiteMatch ?? row.keepDespiteMatch,
       stage: data.rows[i]?.stage ?? row.stage,
       present: data.rows[i]?.present ?? row.present,
+      cellId: data.rows[i]?.cellId ?? null,
+      plannedCellKey: data.rows[i]?.plannedCellKey ?? null,
     }))
 
     const rows = analyseRows(
@@ -490,14 +579,43 @@ export const saveMemberDraft = createServerFn({ method: 'POST' })
       },
     )
 
+    /*
+     * The plan, with the reviewer's switches folded in and everything else
+     * taken from what is already stored. A key the client invented simply
+     * matches nothing and is ignored, which is the behaviour we want.
+     */
+    const stored = normalisePlan(draft.structure)
+    const regionChoice = new Map(data.structure?.regions.map((r) => [r.key, r]) ?? [])
+    const cellChoice = new Map(data.structure?.cells.map((c) => [c.key, c]) ?? [])
+    const structure: StructurePlan = {
+      regions: stored.regions.map((r) => ({
+        ...r,
+        create: regionChoice.get(r.key)?.create ?? r.create,
+      })),
+      cells: stored.cells.map((c) => {
+        const choice = cellChoice.get(c.key)
+        return {
+          ...c,
+          create: choice?.create ?? c.create,
+          /* Only ever one of the candidates the server itself offered. */
+          leaderMemberId:
+            choice && c.leaderCandidates.some((x) => x.memberId === choice.leaderMemberId)
+              ? choice.leaderMemberId
+              : choice && choice.leaderMemberId === null
+                ? null
+                : c.leaderMemberId,
+        }
+      }),
+    }
+
     const [updated] = await db
       .update(aiImportDrafts)
-      .set({ rows, updatedAt: new Date() })
+      .set({ rows, structure, updatedAt: new Date() })
       .where(eq(aiImportDrafts.id, data.draftId))
       .returning()
 
     if (!updated) throw new Error('Could not save those changes.')
-    return toView(updated)
+    return toView(updated, context.permissions)
   })
 
 export const discardMemberDraft = createServerFn({ method: 'POST' })
@@ -564,6 +682,10 @@ export type CommitOutcome = {
   duplicatesQueued: number
   markedPresent: number
   batchId: string
+  /** Regions and cells created from the structure plan. */
+  regionsCreated: number
+  cellsCreated: number
+  leadersSet: number
 }
 
 /**
@@ -621,7 +743,25 @@ export const commitMemberDraft = createServerFn({ method: 'POST' })
       cellId = bucket?.id ?? null
     }
 
-    const values = keep.map((row) => {
+    /*
+     * Creating a region or a cell is a change to the shape of the church, and
+     * that is a different authority from adding people to it. Checked here,
+     * inside the server function, because this is a publicly POST-able
+     * endpoint and the dialog hiding the switches is UX (CLAUDE.md §2).
+     */
+    const plan = normalisePlan(draft.structure)
+    if (planCreatesGroups(plan) && !can(context.permissions, 'groups.create')) {
+      throw new ForbiddenError('groups.create')
+    }
+
+    /**
+     * One member's columns, given where they land.
+     *
+     * A function rather than a precomputed array because the cell may not
+     * exist yet: planned cells are created inside the transaction below, and
+     * their ids only become known there.
+     */
+    const valuesFor = (row: DraftRow, landsIn: string | null) => {
       const parsedName = parseFullName(row.person.name)
       return {
         displayName: parsedName.displayName,
@@ -636,15 +776,15 @@ export const commitMemberDraft = createServerFn({ method: 'POST' })
         phoneRaw: row.person.phone,
         email: row.person.email?.trim().toLowerCase() || null,
         residentialAddress: row.person.residentialAddress,
-        primaryCellId: cellId,
+        primaryCellId: landsIn,
         membershipStage: row.stage,
         status: 'active' as const,
         notes: row.person.note,
         source: 'ai_import' as const,
       }
-    })
+    }
 
-    const { batchId, insertedIds, markedPresent } = await db.transaction(async (tx) => {
+    const { batchId, insertedIds, markedPresent, created } = await db.transaction(async (tx) => {
       /*
        * Marking the roll is a separate permission from creating members, and
        * it is checked here rather than trusted from the dialog: this is a
@@ -700,6 +840,123 @@ export const commitMemberDraft = createServerFn({ method: 'POST' })
         })
         .returning({ id: importBatches.id })
       if (!batch) throw new Error('Could not create the import batch.')
+
+      /*
+       * The structure, before the people, because the people need somewhere
+       * to go. All inside the one transaction: a half-created region with no
+       * cell and forty members filed nowhere is not a state anybody should
+       * have to repair by hand.
+       */
+      const created = { regions: 0, cells: 0, leaders: 0 }
+      /** Planned key -> the id it ended up as. */
+      const regionIds = new Map<string, string>()
+      const cellIds = new Map<string, string>()
+
+      for (const planned of plan.regions) {
+        if (!planned.create) continue
+        const [row] = await tx
+          .insert(groups)
+          .values({ name: planned.name, type: 'region' })
+          .returning({ id: groups.id })
+        if (!row) throw new Error(`Could not create the region “${planned.name}”.`)
+        regionIds.set(planned.key, row.id)
+        /* A region without its bucket cannot hold a member who has no cell. */
+        await ensureRegionBucketCell(tx, row.id)
+        created.regions += 1
+      }
+
+      for (const planned of plan.cells) {
+        if (!planned.create) continue
+
+        /*
+         * A plan row with a matched cell means "use that one". It is not a
+         * creation, and it must not become one: two cells a letter apart is
+         * precisely what the match was offered to prevent.
+         */
+        if (planned.matchedCellId) {
+          cellIds.set(planned.key, planned.matchedCellId)
+        } else {
+          const regionId =
+            planned.regionId ?? (planned.regionKey ? regionIds.get(planned.regionKey) : null)
+          /*
+           * A cell whose region was declined falls back to the Unassigned
+           * region rather than being created parentless — `parentId` null is
+           * the state migration 0029 exists to have eliminated.
+           */
+          const parentId = regionId ?? (await requireUnassignedRegionId(tx))
+          const [row] = await tx
+            .insert(groups)
+            .values({
+              name: planned.name,
+              type: 'cell',
+              parentId,
+              description: `Created from an AI import on ${new Date().toISOString().slice(0, 10)}.`,
+            })
+            .returning({ id: groups.id })
+          if (!row) throw new Error(`Could not create the cell “${planned.name}”.`)
+          cellIds.set(planned.key, row.id)
+          created.cells += 1
+        }
+
+        /*
+         * The leader, only onto a cell that has none. A list is not authority
+         * to replace a leader somebody chose in the app, and the resolver
+         * already declined to offer one in that case — this is the backstop
+         * for a draft that was resolved before the leader was set.
+         */
+        if (planned.leaderMemberId) {
+          const target = cellIds.get(planned.key)
+          if (target) {
+            const existing = await tx.query.groups.findFirst({
+              where: eq(groups.id, target),
+              columns: { leaderMemberId: true },
+            })
+            if (!existing?.leaderMemberId) {
+              const member = await tx.query.members.findFirst({
+                where: eq(members.id, planned.leaderMemberId),
+                columns: { id: true },
+              })
+              if (member) {
+                await tx
+                  .update(groups)
+                  .set({ leaderMemberId: planned.leaderMemberId, updatedAt: new Date() })
+                  .where(eq(groups.id, target))
+                created.leaders += 1
+              }
+            }
+          }
+        }
+      }
+
+      /**
+       * Where one person actually lands, in order of how specific the answer
+       * is: a cell the reviewer chose, then the cell their heading named,
+       * then their region's own Unassigned bucket — which is the point of
+       * having one per region — then the batch cell from the toolbar.
+       */
+      const bucketCache = new Map<string, string>()
+      async function landingCell(row: DraftRow): Promise<string | null> {
+        if (row.cellId) return row.cellId
+        if (row.plannedCellKey) {
+          const direct = cellIds.get(row.plannedCellKey)
+          if (direct) return direct
+          /* The plan row was switched off: their region's bucket, not limbo. */
+          const planned = plan.cells.find((c) => c.key === row.plannedCellKey)
+          const regionId =
+            planned?.regionId ?? (planned?.regionKey ? regionIds.get(planned.regionKey) : null)
+          if (regionId) {
+            const cached = bucketCache.get(regionId)
+            if (cached) return cached
+            const bucket = await ensureRegionBucketCell(tx, regionId)
+            bucketCache.set(regionId, bucket)
+            return bucket
+          }
+        }
+        return cellId
+      }
+
+      const values: Awaited<ReturnType<typeof valuesFor>>[] = []
+      for (const row of keep) values.push(valuesFor(row, await landingCell(row)))
 
       const inserted = await tx.insert(members).values(values).returning({ id: members.id })
 
@@ -789,6 +1046,7 @@ export const commitMemberDraft = createServerFn({ method: 'POST' })
         batchId: batch.id,
         insertedIds: inserted.map((r) => r.id),
         markedPresent: presentCount,
+        created,
       }
     })
 
@@ -831,6 +1089,9 @@ export const commitMemberDraft = createServerFn({ method: 'POST' })
         duplicatesQueued,
         serviceId: data.serviceId,
         markedPresent,
+        regionsCreated: created.regions,
+        cellsCreated: created.cells,
+        leadersSet: created.leaders,
       },
     })
 
@@ -840,5 +1101,8 @@ export const commitMemberDraft = createServerFn({ method: 'POST' })
       duplicatesQueued,
       markedPresent,
       batchId,
+      regionsCreated: created.regions,
+      cellsCreated: created.cells,
+      leadersSet: created.leaders,
     }
   })

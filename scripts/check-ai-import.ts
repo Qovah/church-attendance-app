@@ -52,8 +52,8 @@ import {
   user as userTable,
 } from '../src/db/schema'
 import { auth, syntheticEmailForPhone } from '../src/lib/auth'
-import { type DraftRow, isBlocked, summarise } from '../src/lib/member-intake'
-import { analyseRows, extractPeople } from '../src/lib/server/member-ai-import'
+import { type DraftRow, isBlocked, planCreatesGroups, summarise } from '../src/lib/member-intake'
+import { analyseRows, extractPeople, resolveStructure } from '../src/lib/server/member-ai-import'
 import { csvToTable, looksLikeMemberTable, parseMemberTable } from '../src/lib/server/member-import'
 import { assignRoleBySlug } from './harness-roles'
 
@@ -238,6 +238,9 @@ type SeedPerson = {
   birthMonth?: number | null
   email?: string | null
   note?: string | null
+  /** The headings a list was written under, when a test is about those. */
+  regionName?: string | null
+  cellName?: string | null
 }
 
 function person(seed: SeedPerson) {
@@ -252,6 +255,9 @@ function person(seed: SeedPerson) {
     email: seed.email ?? null,
     residentialAddress: null,
     note: seed.note ?? null,
+    /* Most lists have no headings; the structure tests set these explicitly. */
+    regionName: seed.regionName ?? null,
+    cellName: seed.cellName ?? null,
     sourceText: `${seed.name}${seed.phone ? ` ${seed.phone}` : ''}`,
   }
 }
@@ -432,6 +438,231 @@ function checkAnalysis() {
     'the summary counts the blocked rows out of the importable total',
     summary.total === 7 && summary.blocked === 3 && summary.importable === 4,
     `total=${summary.total} blocked=${summary.blocked} importable=${summary.importable}`,
+  )
+}
+
+/**
+ * The structure resolver: what a list's headings mean against the real tree.
+ *
+ * Pure, so it is driven here with fixtures and no database. The assertions are
+ * mostly about what it REFUSES to do — reuse a cell from the wrong region,
+ * create a second region that already exists, pick between two people of the
+ * same name — because those are the failures that are expensive and quiet.
+ */
+function checkStructure() {
+  console.info('\nStructure resolution')
+
+  const existing = {
+    regions: [
+      { id: 'reg-tema', name: 'Tema' },
+      { id: 'reg-madina', name: 'Madina' },
+    ],
+    cells: [
+      { id: 'cell-c1', name: 'Community One', regionId: 'reg-tema', leaderMemberId: null },
+      { id: 'cell-grace-t', name: 'Grace', regionId: 'reg-tema', leaderMemberId: 'm-old' },
+      { id: 'cell-grace-m', name: 'Grace', regionId: 'reg-madina', leaderMemberId: null },
+    ],
+  }
+  const roster = [
+    {
+      id: 'm-esi',
+      displayName: 'Esi Darko',
+      phoneE164: '+233244000001',
+      gender: 'female',
+      birthMonth: null,
+      residentialAddress: null,
+      cellName: 'Community One',
+    },
+    {
+      id: 'm-kwame-1',
+      displayName: 'Kwame Mensah',
+      phoneE164: '+233244000002',
+      gender: 'male',
+      birthMonth: null,
+      residentialAddress: null,
+      cellName: null,
+    },
+    {
+      id: 'm-kwame-2',
+      displayName: 'Kwame Mensah',
+      phoneE164: '+233244000003',
+      gender: 'male',
+      birthMonth: null,
+      residentialAddress: null,
+      cellName: null,
+    },
+  ]
+
+  /* An exact heading match is reused silently — it is not a judgement call. */
+  const exact = resolveStructure(
+    [person({ name: 'Ama', regionName: 'Tema', cellName: 'Community One' })],
+    [],
+    existing,
+    roster,
+    { canSeePhones: true },
+  )
+  check(
+    'an exact region+cell heading files the person with no plan row',
+    exact.placements[0]?.cellId === 'cell-c1' && exact.plan.cells.length === 0,
+    JSON.stringify(exact.placements[0]),
+  )
+  check('…and proposes no new region', exact.plan.regions.length === 0)
+
+  /* "Tema Cell" vs "Community One": unknown cell, known region. */
+  const newCell = resolveStructure(
+    [
+      person({ name: 'Ama', regionName: 'Tema', cellName: 'Community Nine' }),
+      person({ name: 'Kofi', regionName: 'Tema', cellName: 'Community Nine' }),
+    ],
+    [],
+    existing,
+    roster,
+    { canSeePhones: true },
+  )
+  check('an unknown cell under a known region is proposed once', newCell.plan.cells.length === 1)
+  check(
+    '…under that existing region, with both people counted',
+    newCell.plan.cells[0]?.regionId === 'reg-tema' && newCell.plan.cells[0]?.peopleCount === 2,
+  )
+  check('…switched on by default', newCell.plan.cells[0]?.create === true)
+  check('…and no region is invented for it', newCell.plan.regions.length === 0)
+
+  /* The one that matters most: a name that exists in ANOTHER region. */
+  const wrongRegion = resolveStructure(
+    [person({ name: 'Ama', regionName: 'Madina', cellName: 'Community One' })],
+    [],
+    existing,
+    roster,
+    { canSeePhones: true },
+  )
+  check(
+    'a cell name that exists only in another region is NOT reused',
+    wrongRegion.placements[0]?.cellId === null,
+    JSON.stringify(wrongRegion.placements[0]),
+  )
+
+  /* Two regions each have a "Grace"; the heading must pick the right one. */
+  const sameName = resolveStructure(
+    [person({ name: 'Ama', regionName: 'Madina', cellName: 'Grace' })],
+    [],
+    existing,
+    roster,
+    { canSeePhones: true },
+  )
+  check(
+    'a duplicated cell name resolves within its own region',
+    sameName.placements[0]?.cellId === 'cell-grace-m',
+    JSON.stringify(sameName.placements[0]),
+  )
+
+  /* A brand-new region brings a brand-new cell with it. */
+  const newRegion = resolveStructure(
+    [person({ name: 'Ama', regionName: 'Mpoase Area', cellName: 'Zongo' })],
+    [],
+    existing,
+    roster,
+    { canSeePhones: true },
+  )
+  check('an unknown region is proposed', newRegion.plan.regions.length === 1)
+  check(
+    '…and its cell hangs off the planned region, not off nothing',
+    newRegion.plan.cells[0]?.regionKey === newRegion.plan.regions[0]?.key &&
+      newRegion.plan.cells[0]?.regionId === null,
+  )
+
+  /* Leaders. One exact match is pre-picked; two are not. */
+  const oneLeader = resolveStructure(
+    [person({ name: 'Ama', regionName: 'Tema', cellName: 'Community Nine' })],
+    [{ regionName: 'Tema', cellName: 'Community Nine', leaderName: 'Esi Darko', sourceText: '' }],
+    existing,
+    roster,
+    { canSeePhones: true },
+  )
+  check(
+    'a uniquely-named leader is pre-picked',
+    oneLeader.plan.cells[0]?.leaderMemberId === 'm-esi',
+    String(oneLeader.plan.cells[0]?.leaderMemberId),
+  )
+  check(
+    '…and their number is offered, because that is what identifies them',
+    oneLeader.plan.cells[0]?.leaderCandidates[0]?.phoneDisplay !== null,
+  )
+
+  const twoLeaders = resolveStructure(
+    [person({ name: 'Ama', regionName: 'Tema', cellName: 'Community Nine' })],
+    [
+      {
+        regionName: 'Tema',
+        cellName: 'Community Nine',
+        leaderName: 'Kwame Mensah',
+        sourceText: '',
+      },
+    ],
+    existing,
+    roster,
+    { canSeePhones: true },
+  )
+  check(
+    'an ambiguous leader name is NOT pre-picked',
+    twoLeaders.plan.cells[0]?.leaderMemberId === null,
+    String(twoLeaders.plan.cells[0]?.leaderMemberId),
+  )
+  check(
+    '…but both people are offered to choose between',
+    (twoLeaders.plan.cells[0]?.leaderCandidates.length ?? 0) >= 2,
+  )
+
+  const hidden = resolveStructure(
+    [person({ name: 'Ama', regionName: 'Tema', cellName: 'Community Nine' })],
+    [{ regionName: 'Tema', cellName: 'Community Nine', leaderName: 'Esi Darko', sourceText: '' }],
+    existing,
+    roster,
+    { canSeePhones: false },
+  )
+  check(
+    'a reviewer who may not see numbers is not shown one here either',
+    hidden.plan.cells[0]?.leaderCandidates[0]?.phoneDisplay === null,
+  )
+
+  /* A list with no headings must imply nothing at all. */
+  const plain = resolveStructure(
+    [person({ name: 'Ama' }), person({ name: 'Kofi' })],
+    [],
+    existing,
+    roster,
+    { canSeePhones: true },
+  )
+  check(
+    'a list with no headings proposes no structure',
+    plain.plan.regions.length === 0 && plain.plan.cells.length === 0,
+  )
+  check(
+    '…and leaves everyone to the batch cell',
+    plain.placements.every((p) => p.cellId === null && p.plannedCellKey === null),
+  )
+
+  /* The reviewer's switches survive a re-read of the same list. */
+  const off = resolveStructure(
+    [person({ name: 'Ama', regionName: 'Mpoase Area', cellName: 'Zongo' })],
+    [],
+    existing,
+    roster,
+    {
+      canSeePhones: true,
+      previous: {
+        regions: newRegion.plan.regions.map((r) => ({ ...r, create: false })),
+        cells: newRegion.plan.cells.map((c) => ({ ...c, create: false })),
+      },
+    },
+  )
+  check(
+    'switching a plan row off survives re-analysis',
+    off.plan.regions[0]?.create === false && off.plan.cells[0]?.create === false,
+  )
+
+  check(
+    'a plan that creates nothing does not demand groups.create',
+    !planCreatesGroups(plain.plan) && planCreatesGroups(newRegion.plan),
   )
 }
 
@@ -1167,6 +1398,7 @@ async function main() {
 
   await cleanup()
   checkAnalysis()
+  checkStructure()
 
   const adminId = await ensureUser(ADMIN_PHONE, 'ZZ AI Admin')
 

@@ -118,6 +118,21 @@ export const extractedPersonSchema = z.object({
   note: z.string().trim().max(500).nullable(),
 
   /**
+   * The region and cell this person was listed under, **as written**.
+   *
+   * Almost always from a heading rather than from the person's own line — a
+   * real list is "MPOASE AREA — Community Nine" and then forty names. The
+   * model copies those two strings and does nothing else with them: matching
+   * them against the regions and cells that exist, deciding whether "Comm. 1"
+   * is the existing "Community One", and creating anything, all happen on the
+   * server where the roster is (`resolveStructure`).
+   *
+   * Null is the common and correct answer for a list with no headings.
+   */
+  regionName: z.string().trim().max(120).nullable().default(null),
+  cellName: z.string().trim().max(120).nullable().default(null),
+
+  /**
    * The exact fragment of the input this person was read from.
    *
    * The single most important field for review. It is what lets the dialog
@@ -142,6 +157,29 @@ export type ExtractedPerson = z.infer<typeof extractedPersonSchema>
 export const extractionSchema = z.object({
   people: z.array(extractedPersonSchema).max(300),
   notes: z.array(z.string().trim().max(300)).max(20),
+
+  /**
+   * "Cell leader: Esi Darko" — a leader stated for a cell, not for a person.
+   *
+   * Separate from `people` because it is a statement about a *group*, and
+   * folding it into the member rows would either invent a member who is only
+   * a heading or lose the fact entirely. The named person is matched against
+   * the roster here on the server, never by the model, and the reviewer picks
+   * from the candidates: a leader is an accountable role and a confident
+   * guess at which of four Kwames is meant is exactly the wrong thing.
+   */
+  cellLeaders: z
+    .array(
+      z.object({
+        regionName: z.string().trim().max(120).nullable().default(null),
+        cellName: z.string().trim().max(120),
+        /** The leader's name as written. Never an id, never a guess. */
+        leaderName: z.string().trim().max(120),
+        sourceText: z.string().trim().max(300).default(''),
+      }),
+    )
+    .max(50)
+    .default([]),
 })
 
 export type Extraction = z.infer<typeof extractionSchema>
@@ -302,6 +340,115 @@ export type DraftRow = {
    * people who were in the room with people who were only mentioned.
    */
   present: boolean
+
+  /**
+   * The cell this person lands in, when it already exists.
+   *
+   * Resolved server-side from `person.regionName` / `person.cellName`, or set
+   * by the reviewer. Null means "no existing cell is named", which is either
+   * because the list said nothing or because the cell is one the plan will
+   * create — in which case `plannedCellKey` says which.
+   */
+  cellId: string | null
+
+  /**
+   * The key of a `PlannedCell` this person belongs to.
+   *
+   * Kept separate from `cellId` because a planned cell has no id until the
+   * import runs. If the reviewer switches that plan row off, this stops
+   * pointing anywhere and the person falls back to their region's Unassigned
+   * bucket — visible to a region leader, which is the whole reason the
+   * per-region bucket exists.
+   */
+  plannedCellKey: string | null
+}
+
+/* ------------------------------------------------------------------ */
+/* Structure the list implies                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Somebody on the roll who might be the leader a list names.
+ *
+ * Carries the phone number because that is what identifies a person when four
+ * of them are called Kwame, and identifying the right one is the entire job
+ * of this list. Null when the reviewer may not see numbers.
+ */
+export type LeaderCandidate = {
+  memberId: string
+  displayName: string
+  phoneDisplay: string | null
+  cellName: string | null
+  /** Why this person is being offered — "exact name", "same region". */
+  reason: string
+}
+
+export type PlannedRegion = {
+  key: string
+  name: string
+  /** The reviewer's switch. On by default; off means do not create it. */
+  create: boolean
+}
+
+export type PlannedCell = {
+  key: string
+  name: string
+  /** The region it goes under: an existing one, or a planned one by key. */
+  regionId: string | null
+  regionKey: string | null
+  /** For display, whichever of the two the region is. */
+  regionName: string
+  create: boolean
+  /** How many people in this draft were listed under it. */
+  peopleCount: number
+  /**
+   * An existing cell whose name is close but not identical — "Comm. 1" next
+   * to "Community One".
+   *
+   * When set, `create` means *use the existing one* rather than *make a new
+   * one*, because that is the safe reading: two cells with near-identical
+   * names is the failure this field exists to prevent, and the reviewer can
+   * still turn it off to get a genuinely new cell.
+   */
+  matchedCellId: string | null
+  matchedCellName: string | null
+  /** The leader the list named for this cell, as written. */
+  leaderText: string | null
+  leaderCandidates: LeaderCandidate[]
+  /** Which candidate the reviewer picked, or the server pre-picked. */
+  leaderMemberId: string | null
+}
+
+/**
+ * Everything a list implies about the shape of the church, for review.
+ *
+ * Held beside the rows rather than inside them because it is a different kind
+ * of statement — "this cell does not exist yet" is about the church, not about
+ * a person — and because several rows share one planned cell.
+ */
+export type StructurePlan = {
+  regions: PlannedRegion[]
+  cells: PlannedCell[]
+}
+
+export const EMPTY_PLAN: StructurePlan = { regions: [], cells: [] }
+
+/** How many changes to the church's structure this plan would make. */
+export function countPlanChanges(plan: StructurePlan): number {
+  return (
+    plan.regions.filter((r) => r.create).length +
+    plan.cells.filter((c) => c.create && !c.matchedCellId).length +
+    plan.cells.filter((c) => c.create && c.leaderMemberId !== null).length
+  )
+}
+
+/** Does acting on this plan need permission to change the structure? */
+export function planCreatesGroups(plan: StructurePlan): boolean {
+  return (
+    plan.regions.some((r) => r.create) ||
+    plan.cells.some((c) => c.create && !c.matchedCellId) ||
+    plan.cells.some((c) => c.create && c.leaderMemberId !== null)
+  )
 }
 
 /* ------------------------------------------------------------------ */

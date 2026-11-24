@@ -1,10 +1,37 @@
 // oxlint-disable jsx-a11y/no-autofocus -- Focusing the first field of a dialog
 // the user deliberately opened is expected behaviour, and keeps "Add a person"
 // to a single tap before typing.
+/**
+ * Who can use this — a master/detail screen.
+ *
+ * It used to be one card per login, each carrying the person's name, number, a
+ * truncated roles box and two buttons. With ~30 logins that is ~30 stacked
+ * cards and no way to answer "who are the attendance supervisors?" short of
+ * reading every one of them. So: a searchable, filterable list on the left and
+ * one person's whole record on the right.
+ *
+ * Nothing about authorisation changed here. Every mutation is the same server
+ * function it was, and those are where the capability checks live (CLAUDE.md
+ * §2) — a chip that looks tappable is not a permission, and the server refuses
+ * the same things it refused before (notably leaving a protected role with no
+ * active holder).
+ */
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { RefreshCw, Send, ShieldCheck, UserPlus } from 'lucide-react'
-import { useState } from 'react'
+import {
+  Check,
+  ChevronLeft,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  TriangleAlert,
+  UserPlus,
+  X,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -44,6 +71,8 @@ import {
   setUserRoles,
 } from '@/lib/server/users'
 import { sessionQueryOptions } from '@/lib/queries/session'
+import { createSearcher } from '@/lib/search'
+import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/_app/users')({
   loader: ({ context }) =>
@@ -55,11 +84,170 @@ export const Route = createFileRoute('/_app/users')({
   component: UsersPage,
 })
 
+type UserRow = {
+  id: string
+  name: string
+  email: string
+  phoneNumber: string | null
+  phoneNumberVerified: boolean
+  mustChangePassword: boolean
+  banned: boolean
+  createdAt: Date
+  roles: { id: string; name: string }[]
+}
+
+type RoleRow = { id: string; name: string; description: string | null }
+
+/**
+ * The placeholder domain used for phone-only accounts.
+ *
+ * Duplicated from `src/lib/auth.ts` rather than imported, deliberately: that
+ * module must never reach a client chunk (CLAUDE.md §1) and `check:client`
+ * asserts it. A string literal is the price of keeping the rule.
+ */
+const SYNTHETIC_EMAIL_DOMAIN = '@ghlc.invalid'
+
+const isPlaceholderEmail = (email: string) => email.endsWith(SYNTHETIC_EMAIL_DOMAIN)
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  const first = parts[0]?.[0] ?? ''
+  const last = parts.length > 1 ? (parts.at(-1)?.[0] ?? '') : ''
+  return (first + last).toUpperCase()
+}
+
+/*
+ * Avatar tints come from the existing chart tokens, at 15% over the card, so
+ * the same text colour is legible in both themes. `--chart-3` is left out: it
+ * is near-black in light mode and near-white in dark, which is the one pair
+ * that cannot share a foreground.
+ */
+const AVATAR_TINTS = ['bg-chart-1/15', 'bg-chart-2/15', 'bg-chart-4/15', 'bg-chart-5/15'] as const
+
+function tintFor(id: string): string {
+  let hash = 0
+  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) % 997
+  return AVATAR_TINTS[hash % AVATAR_TINTS.length] as string
+}
+
+function formatDate(value: Date | string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Unknown'
+  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/**
+ * Size a pane against the **visual** viewport, not the window.
+ *
+ * `100dvh` does not shrink when the on-screen keyboard opens on iOS Safari —
+ * the layout viewport is unchanged and only `visualViewport` knows. Without
+ * this, tapping the search box on a phone put the keyboard over the list and
+ * left the search field floating above nothing, which is the one thing the
+ * screen is for.
+ *
+ * Writes the measured height to a custom property on the element, so only the
+ * `max-lg:` height rule consumes it and desktop keeps a plain `h-full`. The
+ * reading is "from my top edge down to whichever is higher, the bottom of the
+ * visible viewport or the bottom of the scroll container I live in" — the app
+ * shell already clips itself to the visual viewport, so both bounds matter.
+ *
+ * `window.visualViewport` is undefined during SSR and on older browsers; the
+ * effect only runs in the browser and falls back to `innerHeight`, and the CSS
+ * carries its own `100%` fallback for when the property was never written.
+ */
+function useVisibleHeight(ref: React.RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+
+    let frame = 0
+    let settleTimer: ReturnType<typeof setTimeout> | undefined
+
+    const apply = () => {
+      frame = 0
+      const viewport = window.visualViewport
+      /* Pinch-zoom makes every reading meaningless; leave the last one alone. */
+      if (viewport && Math.abs(viewport.scale - 1) > 0.01) return
+
+      const top = node.getBoundingClientRect().top
+      const visibleBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight
+      const scroller = node.parentElement
+      const bottom = scroller
+        ? Math.min(visibleBottom, scroller.getBoundingClientRect().bottom)
+        : visibleBottom
+
+      const available = Math.floor(bottom - top)
+      if (!Number.isFinite(available) || available <= 0) {
+        node.style.removeProperty('--users-visible-h')
+        return
+      }
+      node.style.setProperty('--users-visible-h', `${available}px`)
+    }
+
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(apply)
+    }
+    /* Some browsers finish dismissing the keyboard after focusout fires. */
+    const settle = () => {
+      schedule()
+      clearTimeout(settleTimer)
+      settleTimer = setTimeout(schedule, 350)
+    }
+
+    schedule()
+    const viewport = window.visualViewport
+    viewport?.addEventListener('resize', schedule)
+    viewport?.addEventListener('scroll', schedule)
+    window.addEventListener('resize', schedule)
+    window.addEventListener('orientationchange', settle)
+    document.addEventListener('focusin', settle)
+    document.addEventListener('focusout', settle)
+
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(settleTimer)
+      viewport?.removeEventListener('resize', schedule)
+      viewport?.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+      window.removeEventListener('orientationchange', settle)
+      document.removeEventListener('focusin', settle)
+      document.removeEventListener('focusout', settle)
+      node.style.removeProperty('--users-visible-h')
+    }
+  }, [ref])
+}
+
+/** `all`, `temp`, `banned`, or `role:<id>`. Single-select; `all` is the default. */
+type Filter = 'all' | 'temp' | 'banned' | `role:${string}`
+
 function UsersPage() {
   const { data: users } = useSuspenseQuery(usersQueryOptions)
   const { data: roles } = useSuspenseQuery(rolesQueryOptions)
   const { data: session } = useSuspenseQuery(sessionQueryOptions)
   const queryClient = useQueryClient()
+
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  /*
+   * One pane at a time below `lg`. Same approach as the import review in
+   * `src/components/add-members-dialog.tsx`: a single piece of state, ignored
+   * entirely at desktop widths, rather than a second route or a sheet.
+   */
+  const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list')
+  const [searchFocused, setSearchFocused] = useState(false)
+
+  const shellRef = useRef<HTMLDivElement>(null)
+  useVisibleHeight(shellRef)
+
+  /*
+   * While somebody is typing, a phone shows the search box and the results and
+   * nothing else. Everything above the field — the page heading, the buttons,
+   * the filter chips — folds away, which is what buys the list enough room to
+   * stay readable with the keyboard up.
+   */
+  const searching = searchFocused || query.trim() !== ''
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['users'] })
@@ -85,126 +273,530 @@ function UsersPage() {
     onError: (e: Error) => toast.error(e.message),
   })
 
+  /*
+   * Name, number and role name, through the shared ranked matcher — the same
+   * one the member pickers use, so "ama 024" and a misspelled surname behave
+   * here the way they behave everywhere else. Role names go in `extra`, which
+   * is weighted below the name: searching "attendance" should find the officers
+   * without burying somebody actually called that.
+   */
+  const searcher = useMemo(
+    () =>
+      createSearcher(users as UserRow[], (u) => ({
+        name: u.name,
+        extra: u.roles.map((r) => r.name).join(' '),
+        phoneDisplay: formatPhoneForDisplay(u.phoneNumber),
+      })),
+    [users],
+  )
+
+  /* Only roles somebody actually holds get a chip; the rest are noise here. */
+  const heldRoles = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const u of users as UserRow[]) {
+      for (const r of u.roles) counts.set(r.id, (counts.get(r.id) ?? 0) + 1)
+    }
+    return (roles as RoleRow[]).filter((r) => (counts.get(r.id) ?? 0) > 0)
+  }, [roles, users])
+
+  const visible = useMemo(() => {
+    const found = searcher(query) as UserRow[]
+    if (filter === 'all') return found
+    if (filter === 'temp') return found.filter((u) => u.mustChangePassword && !u.banned)
+    if (filter === 'banned') return found.filter((u) => u.banned)
+    const roleId = filter.slice('role:'.length)
+    return found.filter((u) => u.roles.some((r) => r.id === roleId))
+  }, [searcher, query, filter])
+
+  const selected = (users as UserRow[]).find((u) => u.id === selectedId) ?? null
+
+  function select(id: string) {
+    setSelectedId(id)
+    setMobilePane('detail')
+  }
+
   return (
-    <div className="mx-auto max-w-4xl">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          {/* The top bar already names the page on a phone. */}
-          <p className="hidden text-[11px] tracking-[0.24em] text-muted-foreground uppercase lg:block">
-            Access
-          </p>
-          <h1 className="mt-2 hidden font-display text-4xl font-light lg:block">
-            Who can use this
-          </h1>
-          <p className="max-w-lg text-sm leading-relaxed text-muted-foreground lg:mt-3">
-            People sign in with their phone number or email and a password. You set the first one
-            and they must replace it immediately. Nobody can create their own account.
-          </p>
+    /*
+     * The app shell owns page padding. This screen gives it back below `lg` so
+     * the list can reach the edges of a 360px phone, and takes it again on
+     * desktop where the panes sit in a card.
+     */
+    <div
+      ref={shellRef}
+      className="-mx-5 -my-6 flex min-h-0 flex-col max-lg:h-[var(--users-visible-h,100%)] sm:-mx-8 lg:mx-auto lg:my-0 lg:h-full lg:max-w-6xl"
+    >
+      <header
+        className={cn(
+          'shrink-0 px-5 pt-5 pb-4 sm:px-8 lg:px-0 lg:pt-0',
+          searching && 'max-lg:hidden',
+        )}
+      >
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            {/* The top bar already names the page on a phone. */}
+            <p className="hidden text-[11px] tracking-[0.24em] text-muted-foreground uppercase lg:block">
+              Access
+            </p>
+            <h1 className="hidden font-display text-4xl font-light lg:mt-2 lg:block">
+              Who can use this
+            </h1>
+            <p className="max-w-lg text-sm leading-relaxed text-muted-foreground lg:mt-3">
+              People sign in with their phone number or email and a password. You set the first one
+              and they must replace it immediately. Nobody can create their own account.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {/*
+             * What each role can do is editable data, so this is a link to
+             * where it is edited rather than a copy that would go stale.
+             */}
+            <Button asChild variant="outline" className="h-11">
+              <Link to="/roles">
+                <ShieldCheck className="size-4" />
+                Roles
+              </Link>
+            </Button>
+            <DeliverySettingDialog />
+            <NewUserDialog onCreated={refresh} roles={roles} />
+          </div>
         </div>
-        <NewUserDialog onCreated={refresh} roles={roles} />
       </header>
 
-      <ul className="mt-9 space-y-3">
-        {users.map((u) => {
-          const isSelf = u.id === session.user?.id
-          return (
-            <li
-              key={u.id}
-              className={`flex flex-col gap-4 rounded-xl border bg-card p-5 sm:flex-row sm:items-center ${
-                u.banned ? 'border-border opacity-60' : 'border-border'
-              }`}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{u.name}</span>
-                  {isSelf ? (
-                    <Badge variant="secondary" className="text-[10px]">
-                      You
-                    </Badge>
-                  ) : null}
-                  {u.banned ? (
-                    <Badge variant="outline" className="text-[10px]">
-                      Deactivated
-                    </Badge>
-                  ) : null}
-                  {/*
-                   * Driven by `mustChangePassword`, not `phoneNumberVerified`:
-                   * the number is vouched for at creation now, so that flag no
-                   * longer tells you anything about whether they have been in.
-                   * This one says something actionable — the password you read
-                   * out is still live, and still known to whoever set it.
-                   */}
-                  {u.mustChangePassword && !u.banned ? (
-                    <Badge variant="outline" className="text-[10px]">
-                      Temporary password
-                    </Badge>
-                  ) : null}
-                </div>
-                <p className="mt-1 text-sm text-muted-foreground tabular-nums">
-                  {formatPhoneForDisplay(u.phoneNumber) || 'No phone number'}
-                </p>
-              </div>
-
-              {/*
-               * Wraps on a phone. Three controls side by side, one of them a
-               * role list wide enough to read, is wider than a 390px screen —
-               * which pushed the whole card off the right edge rather than
-               * clipping, because a flex row does not wrap unless told to.
-               */}
-              <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
-                {/*
-                 * A menu of checkboxes rather than a single select, because a
-                 * login can hold several roles and their permissions combine.
-                 * The whole set is sent on every change, so two people
-                 * editing at once cannot interleave into a third state.
-                 */}
-                <RolePicker
-                  held={u.roles.map((r) => r.id)}
-                  roles={roles}
-                  pending={roleMutation.isPending}
-                  onChange={(roleIds) => roleMutation.mutate({ userId: u.id, roleIds })}
-                />
-
-                <ResetPasswordDialog userId={u.id} name={u.name} onDone={refresh} />
-
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={isSelf || banMutation.isPending}
-                  onClick={() => banMutation.mutate({ userId: u.id, banned: !u.banned })}
+      <div className="flex min-h-0 flex-1 overflow-hidden border-y border-border bg-card lg:rounded-xl lg:border">
+        {/* ---------------------------------------------------------- list */}
+        <div
+          className={cn(
+            'min-h-0 min-w-0 flex-1 flex-col lg:flex lg:w-[330px] lg:flex-none lg:border-r lg:border-border',
+            mobilePane === 'detail' ? 'hidden lg:flex' : 'flex',
+          )}
+        >
+          {/* The only pinned thing on a phone, by design. */}
+          <div className="shrink-0 border-b border-border px-2 py-2 sm:px-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                aria-label="Search people"
+                autoComplete="off"
+                className="h-10 pr-9 pl-9"
+                placeholder="Name, number or role…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setSearchFocused(false)}
+              />
+              {query ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-1.5 grid size-7 -translate-y-1/2 place-items-center rounded-md text-muted-foreground hover:bg-accent/10"
+                  onClick={() => setQuery('')}
                 >
-                  {u.banned ? 'Restore' : 'Deactivate'}
-                </Button>
-              </div>
-            </li>
-          )
-        })}
-      </ul>
+                  <X className="size-4" />
+                </button>
+              ) : null}
+            </div>
+            {/*
+             * The chips are hidden while typing, so the filter still in force
+             * has to say so somewhere — otherwise a search looks like it found
+             * nobody when it was the chip that excluded them.
+             */}
+            {searching && filter !== 'all' ? (
+              <button
+                type="button"
+                className="mt-2 inline-flex items-center gap-1 rounded-full border border-primary bg-primary/10 px-2.5 py-1 text-xs font-medium lg:hidden"
+                onClick={() => setFilter('all')}
+              >
+                {filterLabel(filter, heldRoles)}
+                <X className="size-3" />
+              </button>
+            ) : null}
+          </div>
 
-      <DeliverySetting />
-
-      {/*
-       * What each role can do is no longer a fixed list that can be printed
-       * here — it is editable data. A link to where it is edited is honest;
-       * a copy of it would go stale the first time somebody changed a role.
-       */}
-      <section className="mt-12 rounded-xl border border-border bg-secondary/40 p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
-            <div>
-              <h2 className="text-sm font-medium">Roles decide what people can do</h2>
-              <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
-                {roles.length} {roles.length === 1 ? 'role exists' : 'roles exist'}. Someone can
-                hold more than one, and their permissions add up.
-              </p>
+          <div
+            className={cn(
+              'shrink-0 overflow-x-auto border-b border-border px-2 py-1.5 [scrollbar-width:none] sm:px-3 [&::-webkit-scrollbar]:hidden',
+              searching && 'max-lg:hidden',
+            )}
+          >
+            <div className="flex w-max gap-1.5">
+              <FilterChip active={filter === 'all'} onClick={() => setFilter('all')}>
+                Everyone
+              </FilterChip>
+              <FilterChip active={filter === 'temp'} onClick={() => setFilter('temp')}>
+                Temporary password
+              </FilterChip>
+              <FilterChip active={filter === 'banned'} onClick={() => setFilter('banned')}>
+                Deactivated
+              </FilterChip>
+              {heldRoles.map((r) => (
+                <FilterChip
+                  key={r.id}
+                  active={filter === `role:${r.id}`}
+                  onClick={() => setFilter(`role:${r.id}`)}
+                >
+                  {r.name}
+                </FilterChip>
+              ))}
             </div>
           </div>
-          <Button asChild variant="outline">
-            <Link to="/roles">Manage roles</Link>
-          </Button>
+
+          {/*
+           * `min-h-0` is what makes this the part that scrolls. Without it a
+           * flex child refuses to shrink below its content and the whole pane
+           * grows instead, pushing the list under the keyboard.
+           */}
+          <ul className="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
+            {visible.length === 0 ? (
+              <li className="px-5 py-10 text-center text-sm text-muted-foreground">
+                {query.trim() ? `Nobody matches “${query.trim()}”.` : 'Nobody here yet.'}
+              </li>
+            ) : (
+              visible.map((u) => (
+                <li key={u.id}>
+                  <UserListRow
+                    user={u}
+                    isSelf={u.id === session.user?.id}
+                    isSelected={u.id === selectedId}
+                    onSelect={() => select(u.id)}
+                  />
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
+
+        {/* -------------------------------------------------------- detail */}
+        <div
+          className={cn(
+            'min-h-0 min-w-0 flex-1 overflow-y-auto lg:block',
+            mobilePane === 'list' ? 'hidden lg:block' : 'block',
+          )}
+        >
+          {selected ? (
+            <UserDetail
+              user={selected}
+              roles={roles}
+              isSelf={selected.id === session.user?.id}
+              rolePending={roleMutation.isPending}
+              banPending={banMutation.isPending}
+              onRoles={(roleIds) => roleMutation.mutate({ userId: selected.id, roleIds })}
+              onBan={(banned) => banMutation.mutate({ userId: selected.id, banned })}
+              onBack={() => setMobilePane('list')}
+              onRefresh={refresh}
+            />
+          ) : (
+            <div className="hidden h-full flex-col items-center justify-center gap-2 px-6 text-center lg:flex">
+              <p className="font-display text-xl font-light">Pick somebody</p>
+              <p className="max-w-xs text-sm text-muted-foreground">
+                {users.length} {users.length === 1 ? 'login' : 'logins'} exist. Choose one to see
+                its roles and change them.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function filterLabel(filter: Filter, heldRoles: RoleRow[]): string {
+  if (filter === 'temp') return 'Temporary password'
+  if (filter === 'banned') return 'Deactivated'
+  if (filter === 'all') return 'Everyone'
+  const id = filter.slice('role:'.length)
+  return heldRoles.find((r) => r.id === id)?.name ?? 'Role'
+}
+
+function FilterChip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        'h-8 shrink-0 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors',
+        active
+          ? 'border-primary bg-primary text-primary-foreground'
+          : 'border-border text-muted-foreground hover:bg-accent/10',
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+/**
+ * One person in the list.
+ *
+ * Two lines and no controls. The old card carried both buttons and the role
+ * box, which is what made the list unreadable; the row's whole job now is to
+ * be scanned, and everything you can *do* lives in the detail pane.
+ */
+function UserListRow({
+  user,
+  isSelf,
+  isSelected,
+  onSelect,
+}: {
+  user: UserRow
+  isSelf: boolean
+  isSelected: boolean
+  onSelect: () => void
+}) {
+  const phone = formatPhoneForDisplay(user.phoneNumber)
+  const roleCount = user.roles.length
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-current={isSelected ? 'true' : undefined}
+      className={cn(
+        /*
+         * 44px tall, which is both the minimum comfortable tap target and the
+         * most a row may cost: with the keyboard up a phone has roughly 230px
+         * of list left, and five rows have to fit in it.
+         */
+        'flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left transition-colors',
+        isSelected ? 'bg-primary/8' : 'hover:bg-accent/8',
+        user.banned && 'opacity-60',
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'grid size-8 shrink-0 place-items-center rounded-full font-display text-[11px] font-medium',
+          tintFor(user.id),
+        )}
+      >
+        {initialsOf(user.name)}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-sm leading-4 font-medium">{user.name}</span>
+          {isSelf ? (
+            <Badge variant="secondary" className="shrink-0 text-[10px]">
+              you
+            </Badge>
+          ) : null}
+        </span>
+        <span className="mt-0.5 block truncate text-[11px] leading-[14px] text-muted-foreground tabular-nums">
+          {phone || 'No phone number'} · {roleCount} {roleCount === 1 ? 'role' : 'roles'}
+        </span>
+      </span>
+      {/*
+       * Driven by `mustChangePassword`, not `phoneNumberVerified`: the number
+       * is vouched for at creation now, so that flag no longer tells you
+       * anything about whether they have been in. This one says something
+       * actionable — the password you read out is still live, and still known
+       * to whoever set it.
+       */}
+      {user.banned ? (
+        <Badge variant="outline" className="shrink-0 text-[10px]">
+          Off
+        </Badge>
+      ) : user.mustChangePassword ? (
+        <Badge variant="outline" className="shrink-0 border-primary/40 text-[10px] text-primary">
+          Temp
+        </Badge>
+      ) : null}
+    </button>
+  )
+}
+
+/**
+ * One login, in full.
+ *
+ * The roles are chips you tap, which is the one real change of interaction on
+ * this screen: the whole set is still sent on every toggle, so two
+ * administrators editing at once cannot interleave into a third state, and the
+ * server still refuses to leave a protected role without an active holder.
+ * There is deliberately no client-side guard against removing your own roles —
+ * that is DECISIONS.md §5, and it was not a guard before either.
+ */
+function UserDetail({
+  user,
+  roles,
+  isSelf,
+  rolePending,
+  banPending,
+  onRoles,
+  onBan,
+  onBack,
+  onRefresh,
+}: {
+  user: UserRow
+  roles: RoleRow[]
+  isSelf: boolean
+  rolePending: boolean
+  banPending: boolean
+  onRoles: (roleIds: string[]) => void
+  onBan: (banned: boolean) => void
+  onBack: () => void
+  onRefresh: () => Promise<void>
+}) {
+  const held = user.roles.map((r) => r.id)
+  const phone = formatPhoneForDisplay(user.phoneNumber)
+  const realEmail = isPlaceholderEmail(user.email) ? null : user.email
+
+  return (
+    <div className="px-4 py-4 sm:px-6 sm:py-6">
+      <Button variant="ghost" size="sm" className="mb-2 -ml-2 lg:hidden" onClick={onBack}>
+        <ChevronLeft className="size-4" />
+        Everyone
+      </Button>
+
+      <div className="flex items-start gap-3 sm:gap-4">
+        <span
+          aria-hidden
+          className={cn(
+            'grid size-12 shrink-0 place-items-center rounded-full font-display text-base font-medium sm:size-14 sm:text-lg',
+            tintFor(user.id),
+          )}
+        >
+          {initialsOf(user.name)}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="font-display text-2xl leading-tight font-light break-words">
+            {user.name}
+            {isSelf ? (
+              <Badge variant="secondary" className="ml-2 align-middle text-[10px]">
+                you
+              </Badge>
+            ) : null}
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground tabular-nums">
+            {phone || realEmail || 'No way to sign in'}
+          </p>
+          {/*
+           * `fetchUsers` does not return a last-sign-in time, so this says the
+           * one thing that is actually known. Claiming "last seen" from
+           * `createdAt` would be a confident wrong answer.
+           */}
+          <p className="mt-0.5 text-xs text-muted-foreground">Added {formatDate(user.createdAt)}</p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {user.banned ? (
+              <Badge variant="outline">Deactivated</Badge>
+            ) : (
+              <Badge variant="secondary">Active</Badge>
+            )}
+            {user.mustChangePassword && !user.banned ? (
+              <Badge variant="outline" className="border-primary/40 text-primary">
+                Temporary password
+              </Badge>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {user.mustChangePassword && !user.banned ? (
+        <div className="mt-5 flex items-start gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-primary" />
+          <p className="text-sm leading-relaxed">
+            The password somebody read out to {user.name.split(/\s+/)[0]} still works. It stops the
+            moment they sign in and choose their own — until then, whoever set it knows a live
+            credential.
+          </p>
+        </div>
+      ) : null}
+
+      <section className="mt-6">
+        <h3 className="text-sm font-medium">Roles</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Tap to give or take away. Permissions from every role they hold are combined; without at
+          least one, the account can sign in and do nothing.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {roles.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No roles exist yet. Create one on the <Link to="/roles">Roles</Link> screen.
+            </p>
+          ) : (
+            roles.map((r) => {
+              const on = held.includes(r.id)
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  aria-pressed={on}
+                  disabled={rolePending}
+                  title={r.description ?? undefined}
+                  onClick={() => onRoles(on ? held.filter((id) => id !== r.id) : [...held, r.id])}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors disabled:opacity-60',
+                    on
+                      ? 'border-primary bg-primary/10 font-medium'
+                      : 'border-border text-muted-foreground hover:bg-accent/10',
+                  )}
+                >
+                  {on ? (
+                    <Check className="size-3.5 shrink-0 text-primary" />
+                  ) : (
+                    <Plus className="size-3.5 shrink-0" />
+                  )}
+                  {r.name}
+                </button>
+              )
+            })
+          )}
         </div>
       </section>
+
+      <section className="mt-7">
+        <h3 className="text-sm font-medium">Account</h3>
+        <dl className="mt-3 divide-y divide-border rounded-xl border border-border text-sm">
+          <Field label="Signs in with">
+            {phone ? (
+              <span className="tabular-nums">{phone}</span>
+            ) : realEmail ? (
+              realEmail
+            ) : (
+              <span className="text-muted-foreground">Nothing — they cannot sign in</span>
+            )}
+          </Field>
+          <Field label="Email">
+            {realEmail ?? (
+              <span className="text-muted-foreground">
+                None. The account holds a placeholder address only.
+              </span>
+            )}
+          </Field>
+          <Field label="Added">{formatDate(user.createdAt)}</Field>
+        </dl>
+      </section>
+
+      <section className="mt-7 flex flex-wrap gap-2 border-t border-border pt-5">
+        <ResetPasswordDialog userId={user.id} name={user.name} onDone={onRefresh} />
+        <Button
+          variant="outline"
+          disabled={isSelf || banPending}
+          onClick={() => onBan(!user.banned)}
+        >
+          {user.banned ? 'Restore' : 'Deactivate'}
+        </Button>
+      </section>
+      {isSelf ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          You cannot deactivate your own account.
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-2.5">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
     </div>
   )
 }
@@ -212,17 +804,18 @@ function UsersPage() {
 /**
  * The default channel for a new account's first password.
  *
- * It lives here, next to account creation, rather than on a settings screen of
- * its own: this is the only place in the app that issues a credential, and a
- * setting a page away from the thing it governs is a setting nobody finds.
- * Changing it is audited, because it decides where a password is sent.
+ * It lives on this screen, rather than a settings page of its own: this is the
+ * only place in the app that issues a credential, and a setting a page away
+ * from the thing it governs is a setting nobody finds. It moved into a dialog
+ * when the screen became master/detail — there is no page bottom to put it at
+ * any more — but it is the same mutation, and changing it is still audited.
  *
  * Each option says whether its channel is actually configured. A default of
  * "email" while email is unconfigured is not an error — every grant simply
  * falls back to showing the password on screen — but it has to be visible,
  * otherwise it reads as a silent failure.
  */
-function DeliverySetting() {
+function DeliverySettingDialog() {
   const { data } = useSuspenseQuery(deliverySettingQueryOptions)
   const queryClient = useQueryClient()
 
@@ -238,54 +831,61 @@ function DeliverySetting() {
   })
 
   return (
-    <section className="mt-12 rounded-xl border border-border bg-card p-6">
-      <div className="flex items-start gap-3">
-        <Send className="mt-0.5 size-5 shrink-0 text-primary" />
-        <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-medium">How new passwords are sent</h2>
-          <p className="mt-1.5 text-sm text-muted-foreground">
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button variant="outline" className="h-11">
+          <Send className="size-4" />
+          Passwords
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="font-display text-2xl font-light">
+            How new passwords are sent
+          </DialogTitle>
+          <DialogDescription>
             The default when you give a member access. You can still choose a different one for an
             individual person at the time.
-          </p>
+          </DialogDescription>
+        </DialogHeader>
 
-          <div className="mt-4 space-y-2">
-            {DELIVERY_CHANNELS.map((channel) => {
-              const unconfigured =
-                (channel === 'sms' && !data.smsConfigured) ||
-                (channel === 'email' && !data.emailConfigured)
-              const reason = channel === 'sms' ? data.smsReason : data.emailReason
-              return (
-                <label
-                  key={channel}
-                  className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm has-checked:border-primary has-checked:bg-primary/5"
-                >
-                  <input
-                    type="radio"
-                    name="password-delivery"
-                    className="mt-0.5"
-                    checked={data.channel === channel}
-                    disabled={save.isPending}
-                    onChange={() => save.mutate(channel)}
-                  />
-                  <span className="min-w-0">
-                    <span className="font-medium">{DELIVERY_LABELS[channel]}</span>
-                    <span className="mt-0.5 block text-xs text-muted-foreground">
-                      {DELIVERY_DESCRIPTIONS[channel]}
-                    </span>
-                    {unconfigured ? (
-                      <span className="mt-1 block text-xs text-destructive">
-                        Not available yet{reason ? ` — ${reason}` : ''}. Passwords will be shown on
-                        screen until it is.
-                      </span>
-                    ) : null}
+        <div className="mt-4 space-y-2">
+          {DELIVERY_CHANNELS.map((channel) => {
+            const unconfigured =
+              (channel === 'sms' && !data.smsConfigured) ||
+              (channel === 'email' && !data.emailConfigured)
+            const reason = channel === 'sms' ? data.smsReason : data.emailReason
+            return (
+              <label
+                key={channel}
+                className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm has-checked:border-primary has-checked:bg-primary/5"
+              >
+                <input
+                  type="radio"
+                  name="password-delivery"
+                  className="mt-0.5"
+                  checked={data.channel === channel}
+                  disabled={save.isPending}
+                  onChange={() => save.mutate(channel)}
+                />
+                <span className="min-w-0">
+                  <span className="font-medium">{DELIVERY_LABELS[channel]}</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {DELIVERY_DESCRIPTIONS[channel]}
                   </span>
-                </label>
-              )
-            })}
-          </div>
+                  {unconfigured ? (
+                    <span className="mt-1 block text-xs text-destructive">
+                      Not available yet{reason ? ` — ${reason}` : ''}. Passwords will be shown on
+                      screen until it is.
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+            )
+          })}
         </div>
-      </div>
-    </section>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -616,7 +1216,9 @@ function NewUserDialog({
  *
  * Shared by both tabs of the dialog because the question is identical whether
  * the person came off the roll or was typed in from scratch, and two copies of
- * it drifted apart the first time this screen changed.
+ * it drifted apart the first time this screen changed. The detail pane uses
+ * toggle chips instead: there, every tap is a saved change to a live account,
+ * not a field in a form that has not been submitted yet.
  */
 function RoleChecklist({
   roles,
@@ -739,7 +1341,8 @@ function ResetPasswordDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="sm">
+        <Button variant="outline">
+          <KeyRound className="size-4" />
           Reset password
         </Button>
       </DialogTrigger>
@@ -785,92 +1388,5 @@ function ResetPasswordDialog({
         </form>
       </DialogContent>
     </Dialog>
-  )
-}
-
-/**
- * The per-login role control.
- *
- * A popover of checkboxes rather than a multi-select, because the roles list
- * is short, their names are long, and the thing somebody is doing here is
- * reading descriptions as much as picking. Sends the complete set on every
- * toggle — no apply button, because a half-applied role change is worse than
- * an immediate one.
- */
-function RolePicker({
-  held,
-  roles,
-  pending,
-  onChange,
-}: {
-  held: string[]
-  roles: { id: string; name: string; description: string | null }[]
-  pending: boolean
-  onChange: (roleIds: string[]) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const label =
-    held.length === 0
-      ? 'No roles'
-      : roles
-          .filter((r) => held.includes(r.id))
-          .map((r) => r.name)
-          .join(', ')
-
-  return (
-    <div className="relative w-full min-w-0 sm:w-auto">
-      <Button
-        variant="outline"
-        className="w-full justify-start truncate sm:w-[13.5rem]"
-        disabled={pending}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="truncate">{label}</span>
-      </Button>
-
-      {open ? (
-        <>
-          {/* Click-away, so the list closes the way every other menu does. */}
-          <button
-            type="button"
-            aria-label="Close"
-            className="fixed inset-0 z-40 cursor-default"
-            onClick={() => setOpen(false)}
-          />
-          {/* Never wider than the screen it opens on. */}
-          <div className="absolute right-0 z-50 mt-1 w-[min(20rem,calc(100vw-2.5rem))] space-y-1 rounded-xl border bg-card p-2 shadow-lg">
-            {roles.map((r) => (
-              <label
-                key={r.id}
-                aria-label={r.name}
-                className="flex cursor-pointer items-start gap-3 rounded-lg px-2 py-2 text-sm hover:bg-accent/10"
-              >
-                <input
-                  type="checkbox"
-                  className="mt-1"
-                  checked={held.includes(r.id)}
-                  onChange={(e) =>
-                    onChange(e.target.checked ? [...held, r.id] : held.filter((id) => id !== r.id))
-                  }
-                />
-                <span className="min-w-0">
-                  <span className="font-medium">{r.name}</span>
-                  {r.description ? (
-                    <span className="mt-0.5 block text-xs text-muted-foreground">
-                      {r.description}
-                    </span>
-                  ) : null}
-                </span>
-              </label>
-            ))}
-            {roles.length === 0 ? (
-              <p className="px-2 py-3 text-sm text-muted-foreground">
-                No roles exist yet. Create one on the Roles screen.
-              </p>
-            ) : null}
-          </div>
-        </>
-      ) : null}
-    </div>
   )
 }

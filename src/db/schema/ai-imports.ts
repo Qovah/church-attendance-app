@@ -36,7 +36,7 @@
  * already in the database the moment the members are created from it.
  */
 import { index, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
-import type { DraftRow } from '@/lib/member-intake'
+import { type DraftRow, EMPTY_PLAN, type StructurePlan } from '@/lib/member-intake'
 import { user } from './auth'
 import { aiImportStatusEnum } from './enums'
 import { importBatches } from './system'
@@ -89,6 +89,22 @@ export const aiImportDrafts = pgTable(
     model: text('model').notNull(),
 
     rows: jsonb('rows').$type<AiImportDraftRow[]>().notNull().default([]),
+
+    /**
+     * The regions and cells this list implies, and whether to create them.
+     *
+     * Beside the rows rather than inside them because several rows share one
+     * planned cell, and because "this region does not exist yet" is a
+     * statement about the church rather than about a person. Nothing here is
+     * acted on until the draft is committed, and committing it needs
+     * `groups.create` on top of `members.import_ai` — reshaping the church is
+     * a different authority from adding people to it.
+     *
+     * jsonb for the same reason `rows` is: this is the review screen's shape,
+     * it changes as the reviewer toggles things, and it is thrown away once
+     * the groups exist. `groups` is the table with the constraints.
+     */
+    structure: jsonb('structure').$type<StructurePlan>().notNull().default(EMPTY_PLAN),
 
     /**
      * What the model could not do, in its own words — the amber panel at the
