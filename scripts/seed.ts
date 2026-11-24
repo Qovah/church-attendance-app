@@ -4,8 +4,10 @@
  * Run with: pnpm db:seed
  */
 import 'dotenv/config'
+import { and, eq } from 'drizzle-orm'
 import { db, pool } from '../src/db'
 import { appSettings, groups, serviceTypes } from '../src/db/schema'
+import { UNASSIGNED_NAME } from '../src/lib/groups'
 
 /**
  * Placeholder names and times — rename them, or change how often they run, on
@@ -81,11 +83,42 @@ async function main() {
   }
   console.info(`  service types: ${SERVICE_TYPES.length} ensured`)
 
+  /*
+   * The hierarchy's two built-ins, in order: the catch-all region, then its
+   * catch-all cell. Both are found by `isUnassignedBucket`, never by name, and
+   * the app refuses to rename, archive or delete either.
+   *
+   * Idempotent via a select-then-insert rather than `onConflictDoNothing`,
+   * because the unique key is now (parent_id, name, type) and the cell's
+   * parent is only known once the region exists.
+   */
+  const existingRegion = await db.query.groups.findFirst({
+    where: and(eq(groups.type, 'region'), eq(groups.isUnassignedBucket, true)),
+    columns: { id: true },
+  })
+  const regionId =
+    existingRegion?.id ??
+    (
+      await db
+        .insert(groups)
+        .values({
+          name: UNASSIGNED_NAME,
+          type: 'region',
+          isUnassignedBucket: true,
+          description: 'Cells nobody has filed under a real region yet.',
+        })
+        .returning({ id: groups.id })
+    )[0]?.id
+
+  if (!regionId) throw new Error('Could not ensure the Unassigned region.')
+  console.info('  Unassigned region: ensured')
+
   await db
     .insert(groups)
     .values({
-      name: 'Unassigned',
+      name: UNASSIGNED_NAME,
       type: 'cell',
+      parentId: regionId,
       isUnassignedBucket: true,
       description:
         'Catch-all for members with no cell yet. Deliberately visible: members here have nobody responsible for marking them present, which would otherwise read as absent every week.',

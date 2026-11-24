@@ -25,10 +25,20 @@ export const memberStatusEnum = pgEnum('member_status', [
   'deceased',
 ])
 
+/**
+ * `ai_import` is its own value rather than folded into `app`.
+ *
+ * A record a model read off a photo of a sign-up sheet and a record a
+ * registrar typed in front of the person are not the same kind of fact, and
+ * when one of them turns out to be wrong — a misread digit, a name the model
+ * tidied — the first question is which batch it came from. Without a distinct
+ * source that question has no answer in SQL.
+ */
 export const memberSourceEnum = pgEnum('member_source', [
   'google_form',
   'spreadsheet_import',
   'app',
+  'ai_import',
 ])
 
 /**
@@ -84,7 +94,28 @@ export const educationLevelEnum = pgEnum('education_level', [
   'phd',
 ])
 
-export const groupTypeEnum = pgEnum('group_type', ['cell', 'ministry'])
+/**
+ * Three kinds, because there are now three behaviours.
+ *
+ * A `region` CONTAINS CELLS and nothing else: no member ever points at one, it
+ * never marks a roll, and its leader is accountable for whether the cells
+ * under them reported. A `cell` OWNS attendance — exactly one per member, via
+ * `members.primaryCellId`. A `ministry` is overlapping segmentation and owns
+ * nothing.
+ *
+ * The hierarchy is deliberately exactly two deep: a cell's `parentId` is its
+ * region, a region's `parentId` is always null, and a ministry has none. The
+ * column allows deeper nesting and nothing in the app uses it — a Zone between
+ * region and cell is a later decision, not a shape to half-support now.
+ *
+ * Declared parent-first rather than appended, because Postgres sorts an enum
+ * by declaration order: `order by type` then reads region → cell → ministry,
+ * which is the order the groups screen wants. Migration 0029 recreates the
+ * type instead of `ALTER TYPE ... ADD VALUE` to get it, which it had to do
+ * regardless — a value added by `ADD VALUE` cannot be *used* in the same
+ * transaction, and that migration inserts a region.
+ */
+export const groupTypeEnum = pgEnum('group_type', ['region', 'cell', 'ministry'])
 
 export const groupMemberRoleEnum = pgEnum('group_member_role', ['member', 'leader', 'assistant'])
 
@@ -136,3 +167,13 @@ export const smsBatchStatusEnum = pgEnum('sms_batch_status', [
 ])
 
 export const mergeStatusEnum = pgEnum('merge_status', ['pending', 'merged', 'distinct'])
+
+/**
+ * Where an AI-read member list has got to.
+ *
+ * `imported` and `discarded` are both terminal, and both keep the row: what
+ * somebody chose NOT to import is as much a part of the provenance as what
+ * they did, and a discarded draft is the only record that a reading was
+ * rejected as wrong.
+ */
+export const aiImportStatusEnum = pgEnum('ai_import_status', ['draft', 'imported', 'discarded'])

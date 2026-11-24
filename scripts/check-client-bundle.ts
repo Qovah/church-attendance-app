@@ -90,6 +90,21 @@ const FORBIDDEN_CONTENT: Array<[label: string, needle: string]> = [
    */
   ['the Cloudflare email token', 'CLOUDFLARE_EMAIL_TOKEN'],
   ['the email sending endpoint', 'email/sending/send'],
+  /*
+   * The AI importer. Its keys are the church's and are billable, so a leak
+   * costs money as well as disclosing a credential.
+   *
+   * The prompt is listed alongside them for a different reason: it is the
+   * only tell-tale that is *distinctive and harmless to publish*, which makes
+   * it the reliable detector. A key is absent from a dev build whether or not
+   * the module leaked, so testing for the key alone would pass for the wrong
+   * reason. The prompt string ships if and only if
+   * `src/lib/server/member-ai-import.ts` was bundled for the browser — which
+   * would also mean the SDK and both providers came with it.
+   */
+  ['an AI provider key', 'ANTHROPIC_API_KEY'],
+  ['an AI provider key', 'OPENAI_API_KEY'],
+  ['the member-extraction prompt', 'YOUR ONE JOB IS TO READ'],
 ]
 
 /**

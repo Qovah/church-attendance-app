@@ -65,6 +65,45 @@ export const PERMISSIONS = [
    */
   'members.read.phone',
   'members.read.address',
+  /**
+   * Add members in bulk by having an AI read a rough list.
+   *
+   * Its own permission, and not merely `members.create` plus a button, for
+   * two reasons that pull the same way:
+   *
+   *  - It is the only feature that sends member details to a third party,
+   *    outside Ghana. Granting that should be a deliberate act, visible on
+   *    the roles screen, rather than something a secretary acquires by being
+   *    allowed to add one person at a time.
+   *  - It creates many records at once from a source nobody has checked. The
+   *    review step is what makes that safe, and the permission is what
+   *    decides whose review counts.
+   */
+  'members.import_ai',
+
+  /* Cell meetings --------------------------------------------------- */
+  /**
+   * A cell's own gathering, usually in a home. Separate from `attendance.*`
+   * because it is a different event with a different scope: a service is
+   * church-wide, a cell meeting is one cell's (see the comment on the
+   * `cell_meetings` table).
+   */
+  'cell_meetings.read',
+  'cell_meetings.create',
+  'cell_meetings.update',
+  'cell_meetings.delete',
+  /**
+   * Read the offering recorded at a cell meeting.
+   *
+   * Its own permission, split off from `cell_meetings.read` for the same
+   * reason `members.read.address` is split from `members.read`: it is a
+   * different kind of exposure. This is cash counted in somebody's living
+   * room and attributed to a named host — a figure that will eventually be
+   * disputed, and one that nobody needs in order to know who came. Redaction
+   * is server-side, so a role without this never receives the number, and it
+   * is dropped from exports rather than blanked in the UI.
+   */
+  'cell_meetings.read.offering',
 
   /* Cells and ministries -------------------------------------------- */
   'groups.read',
@@ -143,10 +182,6 @@ export const PERMISSIONS = [
 
   /* The audit log --------------------------------------------------- */
   'audit.read',
-
-  /* Spreadsheet import --------------------------------------------- */
-  'imports.read',
-  'imports.create',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -243,6 +278,12 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: 'members.create', label: 'Add members' },
       { id: 'members.update', label: 'Edit members' },
       { id: 'members.delete', label: 'Delete members' },
+      {
+        id: 'members.import_ai',
+        label: 'Add members in bulk from a rough list',
+        description:
+          'Paste a WhatsApp list or photograph a sign-up sheet and let an AI read it. What you paste or upload is sent to an AI provider outside Ghana. Every record is reviewed before anything is saved.',
+      },
     ],
   },
   {
@@ -270,6 +311,27 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: 'service_types.create', label: 'Add a kind' },
       { id: 'service_types.update', label: 'Edit a kind' },
       { id: 'service_types.delete', label: 'Delete a kind' },
+    ],
+  },
+  {
+    key: 'cell_meetings',
+    label: 'Cell meetings',
+    description: "A cell's own gathering in a home — who came, who hosted, and what was given.",
+    permissions: [
+      { id: 'cell_meetings.read', label: 'See cell meetings' },
+      { id: 'cell_meetings.create', label: 'Record a meeting and mark who came' },
+      {
+        id: 'cell_meetings.update',
+        label: 'Edit a meeting',
+        description: 'Includes reopening one whose roll was finished.',
+      },
+      { id: 'cell_meetings.delete', label: 'Delete a meeting' },
+      {
+        id: 'cell_meetings.read.offering',
+        label: 'See the offering figure',
+        description:
+          'Money, not attendance. Held separately so a leader can record who came without the church’s cash being visible to everyone who can read a roll.',
+      },
     ],
   },
   {
@@ -396,15 +458,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       },
     ],
   },
-  {
-    key: 'imports',
-    label: 'Imports',
-    description: 'Loading the membership spreadsheet.',
-    permissions: [
-      { id: 'imports.read', label: 'See past imports' },
-      { id: 'imports.create', label: 'Run an import' },
-    ],
-  },
 ]
 
 /** Flat lookup of label by id, for rendering a permission outside its group. */
@@ -504,6 +557,14 @@ export const SEEDED_ROLES: {
       'members.read.phone',
       'members.read.address',
       'groups.read',
+      /*
+       * Leadership reads cell meetings including the offering: "what did the
+       * cells give" is a question this role is asked, and withholding it
+       * would send them back to asking each leader by phone.
+       */
+      'cell_meetings.read',
+      'cell_meetings.read.offering',
+      'cell_meetings.update',
       'services.read',
       'services.create',
       'services.update',
@@ -550,6 +611,16 @@ export const SEEDED_ROLES: {
       'attendance.read',
       'attendance.create',
       'attendance.delete',
+      /*
+       * The cell leader is the person who actually holds the meeting, so
+       * recording one is the core of this role, not an extra. The offering
+       * permission comes with it because they are the one who counted the
+       * money — hiding their own figure back from them would be theatre.
+       * They cannot edit a finished roll; that is `cell_meetings.update`.
+       */
+      'cell_meetings.read',
+      'cell_meetings.create',
+      'cell_meetings.read.offering',
       'reports.read',
     ],
   },
@@ -576,6 +647,15 @@ export const SEEDED_ROLES: {
       'attendance.create',
       'attendance.delete',
       'attendance.approve',
+      /*
+       * Sees that meetings happened and who came, but not the offering: the
+       * secretary keeps the roll, and the money is not part of that job. It
+       * is one checkbox away on the Roles screen if the church decides
+       * otherwise.
+       */
+      'cell_meetings.read',
+      'cell_meetings.create',
+      'cell_meetings.update',
       'duplicates.read',
       'duplicates.resolve',
       'settings.read',
@@ -618,6 +698,24 @@ export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
   'members.create': ['members.read'],
   'members.update': ['members.read'],
   'members.delete': ['members.read'],
+  /*
+   * Reviewing a draft means reading the roster it is compared against — the
+   * whole value of the review screen is "this looks like somebody you already
+   * have" — and committing it creates members.
+   */
+  'members.import_ai': ['members.read', 'members.create'],
+  /*
+   * Recording a meeting means picking the cell and its members, so the cell
+   * list and the roster are both load-bearing. Without them the screen opens
+   * to empty pickers, which reads as a broken feature rather than a missing
+   * grant. The offering permission needs only `cell_meetings.read`: it widens
+   * what a reader sees, it does not let them record anything.
+   */
+  'cell_meetings.read': ['groups.read'],
+  'cell_meetings.create': ['cell_meetings.read', 'members.read'],
+  'cell_meetings.update': ['cell_meetings.read'],
+  'cell_meetings.delete': ['cell_meetings.read'],
+  'cell_meetings.read.offering': ['cell_meetings.read'],
   'groups.create': ['groups.read'],
   'groups.update': ['groups.read'],
   'groups.delete': ['groups.read'],
@@ -640,13 +738,6 @@ export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
   'roles.update': ['roles.read'],
   'roles.delete': ['roles.read'],
   'settings.update': ['settings.read'],
-  /*
-   * An import creates members, so it needs the permission that creates them —
-   * and the one that reads them, since it compares every new row against the
-   * roster to build the duplicate queue.
-   */
-  'imports.create': ['imports.read', 'members.read', 'members.create'],
-
   /*
    * The attendance screen lists the gatherings to mark against and the people
    * to tick off. Without both it is an error page.

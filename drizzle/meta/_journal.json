@@ -190,6 +190,41 @@
       "when": 1794285414685,
       "tag": "0026_manual_workflow_trigger",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795512074704,
+      "tag": "0027_lucky_squadron_sinister",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795512748301,
+      "tag": "0028_admin_roles_get_ai_import",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795519764965,
+      "tag": "0029_yummy_maverick",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795520734698,
+      "tag": "0030_cultured_kate_bishop",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795520735698,
+      "tag": "0031_cell_meeting_permissions",
+      "breakpoints": true
     }
   ]
 }

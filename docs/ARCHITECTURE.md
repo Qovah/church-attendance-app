@@ -102,7 +102,9 @@ Confirmed choice. The deciding factor is that **your users may not have email ad
 10. **Vercel response bodies cap at 4.5 MB.** Large PDFs go to Blob storage and are served by redirect.
 11. **Never export a plain function from a server module a component imports.** `createServerFn` exports are replaced with client stubs, so importing one from a route is safe. A _plain_ exported function is not replaced: the browser then evaluates the whole module, including its `import { db } from '@/db'`, pulls `pg` into the client bundle and throws `ReferenceError: Buffer is not defined` during init. Hydration dies **app-wide** — forms fall back to native submits, buttons stop responding — and nothing on screen says why. Shared plain helpers live in a module no component imports (`segment-engine.ts`, `absence.ts`); client-safe display helpers live outside `lib/server` entirely (`lib/sms/display.ts`). `export type` is erased and always safe.
 12. **Drizzle only qualifies column names when the query has a join.** A correlated subquery written as ``sql`(select count(*) from ${services} where ${services.serviceTypeId} = ${serviceTypes.id})` `` renders as `where "service_type_id" = "id"` with no table prefixes, so inside the subquery _both_ sides resolve to the inner table. The comparison becomes `services.service_type_id = services.id`, which is never true: every count comes back 0, no error is raised, and the screen confidently reports "never held" for a service held every week. The identical pattern in `groups.ts` is correct only because that query happens to have a `leftJoin` forcing qualification. Prefer `leftJoin` + `groupBy` with `count(<non-null column>)` — and note `count(*)` there would report 1 for a parent with no children, because the left join hands it one all-null row.
-13. **A custom column on `user` must be declared in `user.additionalFields`** or Better Auth silently strips it from the session. The column keeps its value in the database and `getSession` reports the default, so a flag like `mustChangePassword` reads as `false` and whatever it guards never fires. It fails open, and nothing logs it.
+13. **A drizzle `alias()` interpolated into a `sql` template emits only the alias name.** Not `"groups" "region_cell"` — just `"region_cell"`. Used in a `select` list or a `where` it is correct, because the alias is already in the statement's `from`; used inside a **correlated subquery's own `from`** it names a relation that does not exist, and the query throws `relation "region_cell" does not exist`, which in a loader means the whole page 500s. This is the louder sibling of item 12: there the unaliased self-reference silently resolved both sides to the same table and returned 0 with no error. Prefer a second grouped query and a `Map` over a self-referencing subquery; `fetchGroups` counts a region's cells and members that way for exactly this reason.
+
+14. **A custom column on `user` must be declared in `user.additionalFields`** or Better Auth silently strips it from the session. The column keeps its value in the database and `getSession` reports the default, so a flag like `mustChangePassword` reads as `false` and whatever it guards never fires. It fails open, and nothing logs it.
 
 ---
 
@@ -121,6 +123,14 @@ The critical consequence: **we must know whether the roll was actually taken.** 
 **Why the service and not the cell.** An earlier draft tracked completion per group per service, on the assumption that every member sits in a cell and their leader marks them. That assumption is false here: cell membership is optional and most of this roster has none. Anchoring absence to a cell roll would have left everyone without a cell permanently uncounted — not flagged, not chased, simply invisible to every report — which is the exact failure the old spreadsheet had. The service is the only unit every member is in scope for, so the service is what closes.
 
 `group_rolls` survives as optional per-cell bookkeeping: it answers "was Grace cell actually walked through?", which is what tells a pastor whether a cell's zero is real or merely unmarked. It is a progress marker, not the source of truth.
+
+**It is now written to** (`src/lib/server/cell-rolls.ts`). A leader working their own cell on the attendance screen gets a "Done — cell reported" action, and that claim is what makes a cell's zero legible: _nobody came_ and _nobody looked_ need opposite responses — visit the members, or ring the leader — and every report downstream showed the same blank for both. Three properties are deliberate:
+
+- **Reporting with nobody present is allowed.** A cell where genuinely nobody came is a real report. Requiring a mark first would push leaders into marking somebody present to make the button work, which corrupts the attendance data to satisfy the progress marker.
+- **Reporting twice is accepted, and the first report wins.** It is a phone, and a double tap must not rewrite who reported it or when.
+- **Nothing here changes absence.** `services.roll_closed_at` is still the only thing that turns blanks into absences. Completing is `attendance.create`, the same permission as marking and not cell-scoped, because on a Sunday the bottleneck must never be a permission; withdrawing a completion is `attendance.update`, because by then a region leader has been told that cell is done.
+
+The **accountability grid** (`/reports/regions`) reads these rows as cells × recent gatherings, rolled up per region, and counts **only services whose roll has closed** — before closing, "has not reported" is not a finding, it is a Sunday in progress, and a grid that was red every Sunday morning would train everyone to ignore it.
 
 ### 4.2 Schema
 
@@ -157,10 +167,15 @@ households                     -- solves the 69 shared-phone rows
   -- prevents SMS hitting one handset four times
 
 groups
-  id, name, type enum(cell, ministry)   -- two types, because there are two behaviours
-  parent_id uuid fk null
+  id, name, type enum(region, cell, ministry)  -- three types, three behaviours
+  parent_id uuid fk null        -- a CELL's region. Null on a region and a ministry.
   leader_member_id uuid fk -> members null   -- a MEMBER, not a user: see §4.3
+  is_unassigned_bucket bool     -- a built-in catch-all: one region, one cell per region
   is_active bool
+  unique nulls not distinct (parent_id, name, type)
+      -- per region, not per type: two regions may each have a "Grace" cell, and
+      -- every region has an "Unassigned" one. NULLS NOT DISTINCT is what keeps
+      -- the parentless rows (ministries, regions) unique at all.
 
 group_members
   group_id, member_id, role enum(member, leader, assistant), joined_at
@@ -234,15 +249,80 @@ Better Auth owns `user`, `session`, `account`, `verification`. We extend `user` 
 
 ### 4.3 Group membership rule — **confirmed**
 
-GHLC runs **both cells and ministries**, so the two serve different purposes and must not be conflated:
+GHLC runs **regions, cells and ministries**, so the three serve different purposes and must not be conflated:
 
+- **Regions own cells, never members.** A cell's `parent_id` is its region. No member ever points at a region — a member's region is derived through their cell — and a region never marks a roll. Its leader's job is accountability: whether the cells under them reported at all.
 - **Cells own attendance.** `members.primary_cell_id` points at exactly one group of `type = cell`, and that cell's leader is the person responsible for marking them. This is pastoral ownership.
-- **Ministries are for segmentation.** `group_members` allows unlimited overlapping membership of choir, ushers, media, protocol. A ministry leader never marks a roll — otherwise the same person gets marked twice by two leaders.
-- A seeded **"Unassigned"** cell catches every member without one, owned explicitly by an admin. This makes the gap _visible_ on the roster-health report instead of silently rendering someone absent every week forever.
+- **Ministries are for segmentation.** `group_members` allows unlimited overlapping membership of choir, ushers, media, protocol. A ministry leader never marks a roll — otherwise the same person gets marked twice by two leaders. Ministries are **church-wide and have no region**, because a choir spans regions and filing it under one would hide the other regions' singers from it.
+- **The hierarchy is exactly two deep.** `parent_id` could nest further and nothing does; a Zone between region and cell is a later decision, not a shape to half-support now.
+- A seeded **"Unassigned"** cell catches every member without one, owned explicitly by an admin. This makes the gap _visible_ on the roster-health report instead of silently rendering someone absent every week forever. There is now **one per region**, so a region leader can chase the people in their region who are in no cell, plus a seeded **"Unassigned" region** holding cells nobody has filed yet. Both are found by `is_unassigned_bucket`, never by name, and the app refuses to rename, archive or delete either. Code wanting the church-wide fallback — the import, a walk-up registration — wants the bucket of the Unassigned region specifically (`unassignedFallbackCellId`); `findFirst` on the flag alone would scatter members across regions at random.
+- **Region attribution is read off the hierarchy as it is today.** Move a cell to another region and last month's region figures change with it. Deliberate: one source of truth, no snapshot join on every report. The move is audited with both regions, and the UI says so where a cell is moved.
 - `unique (service_id, member_id)` is the backstop: even if two people mark someone, they count once.
 - **A cell's leader is a member, not a user.** `groups.leader_member_id` references `members.id`. It pointed at `user.id` originally, which meant the leader picker could only offer the two people who happened to have logins while the other ~908 cell leaders were unnameable. Leading a cell is a fact about the church; having an account is a fact about the app. Being named here grants **no** app access — that is a separate explicit action, see §5.
 
 **Youth are mixed into the regular cells** — there is no separate youth structure, so no special-casing in the model. Youth-specific reporting still works off `birth_date` / `age_group_reported`, and segments can target the 13–19 band without a dedicated group.
+
+### 4.3a Cell meetings — a cell's own gathering
+
+A cell meets midweek, usually in a home. That is **not** a `service`, and the
+distinction is load-bearing rather than tidy-minded.
+
+A service is church-wide: every member is in scope for it, which is exactly
+what makes absence derivable from "the roll closed and no attendance row
+exists" (§4.1). A cell meeting is one cell's event, and only that cell's
+members are in scope. Reusing `services` would mean either every member counts
+as absent from every cell's midweek meeting — nine hundred false absences a
+week — or the absence rule needs a special case per row, which is how a
+derivation stops being trustworthy.
+
+So cell meetings have their own tables (`cell_meetings`,
+`cell_meeting_attendance`, `cell_meeting_visitors`) and sit **outside the
+absence machinery entirely**. Missing them feeds their own reports and
+cell-to-cell comparisons; it never feeds the 3-consecutive-misses follow-up
+alarm, for the same reason midweek service does not (§4.4). The Sunday
+watchlist is what drives pastoral follow-up and SMS, and diluting it with
+midweek attendance would flood it with people who are in church every week.
+
+What each table is for:
+
+- **`cell_meetings`** — one row per cell per day, enforced by a unique
+  constraint, because a double-tapped "record" otherwise leaves two
+  half-marked rolls that both look real. Carries the host (a **member**, like
+  a cell's leader and for the same reason), the venue, when it actually
+  started, a free-text note, a visitor count, and `completed_at` — which
+  separates "nobody came" from "nobody has typed it in" exactly as
+  `group_rolls.completed_at` does for a Sunday, and like it makes nobody
+  absent. Finishing a roll is allowed with nobody marked: a meeting where only
+  the leader turned up is a real thing to record.
+- **`cell_meeting_attendance`** — presence only, no status column. There is no
+  `excused` because this feature never feeds a streak, so the value would
+  describe nothing.
+- **`cell_meeting_visitors`** — a holding pen, deliberately not `members`. A
+  cell meeting is where new people most often appear first, and the leader
+  entering one does not hold `members.create`; putting unreviewed names
+  straight onto the roll is what the duplicate queue exists to prevent.
+  `converted_member_id` is filled in when somebody with the right permission
+  turns a visitor into a member, so the history ("first showed up at Grace
+  cell in March") survives rather than being replaced.
+
+**Money is a separate permission.** `offering_minor` holds integer pesewas —
+never a float, because a year of offerings gets summed and somebody is then
+asked to account for the total. Reading it needs
+`cell_meetings.read.offering`, split off from `cell_meetings.read` the way
+`members.read.address` is split from `members.read` and for a sharper reason:
+this is cash counted in somebody's living room, attributed to a named host,
+that will eventually be disputed. Three consequences, each enforced
+server-side and tested:
+
+- a role without it never **receives** the figure — it is absent from the
+  payload and from exports, not hidden by the UI;
+- it cannot **write** one either, because a value you cannot read back is one
+  you cannot check, and a wrong offering nobody can see is worse than none;
+- such a role editing a meeting does not **wipe** the figure it never saw.
+
+The amount is also kept out of the audit log, which has no notion of the
+permission and is readable by roles that lack it. That a figure was set, and
+by whom, is recorded; the amount lives in one place.
 
 ### 4.4 Absence streak rule
 
@@ -281,8 +361,8 @@ from roles r join role_permissions rp on rp.role_id = r.id order by 1, 3;
 ```
 
 Three tables: `roles`, `role_permissions`, `user_roles`. The _vocabulary_ of
-grantable permissions is `src/lib/permission-catalog.ts` — 47 of them, named
-`feature.action` across 14 features — and it is the one thing that is still
+grantable permissions is `src/lib/permission-catalog.ts` — 59 of them, named
+`feature.action` across 17 features — and it is the one thing that is still
 code, because a permission only means something if something enforces it.
 
 Scope (`all` or `own_cell`) is a property of the **role**, so `members.read` is
@@ -474,15 +554,15 @@ Apps Script form sync; nightly read-only mirror export; roster-health dashboard;
 
 All seven original open questions are resolved (2026-10-29):
 
-| Question            | Decision                                                                   | Effect                                                                                          |
-| ------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Group structure     | **Both cells and ministries**                                              | Cells own attendance via `primary_cell_id`; ministries are overlapping segmentation only (§4.3) |
-| Who marks under-18s | **Mixed into regular cells**                                               | No youth structure to model; youth reporting via age fields and segments                        |
-| Excused absences    | **Present/absent only in v1**                                              | Single-gesture attendance screen; `excused` reserved in the enum for later                      |
-| Photos              | **Design for them, collect later**                                         | `members.photo_url` nullable, initials fallback, no upfront collection effort                   |
-| Service types       | **Four**: First Sunday, Second Sunday, Midweek/Bible study, Prayer meeting | Seeded in phase 0; each gets its own roll and reports                                           |
-| Absence threshold   | **3 consecutive misses**                                                   | In `app_settings`; Sunday services only count toward the streak (§4.4)                          |
-| Administration      | **Multiple technical admins + office staff/secretary**                     | Self-service user management moves **into phase 0** — it cannot be deferred or seeded by hand   |
+| Question            | Decision                                                                   | Effect                                                                                                                           |
+| ------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Group structure     | **Regions, cells and ministries**                                          | Regions hold cells; cells own attendance via `primary_cell_id`; ministries are overlapping, church-wide segmentation only (§4.3) |
+| Who marks under-18s | **Mixed into regular cells**                                               | No youth structure to model; youth reporting via age fields and segments                                                         |
+| Excused absences    | **Present/absent only in v1**                                              | Single-gesture attendance screen; `excused` reserved in the enum for later                                                       |
+| Photos              | **Design for them, collect later**                                         | `members.photo_url` nullable, initials fallback, no upfront collection effort                                                    |
+| Service types       | **Four**: First Sunday, Second Sunday, Midweek/Bible study, Prayer meeting | Seeded in phase 0; each gets its own roll and reports                                                                            |
+| Absence threshold   | **3 consecutive misses**                                                   | In `app_settings`; Sunday services only count toward the streak (§4.4)                                                           |
+| Administration      | **Multiple technical admins + office staff/secretary**                     | Self-service user management moves **into phase 0** — it cannot be deferred or seeded by hand                                    |
 
 ### Still to confirm (non-blocking)
 
@@ -835,3 +915,99 @@ best 20 now come back, but a truncated list still reads as absence — the
 indicator is the cheap half of that and worth adding. The nickname column is
 the other half: no algorithm recovers a name the database does not store, and
 the office knows people by names that never reached the registration form.
+
+### 13.12 A third way in: a rough list, read by a model
+
+§9 describes two routes onto the roll: the bulk spreadsheet, and the
+registration form one person at a time. In practice a third one kept
+happening outside the app entirely — a cell leader sends a list of names down
+a WhatsApp group, or photographs a sign-up sheet, and somebody with
+`members.create` retypes it. Only a few people hold that permission, so the
+retyping is a bottleneck, and what does not get retyped does not exist.
+
+`members.import_ai` adds that route. A model reads the paste, the photo or the
+PDF; the result is a **draft**, reviewed by a person, and only then members.
+
+**The division of labour is the design.** The model reads and nothing else.
+Every judgement with a consequence is made by the same code the other two
+routes use:
+
+| Question                            | Decided by                       |
+| ----------------------------------- | -------------------------------- |
+| Is this a valid phone number?       | `parsePhone`                     |
+| Which part is the surname?          | `parseFullName`                  |
+| Is this person already on the roll? | `scoreRegistrationMatch`         |
+| What membership stage?              | the reviewer, once for the batch |
+| Does this record get written?       | the reviewer, per row            |
+
+The reason is §4's reason, applied to a less reliable source. The duplicate
+scorers in `src/lib/duplicate-match.ts` were calibrated against _this_ roster
+— against "Yeboah Solomon / Solomon Yeboah" being one person and two
+unrelated people sharing an Akan day-name. A model asked the same question
+answers confidently either way, and a second uncalibrated opinion that
+disagrees with the Duplicates queue is worse than no opinion.
+
+`scoreRegistrationMatch` is used rather than the importer's `scoreMemberPair`
+deliberately: this is the registration-desk situation — a thin record, in
+front of somebody who can still walk away — and the importer's scorer, tuned
+for two complete records, stays quiet about exactly the near-miss spellings a
+model reading handwriting produces.
+
+**Nothing is auto-merged**, exactly as in §9.4. A close match is shown in the
+review dialog with a one-click "Keep both", and after import the pair goes to
+`merge_candidates` like any other.
+
+**Drafts persist** (`ai_import_drafts`). A reading costs money and seconds, a
+review may need somebody to go and ask, and `import_rows` already establishes
+that lossy input keeps its provenance forever. The uploaded **bytes are not
+kept** — filename, media type and size only. A photo of a sign-up sheet is a
+page of other people's details, and an un-surfaced, un-pruned second store of
+those is not something to create by accident.
+
+**Stage and attendance belong to the row, not the batch.** The first build put
+one membership stage in the footer and applied it to everyone; it silently
+relabelled established members as first timers, which drives follow-up at
+people who do not need it. Both now live on the draft row — a template
+spreadsheet supplies the stage per person from its own "first time" column,
+and the review toolbar changes either in bulk for the ticked rows. The only
+genuinely batch-wide settings left are the cell and the gathering.
+
+**Marking people present.** The dialog can register the imported people at
+a gathering and mark them present in the same action. Two separate fields,
+because they are two separate claims and attendance figures get disputed:
+somebody entered from a sign-up sheet on Thursday registered at Sunday's
+service without necessarily being marked present at it by this import. The
+guards are `createMember`'s, unchanged — `attendance.create` is re-checked
+server-side, and the service is locked `FOR UPDATE` and re-read inside the
+transaction so a roll closing mid-import cannot be written into after it was
+signed off (§4.1: closing the roll is the moment unmarked members become
+absences, so a late write silently changes a published figure).
+
+**One door, two readers.** §9's spreadsheet importer and this one are now the
+same button. A sheet whose columns we recognise is parsed on our own server
+and never reaches a model; anything else goes to the AI, a spreadsheet among
+them being handed over as text rather than as a file that no provider accepts.
+Both produce the same draft, so there is one review screen, one set of flags
+and one commit path. The old `importMembers` endpoint — which wrote ~1,000
+members straight to the roll with no review — was deleted along with the
+`imports.read`/`imports.create` permissions; `pnpm import:members` still
+exists for a terminal, and is now the only way to bypass review.
+
+**Review is scaled to the file.** Under 150 people it is row-by-row; above it,
+a summary. A dialog listing 1,000 rows claims an inspection nobody performs,
+and per-row roster matching at that size is a million comparisons inside one
+request. Large imports get their duplicates the way §9.3 always did.
+
+**Unfinished reviews are not allowed to vanish.** The number of people sitting
+in a saved draft is the first entry under "Needs your attention" on the
+dashboard. These are people somebody wrote down and started adding who are on
+no roll at all; every other item on that list is a record that exists and is
+merely incomplete.
+
+**Cross-border transfer.** This is the only part of the app that sends member
+details to a third party, and it sends them outside Ghana — a Data Protection
+Act decision, not a deployment detail. Three things narrow it: the roster is
+never sent (matching happens locally, after the model answers, against data
+the model never sees); the permission is separate from `members.create`, so
+granting it is deliberate and visible on the Roles screen; and the dialog says
+so in plain words on the screen where the person presses the button.

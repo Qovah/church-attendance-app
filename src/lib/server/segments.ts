@@ -42,6 +42,7 @@ import { formatPhoneForDisplay } from '@/lib/phone'
 import { normalizeText, rankBySearch, tokenize } from '@/lib/search'
 import { recordAudit } from '@/lib/server/audit'
 import { requirePermission } from '@/lib/server/middleware'
+import { listCellOptions } from '@/lib/server/group-tree'
 import {
   describeSegment,
   resolveSegment,
@@ -102,7 +103,8 @@ export const fetchSegmentOptions = createServerFn({ method: 'GET' })
     ])
 
     return {
-      cells: groupRows.filter((g) => g.type === 'cell').map((g) => ({ id: g.id, name: g.name })),
+      /* Region-qualified: every region has an "Unassigned" cell. */
+      cells: await listCellOptions({ activeOnly: true }),
       ministries: groupRows
         .filter((g) => g.type === 'ministry')
         .map((g) => ({ id: g.id, name: g.name })),
@@ -318,7 +320,7 @@ export const previewSegment = createServerFn({ method: 'POST' })
   .handler(async ({ data }): Promise<SegmentPreview> => {
     const resolution = await resolveSegment(data)
     const [cells, ministries, named] = await Promise.all([
-      db.select({ id: groups.id, name: groups.name }).from(groups).where(eq(groups.type, 'cell')),
+      listCellOptions(),
       db
         .select({ id: groups.id, name: groups.name })
         .from(groups)

@@ -75,12 +75,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { ImportMembersDialog } from '@/components/import-members-dialog'
+import { AddMembersDialog } from '@/components/add-members-dialog'
 import { saveBase64File } from '@/lib/download'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { membersQueryOptions } from '@/lib/queries/members'
 import { createSearcher } from '@/lib/search'
 import { type MemberListRow, assignMembersToCell, downloadMembersCsv } from '@/lib/server/members'
+import { qualifiedCellName } from '@/lib/groups'
 
 export const Route = createFileRoute('/_app/members/')({
   loader: ({ context }) => context.queryClient.query(membersQueryOptions),
@@ -138,7 +139,7 @@ function MembersPage() {
     onSuccess: (result) => saveBase64File(result.base64, result.filename, 'text/csv;charset=utf-8'),
     onError: (e: Error) => toast.error(e.message),
   })
-  const mayImport = session.permissions.includes('imports.create')
+  const mayBulkAdd = session.permissions.includes('members.import_ai')
 
   const [selectedIds, setSelectedIds] = useState<Record<string, true>>({})
   const [assigning, setAssigning] = useState(false)
@@ -280,8 +281,13 @@ function MembersPage() {
   const unassignedCount = data.members.filter(
     (m) => m.cellName === null || m.cellId === null,
   ).length
-  const bucketName = data.cells.find((c) => c.isUnassignedBucket)?.name
-  const inBucket = data.members.filter((m) => m.cellName === bucketName).length
+  /*
+   * Matched on id, not name. Every region has a cell called "Unassigned" now,
+   * so a name comparison counts whoever happens to share the spelling and
+   * misses nothing only by luck.
+   */
+  const bucketIds = new Set(data.cells.filter((c) => c.isUnassignedBucket).map((c) => c.id))
+  const inBucket = data.members.filter((m) => m.cellId && bucketIds.has(m.cellId)).length
 
   // `getRowCount()` is the count after filtering; `rows.length` is just this page.
   const filteredCount = table.getRowCount()
@@ -310,8 +316,9 @@ function MembersPage() {
               {csv.isPending ? 'Exporting…' : 'Export members Excel'}
             </Button>
           ) : null}
-          {mayImport ? (
-            <ImportMembersDialog
+          {mayBulkAdd ? (
+            <AddMembersDialog
+              cells={data.cells.filter((c) => !c.isUnassignedBucket)}
               onImported={() => queryClient.invalidateQueries({ queryKey: ['members'] })}
             />
           ) : null}
@@ -533,7 +540,7 @@ function MembersPage() {
                 <SelectContent>
                   {data.cells.map((c) => (
                     <SelectItem key={c.id} value={c.id}>
-                      {c.name}
+                      {qualifiedCellName(c.name, c.regionName)}
                     </SelectItem>
                   ))}
                 </SelectContent>

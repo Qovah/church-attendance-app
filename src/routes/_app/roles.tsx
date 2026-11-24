@@ -321,7 +321,7 @@ function RoleDialog({
   /*
    * Each included permission mapped to what pulled it in, so the note can
    * name it. Built once per render rather than per checkbox — `requiredBy`
-   * walks the whole set, and there are 47 of them.
+   * walks the whole set, and there are ~60 of them.
    */
   const impliedBy = new Map<Permission, Permission[]>(
     draft.permissions
