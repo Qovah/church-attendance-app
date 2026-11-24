@@ -231,27 +231,28 @@ will be. Find signal and carry on.
 
 ## Commands
 
-| Command                                         | Purpose                                          |
-| ----------------------------------------------- | ------------------------------------------------ |
-| `pnpm dev`                                      | Dev server on :3000                              |
-| `pnpm build` / `pnpm start`                     | Production build, then serve it in workerd       |
-| `pnpm deploy`                                   | Build and push to Cloudflare Workers             |
-| `pnpm cf:tail`                                  | Live logs from the deployed Worker               |
-| `pnpm typecheck`                                | `tsc --noEmit`                                   |
-| `pnpm lint` / `pnpm lint:types`                 | oxlint, with type-aware rules                    |
-| `pnpm format`                                   | oxfmt                                            |
-| `pnpm db:generate` / `db:migrate` / `db:studio` | Drizzle schema workflow                          |
-| `pnpm db:seed`                                  | Idempotent seed                                  |
-| `pnpm import:members`                           | Spreadsheet import + duplicate detection         |
-| `pnpm check:imports`                            | Import guard rails over real HTTP                |
-| `pnpm tsx scripts/check-merge.ts`               | Asserts merge invariants, then rolls back        |
-| `pnpm tsx scripts/check-phone.ts`               | Phone parser against real source values          |
-| `pnpm check:groups`                             | Group CRUD guard rails over real HTTP            |
-| `pnpm check:attendance`                         | Attendance guard rails over real HTTP            |
-| `pnpm check:services`                           | Service-type guard rails over real HTTP          |
-| `pnpm check:reports`                            | Report correctness + PDF over real HTTP          |
-| `pnpm check:sms`                                | Segments, sending and resume over real HTTP      |
-| `pnpm auth:set-password <phone-or-email>`       | Set a password from the CLI (bootstrap/recovery) |
+| Command                                         | Purpose                                           |
+| ----------------------------------------------- | ------------------------------------------------- |
+| `pnpm dev`                                      | Dev server on :3000                               |
+| `pnpm build` / `pnpm start`                     | Production build, then serve it in workerd        |
+| `pnpm deploy`                                   | Build and push to Cloudflare Workers              |
+| `pnpm cf:tail`                                  | Live logs from the deployed Worker                |
+| `pnpm typecheck`                                | `tsc --noEmit`                                    |
+| `pnpm lint` / `pnpm lint:types`                 | oxlint, with type-aware rules                     |
+| `pnpm format`                                   | oxfmt                                             |
+| `pnpm db:generate` / `db:migrate` / `db:studio` | Drizzle schema workflow                           |
+| `pnpm db:seed`                                  | Idempotent seed                                   |
+| `pnpm import:members`                           | Spreadsheet import from the CLI (bypasses review) |
+| `pnpm tsx scripts/check-merge.ts`               | Asserts merge invariants, then rolls back         |
+| `pnpm tsx scripts/check-phone.ts`               | Phone parser against real source values           |
+| `pnpm check:groups`                             | Group CRUD guard rails over real HTTP             |
+| `pnpm check:attendance`                         | Attendance guard rails over real HTTP             |
+| `pnpm check:services`                           | Service-type guard rails over real HTTP           |
+| `pnpm check:reports`                            | Report correctness + PDF over real HTTP           |
+| `pnpm check:sms`                                | Segments, sending and resume over real HTTP       |
+| `pnpm check:ai-import`                          | AI bulk import guard rails (no model call)        |
+| `CHECK_AI_LIVE=true pnpm check:ai-import`       | …and one real model call. Costs money.            |
+| `pnpm auth:set-password <phone-or-email>`       | Set a password from the CLI (bootstrap/recovery)  |
 
 ## Deploying
 
@@ -413,6 +414,89 @@ Collected while building this; most cost real debugging time.
     inside the request: a `.refine()` rather than `.max()`, a value computed
     in the component body rather than beside it. Reproduce with
     `pnpm build && pnpm start`, never with `pnpm dev`.
+
+22. **`ANTHROPIC_BASE_URL` in your shell silently redirects the AI importer.**
+    The AI SDK's Anthropic provider reads it, so if an AI coding tool has
+    exported it to a local proxy, every call 404s with "Not Found" while the
+    key is valid and the model exists — and the fallback quietly answers
+    instead, so the feature appears to work on the wrong model. The error
+    message names the endpoint for exactly this reason. Check with
+    `env | grep ANTHROPIC_BASE_URL` before debugging a key.
+
+### Adding members in bulk
+
+One button on the Members screen — **Add members** — covers every bulk route:
+a pasted WhatsApp list, a photo of a sign-up sheet, a PDF, an `.xlsx` or a
+`.csv`. There is deliberately no second "Import" button: from where the user
+stands it is one job ("here are some people, put them on the roll"), and which
+reader we use is ours to work out, not theirs to declare up front.
+
+**A recognised spreadsheet never reaches a model.** `looksLikeMemberTable`
+asks only for a column of names; if it matches, `parseMemberTable` reads it on
+our own server and nothing leaves Ghana. Only a shape we cannot make sense of
+falls through to the AI — and it goes as **text**, not as the file, because
+neither provider accepts a raw `.xlsx` and forwarding the bytes fails the
+whole request. The review screen says when that happened.
+
+Everything lands in the same place: a **draft** in `ai_import_drafts`, which a
+person reviews before anything is written.
+
+#### The division of labour is the design
+
+The model reads and nothing else. Every judgement with a consequence is made
+by the same code the other routes use:
+
+| Question                            | Decided by                                  |
+| ----------------------------------- | ------------------------------------------- |
+| Is this a valid phone number?       | `parsePhone`                                |
+| Which part is the surname?          | `parseFullName`                             |
+| Is this person already on the roll? | `scoreRegistrationMatch`                    |
+| What membership stage?              | the row itself — the sheet, or the reviewer |
+| Present at a gathering?             | the row itself, via the review toolbar      |
+| Does this record get written?       | the reviewer                                |
+
+The duplicate scorers in `src/lib/duplicate-match.ts` were calibrated against
+_this_ roster. A model asked the same question answers confidently either way,
+and a second uncalibrated opinion that disagrees with the Duplicates queue is
+worse than no opinion.
+
+#### Stage and attendance are per person, never per batch
+
+The first version put one membership stage in the footer and wrote it over
+every row. That was wrong twice over: a real list is mixed ("the new converts
+and a few regulars who came back"), and one value silently relabelled
+established members as first timers, which then drives follow-up at people who
+do not need it. A template spreadsheet sets the stage **per row** from its own
+"is this your first time" column, so a sheet arrives already correct.
+
+The same applies to attendance. "Registered at Sunday's service" and "was
+present at it" are different claims, and entering a sign-up sheet on Thursday
+is the first without being the second.
+
+#### Two review modes
+
+Under `ROW_BY_ROW_LIMIT` (150) people it is a table: tick rows, set stage,
+toggle attendance, drop. Above it — the ~1,000-row membership spreadsheet — it
+is a summary of counts and problems. That is not a cop-out: nobody reads row
+700 of a dialog, so a row-by-row screen for a file that size would claim an
+inspection that did not happen. Large drafts also skip per-row roster matching
+(a million comparisons in one request) and get their duplicates the way they
+always have, queued after the insert by `findDuplicatePairs`.
+
+**Nothing is ever auto-merged**, and a blocked row (a value the database
+cannot hold) refuses the whole import rather than being silently skipped.
+
+Drafts persist so a review survives a refresh, and the count of people waiting
+appears first under **Needs your attention** on the dashboard — otherwise a
+list half-checked on a Sunday is simply forgotten. The uploaded **bytes are
+not kept**: filename, media type and size only, because a photo of a sign-up
+sheet is a page of other people's details.
+
+Two models, tried in order: `claude-haiku-5-5`, then `gpt-6-luna`. Either key
+alone works. Which one read a list is recorded on the draft and in the audit
+log, and deliberately **not** shown in the UI — it is provenance, not news.
+Gated on `members.import_ai`, because this is the only feature that can send
+member data to a third party outside Ghana.
 
 ### The birthday scheduler
 

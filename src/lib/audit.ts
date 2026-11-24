@@ -43,6 +43,13 @@ export const AUDIT_ENTITY_TYPES = [
   'role',
   /* One run of the spreadsheet import, keyed by its batch. */
   'import_batch',
+  /*
+   * A list an AI read, before it became members. Its own entity because it
+   * has a life before any member exists: it is ingested, edited, and then
+   * either imported (at which point an `import_batch` takes over) or
+   * discarded, and the discard is the one event with no other record.
+   */
+  'ai_import_draft',
 ] as const
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]
@@ -63,6 +70,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   birthday_run: 'Birthday messages',
   role: 'Role',
   import_batch: 'Spreadsheet import',
+  ai_import_draft: 'Bulk list read by AI',
 }
 
 export const AUDIT_ACTIONS = [
@@ -139,6 +147,15 @@ export const AUDIT_ACTIONS = [
   'role.deleted',
 
   'import.ran',
+
+  /*
+   * Recorded at ingest and not only at import, because sending member
+   * details to a third party is itself the act worth being able to account
+   * for — it happened whether or not anybody pressed Import afterwards.
+   */
+  'ai_import.ingested',
+  'ai_import.discarded',
+  'ai_import.committed',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
@@ -215,6 +232,9 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'role.updated': 'Role permissions changed',
   'role.deleted': 'Role deleted',
   'import.ran': 'Spreadsheet imported',
+  'ai_import.ingested': 'List sent to AI to be read',
+  'ai_import.discarded': 'AI-read list discarded',
+  'ai_import.committed': 'Members added from an AI-read list',
 }
 
 export function auditActionLabel(action: string): string {

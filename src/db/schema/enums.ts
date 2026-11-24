@@ -25,10 +25,20 @@ export const memberStatusEnum = pgEnum('member_status', [
   'deceased',
 ])
 
+/**
+ * `ai_import` is its own value rather than folded into `app`.
+ *
+ * A record a model read off a photo of a sign-up sheet and a record a
+ * registrar typed in front of the person are not the same kind of fact, and
+ * when one of them turns out to be wrong — a misread digit, a name the model
+ * tidied — the first question is which batch it came from. Without a distinct
+ * source that question has no answer in SQL.
+ */
 export const memberSourceEnum = pgEnum('member_source', [
   'google_form',
   'spreadsheet_import',
   'app',
+  'ai_import',
 ])
 
 /**
@@ -136,3 +146,13 @@ export const smsBatchStatusEnum = pgEnum('sms_batch_status', [
 ])
 
 export const mergeStatusEnum = pgEnum('merge_status', ['pending', 'merged', 'distinct'])
+
+/**
+ * Where an AI-read member list has got to.
+ *
+ * `imported` and `discarded` are both terminal, and both keep the row: what
+ * somebody chose NOT to import is as much a part of the provenance as what
+ * they did, and a discarded draft is the only record that a reading was
+ * rejected as wrong.
+ */
+export const aiImportStatusEnum = pgEnum('ai_import_status', ['draft', 'imported', 'discarded'])

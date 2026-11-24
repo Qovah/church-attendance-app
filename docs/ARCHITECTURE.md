@@ -835,3 +835,99 @@ best 20 now come back, but a truncated list still reads as absence — the
 indicator is the cheap half of that and worth adding. The nickname column is
 the other half: no algorithm recovers a name the database does not store, and
 the office knows people by names that never reached the registration form.
+
+### 13.12 A third way in: a rough list, read by a model
+
+§9 describes two routes onto the roll: the bulk spreadsheet, and the
+registration form one person at a time. In practice a third one kept
+happening outside the app entirely — a cell leader sends a list of names down
+a WhatsApp group, or photographs a sign-up sheet, and somebody with
+`members.create` retypes it. Only a few people hold that permission, so the
+retyping is a bottleneck, and what does not get retyped does not exist.
+
+`members.import_ai` adds that route. A model reads the paste, the photo or the
+PDF; the result is a **draft**, reviewed by a person, and only then members.
+
+**The division of labour is the design.** The model reads and nothing else.
+Every judgement with a consequence is made by the same code the other two
+routes use:
+
+| Question                            | Decided by                       |
+| ----------------------------------- | -------------------------------- |
+| Is this a valid phone number?       | `parsePhone`                     |
+| Which part is the surname?          | `parseFullName`                  |
+| Is this person already on the roll? | `scoreRegistrationMatch`         |
+| What membership stage?              | the reviewer, once for the batch |
+| Does this record get written?       | the reviewer, per row            |
+
+The reason is §4's reason, applied to a less reliable source. The duplicate
+scorers in `src/lib/duplicate-match.ts` were calibrated against _this_ roster
+— against "Yeboah Solomon / Solomon Yeboah" being one person and two
+unrelated people sharing an Akan day-name. A model asked the same question
+answers confidently either way, and a second uncalibrated opinion that
+disagrees with the Duplicates queue is worse than no opinion.
+
+`scoreRegistrationMatch` is used rather than the importer's `scoreMemberPair`
+deliberately: this is the registration-desk situation — a thin record, in
+front of somebody who can still walk away — and the importer's scorer, tuned
+for two complete records, stays quiet about exactly the near-miss spellings a
+model reading handwriting produces.
+
+**Nothing is auto-merged**, exactly as in §9.4. A close match is shown in the
+review dialog with a one-click "Keep both", and after import the pair goes to
+`merge_candidates` like any other.
+
+**Drafts persist** (`ai_import_drafts`). A reading costs money and seconds, a
+review may need somebody to go and ask, and `import_rows` already establishes
+that lossy input keeps its provenance forever. The uploaded **bytes are not
+kept** — filename, media type and size only. A photo of a sign-up sheet is a
+page of other people's details, and an un-surfaced, un-pruned second store of
+those is not something to create by accident.
+
+**Stage and attendance belong to the row, not the batch.** The first build put
+one membership stage in the footer and applied it to everyone; it silently
+relabelled established members as first timers, which drives follow-up at
+people who do not need it. Both now live on the draft row — a template
+spreadsheet supplies the stage per person from its own "first time" column,
+and the review toolbar changes either in bulk for the ticked rows. The only
+genuinely batch-wide settings left are the cell and the gathering.
+
+**Marking people present.** The dialog can register the imported people at
+a gathering and mark them present in the same action. Two separate fields,
+because they are two separate claims and attendance figures get disputed:
+somebody entered from a sign-up sheet on Thursday registered at Sunday's
+service without necessarily being marked present at it by this import. The
+guards are `createMember`'s, unchanged — `attendance.create` is re-checked
+server-side, and the service is locked `FOR UPDATE` and re-read inside the
+transaction so a roll closing mid-import cannot be written into after it was
+signed off (§4.1: closing the roll is the moment unmarked members become
+absences, so a late write silently changes a published figure).
+
+**One door, two readers.** §9's spreadsheet importer and this one are now the
+same button. A sheet whose columns we recognise is parsed on our own server
+and never reaches a model; anything else goes to the AI, a spreadsheet among
+them being handed over as text rather than as a file that no provider accepts.
+Both produce the same draft, so there is one review screen, one set of flags
+and one commit path. The old `importMembers` endpoint — which wrote ~1,000
+members straight to the roll with no review — was deleted along with the
+`imports.read`/`imports.create` permissions; `pnpm import:members` still
+exists for a terminal, and is now the only way to bypass review.
+
+**Review is scaled to the file.** Under 150 people it is row-by-row; above it,
+a summary. A dialog listing 1,000 rows claims an inspection nobody performs,
+and per-row roster matching at that size is a million comparisons inside one
+request. Large imports get their duplicates the way §9.3 always did.
+
+**Unfinished reviews are not allowed to vanish.** The number of people sitting
+in a saved draft is the first entry under "Needs your attention" on the
+dashboard. These are people somebody wrote down and started adding who are on
+no roll at all; every other item on that list is a record that exists and is
+merely incomplete.
+
+**Cross-border transfer.** This is the only part of the app that sends member
+details to a third party, and it sends them outside Ghana — a Data Protection
+Act decision, not a deployment detail. Three things narrow it: the roster is
+never sent (matching happens locally, after the model answers, against data
+the model never sees); the permission is separate from `members.create`, so
+granting it is deliberate and visible on the Roles screen; and the dialog says
+so in plain words on the screen where the person presses the button.

@@ -1,7 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { and, count, eq, isNull, or, sql } from 'drizzle-orm'
 import { db } from '@/db'
-import { groupMembers, groups, members, mergeCandidates } from '@/db/schema'
+import { aiImportDrafts, groupMembers, groups, members, mergeCandidates } from '@/db/schema'
 import { requirePermission } from './middleware'
 /*
  * `notMerged` and `liveMember` live in ./roster-filters, and the React Query
@@ -34,6 +34,20 @@ export type RosterHealth = {
     noGroupAtAll: number
     missingBirthMonth: number
     nameNeedsReview: number
+    /**
+     * People read from a list who are waiting for THIS user to finish
+     * reviewing them.
+     *
+     * Scoped to the caller because a draft is somebody's working state, not
+     * a shared queue — the dialog refuses to open another person's. It is on
+     * the dashboard because until now the only way to discover an unfinished
+     * review was to reopen the Add members dialog and notice it, which means
+     * a list somebody half-checked on Sunday is simply forgotten. These are
+     * real people who were written down and never added.
+     */
+    draftsAwaitingReview: number
+    /** How many drafts those people are spread across. */
+    draftCount: number
   }
 }
 
@@ -46,7 +60,7 @@ export type RosterHealth = {
  */
 export const fetchRosterHealth = createServerFn({ method: 'GET' })
   .middleware([requirePermission('reports.read')])
-  .handler(async (): Promise<RosterHealth> => {
+  .handler(async ({ context }): Promise<RosterHealth> => {
     const currentMonth = new Date().getMonth() + 1
 
     const [
@@ -60,6 +74,7 @@ export const fetchRosterHealth = createServerFn({ method: 'GET' })
       unassigned,
       missingBirthMonth,
       nameReview,
+      pendingDrafts,
     ] = await Promise.all([
       db
         .select({
@@ -137,6 +152,27 @@ export const fetchRosterHealth = createServerFn({ method: 'GET' })
         .select({ count: count() })
         .from(members)
         .where(and(isNull(members.familyName), liveMember)),
+
+      /*
+       * Unreviewed AI/spreadsheet drafts belonging to the caller.
+       *
+       * The people are counted out of the `rows` JSON rather than stored as
+       * a column, because a draft's row count changes as somebody drops
+       * people during review and a denormalised count would drift. Dropped
+       * rows are excluded — they are not waiting for anything.
+       */
+      db
+        .select({
+          drafts: count(),
+          people: sql<number>`coalesce(sum((
+            select count(*) from jsonb_array_elements(${aiImportDrafts.rows}) as r
+            where coalesce((r->>'dropped')::boolean, false) = false
+          )), 0)`.mapWith(Number),
+        })
+        .from(aiImportDrafts)
+        .where(
+          and(eq(aiImportDrafts.status, 'draft'), eq(aiImportDrafts.createdBy, context.user.id)),
+        ),
     ])
 
     const genderOf = (key: 'male' | 'female') => genders.find((g) => g.gender === key)?.count ?? 0
@@ -165,6 +201,8 @@ export const fetchRosterHealth = createServerFn({ method: 'GET' })
         noGroupAtAll: unassigned[0]?.count ?? 0,
         missingBirthMonth: missingBirthMonth[0]?.count ?? 0,
         nameNeedsReview: nameReview[0]?.count ?? 0,
+        draftsAwaitingReview: pendingDrafts[0]?.people ?? 0,
+        draftCount: pendingDrafts[0]?.drafts ?? 0,
       },
     }
   })
