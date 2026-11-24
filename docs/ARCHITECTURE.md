@@ -262,6 +262,68 @@ GHLC runs **regions, cells and ministries**, so the three serve different purpos
 
 **Youth are mixed into the regular cells** — there is no separate youth structure, so no special-casing in the model. Youth-specific reporting still works off `birth_date` / `age_group_reported`, and segments can target the 13–19 band without a dedicated group.
 
+### 4.3a Cell meetings — a cell's own gathering
+
+A cell meets midweek, usually in a home. That is **not** a `service`, and the
+distinction is load-bearing rather than tidy-minded.
+
+A service is church-wide: every member is in scope for it, which is exactly
+what makes absence derivable from "the roll closed and no attendance row
+exists" (§4.1). A cell meeting is one cell's event, and only that cell's
+members are in scope. Reusing `services` would mean either every member counts
+as absent from every cell's midweek meeting — nine hundred false absences a
+week — or the absence rule needs a special case per row, which is how a
+derivation stops being trustworthy.
+
+So cell meetings have their own tables (`cell_meetings`,
+`cell_meeting_attendance`, `cell_meeting_visitors`) and sit **outside the
+absence machinery entirely**. Missing them feeds their own reports and
+cell-to-cell comparisons; it never feeds the 3-consecutive-misses follow-up
+alarm, for the same reason midweek service does not (§4.4). The Sunday
+watchlist is what drives pastoral follow-up and SMS, and diluting it with
+midweek attendance would flood it with people who are in church every week.
+
+What each table is for:
+
+- **`cell_meetings`** — one row per cell per day, enforced by a unique
+  constraint, because a double-tapped "record" otherwise leaves two
+  half-marked rolls that both look real. Carries the host (a **member**, like
+  a cell's leader and for the same reason), the venue, when it actually
+  started, a free-text note, a visitor count, and `completed_at` — which
+  separates "nobody came" from "nobody has typed it in" exactly as
+  `group_rolls.completed_at` does for a Sunday, and like it makes nobody
+  absent. Finishing a roll is allowed with nobody marked: a meeting where only
+  the leader turned up is a real thing to record.
+- **`cell_meeting_attendance`** — presence only, no status column. There is no
+  `excused` because this feature never feeds a streak, so the value would
+  describe nothing.
+- **`cell_meeting_visitors`** — a holding pen, deliberately not `members`. A
+  cell meeting is where new people most often appear first, and the leader
+  entering one does not hold `members.create`; putting unreviewed names
+  straight onto the roll is what the duplicate queue exists to prevent.
+  `converted_member_id` is filled in when somebody with the right permission
+  turns a visitor into a member, so the history ("first showed up at Grace
+  cell in March") survives rather than being replaced.
+
+**Money is a separate permission.** `offering_minor` holds integer pesewas —
+never a float, because a year of offerings gets summed and somebody is then
+asked to account for the total. Reading it needs
+`cell_meetings.read.offering`, split off from `cell_meetings.read` the way
+`members.read.address` is split from `members.read` and for a sharper reason:
+this is cash counted in somebody's living room, attributed to a named host,
+that will eventually be disputed. Three consequences, each enforced
+server-side and tested:
+
+- a role without it never **receives** the figure — it is absent from the
+  payload and from exports, not hidden by the UI;
+- it cannot **write** one either, because a value you cannot read back is one
+  you cannot check, and a wrong offering nobody can see is worse than none;
+- such a role editing a meeting does not **wipe** the figure it never saw.
+
+The amount is also kept out of the audit log, which has no notion of the
+permission and is readable by roles that lack it. That a figure was set, and
+by whom, is recorded; the amount lives in one place.
+
 ### 4.4 Absence streak rule
 
 The follow-up flag fires at **3 consecutive misses**, stored in `app_settings` so admins can change it without a deploy.
@@ -299,8 +361,8 @@ from roles r join role_permissions rp on rp.role_id = r.id order by 1, 3;
 ```
 
 Three tables: `roles`, `role_permissions`, `user_roles`. The _vocabulary_ of
-grantable permissions is `src/lib/permission-catalog.ts` — 47 of them, named
-`feature.action` across 14 features — and it is the one thing that is still
+grantable permissions is `src/lib/permission-catalog.ts` — 59 of them, named
+`feature.action` across 17 features — and it is the one thing that is still
 code, because a permission only means something if something enforces it.
 
 Scope (`all` or `own_cell`) is a property of the **role**, so `members.read` is

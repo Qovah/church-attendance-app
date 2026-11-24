@@ -25,6 +25,7 @@
     "check:groups": "tsx scripts/check-groups.ts",
     "check:attendance": "tsx scripts/check-attendance.ts",
     "check:cell-rolls": "tsx scripts/check-cell-rolls.ts",
+    "check:cell-meetings": "tsx scripts/check-cell-meetings.ts",
     "check:services": "tsx scripts/check-services.ts",
     "check:reports": "tsx scripts/check-reports.ts",
     "check:sms": "tsx scripts/check-sms.ts",
