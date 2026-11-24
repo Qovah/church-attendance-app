@@ -204,6 +204,13 @@
       "when": 1795512748301,
       "tag": "0028_admin_roles_get_ai_import",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795519764965,
+      "tag": "0029_yummy_maverick",
+      "breakpoints": true
     }
   ]
 }

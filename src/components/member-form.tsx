@@ -23,6 +23,7 @@ import {
   type EmploymentStatus,
   followUpFor,
 } from '@/lib/employment'
+import { qualifiedCellName } from '@/lib/groups'
 import {
   Select,
   SelectContent,
@@ -137,7 +138,7 @@ export function MemberForm({
   onCancel,
 }: {
   initial: MemberFormValues
-  cells: { id: string; name: string }[]
+  cells: { id: string; name: string; regionName?: string | null }[]
   ministries: { id: string; name: string }[]
   allowMarkPresent?: boolean
   /**
@@ -332,7 +333,12 @@ export function MemberForm({
             value={values.cellId ?? NONE}
             onChange={(v) => set('cellId', v === NONE ? null : v)}
             placeholder="Unassigned"
-            options={cells.map((c) => ({ value: c.id, label: c.name }))}
+            /* Region-qualified: every region has an "Unassigned" cell, so a
+               bare name cannot say whose. */
+            options={cells.map((c) => ({
+              value: c.id,
+              label: qualifiedCellName(c.name, c.regionName),
+            }))}
           />
         </Field>
 

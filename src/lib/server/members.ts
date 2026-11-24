@@ -19,6 +19,7 @@
  */
 import { createServerFn } from '@tanstack/react-start'
 import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { z } from 'zod'
 import { db } from '@/db'
 import {
@@ -49,8 +50,12 @@ import { formatPhoneForDisplay, parsePhone } from '@/lib/phone'
 import { toCsv } from '@/lib/csv'
 import { MONTH_NAMES } from '@/lib/dates'
 import { recordAudit } from './audit'
+import { unassignedFallbackCellId } from './group-tree'
 import { authedMiddleware, ForbiddenError, requirePermission } from './middleware'
 import { notMerged, byName } from './roster-filters'
+
+/** The region a cell sits under — joined for its name, never for filtering. */
+const cellRegion = alias(groups, 'cell_region')
 
 export type MemberListRow = {
   id: string
@@ -70,7 +75,13 @@ export type MemberListRow = {
 
 export type MembersPayload = {
   members: MemberListRow[]
-  cells: { id: string; name: string; isUnassignedBucket: boolean }[]
+  /**
+   * Cells to put a member in. `regionName` is carried because every region has
+   * a cell called "Unassigned": three rows reading "Unassigned" in one
+   * dropdown is how somebody files a member under the wrong region, so the UI
+   * qualifies the name with `qualifiedCellName`.
+   */
+  cells: { id: string; name: string; isUnassignedBucket: boolean; regionName: string | null }[]
   /** Ministries someone can be put in. Overlapping, unlike cells. */
   ministries: { id: string; name: string }[]
   /** Whether the viewer was given contact details, so the UI knows not to offer them. */
@@ -117,10 +128,13 @@ export const fetchMembers = createServerFn({ method: 'GET' })
           id: groups.id,
           name: groups.name,
           isUnassignedBucket: groups.isUnassignedBucket,
+          regionName: cellRegion.name,
         })
         .from(groups)
+        .leftJoin(cellRegion, eq(cellRegion.id, groups.parentId))
         .where(and(eq(groups.type, 'cell'), eq(groups.isActive, true)))
-        .orderBy(asc(groups.name)),
+        /* Region first, so the picker groups a region's cells together. */
+        .orderBy(asc(cellRegion.name), asc(groups.name)),
       db
         .select({ id: groups.id, name: groups.name })
         .from(groups)
@@ -894,15 +908,13 @@ export const createMember = createServerFn({ method: 'POST' })
         })
       : null
 
-    // Fall back to the Unassigned bucket so a new member is never invisible.
-    let cellId = data.cellId
-    if (!cellId) {
-      const bucket = await db.query.groups.findFirst({
-        where: eq(groups.isUnassignedBucket, true),
-        columns: { id: true },
-      })
-      cellId = bucket?.id ?? null
-    }
+    /*
+     * Fall back to the Unassigned bucket so a new member is never invisible.
+     * Specifically the Unassigned *region's* bucket: every region has one of
+     * these now, and picking whichever row came back first would file a
+     * walk-up registration under an arbitrary region.
+     */
+    const cellId = data.cellId ?? (await unassignedFallbackCellId())
 
     if (data.registrationServiceId) {
       const service = await db.query.services.findFirst({

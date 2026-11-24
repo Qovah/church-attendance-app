@@ -7,6 +7,7 @@ import {
   ArrowRightLeft,
   Archive,
   ArchiveRestore,
+  MapPin,
   Pencil,
   Plus,
   Trash2,
@@ -35,7 +36,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { MemberCombobox } from '@/components/member-combobox'
-import { GROUP_TYPES, GROUP_TYPE_LABELS, GROUP_TYPE_PLURALS, type GroupType } from '@/lib/groups'
+import { GROUP_TYPE_LABELS, type GroupType, canHaveRegion, qualifiedCellName } from '@/lib/groups'
 import { groupsQueryOptions } from '@/lib/queries/groups'
 import {
   type GroupRow,
@@ -57,7 +58,8 @@ function GroupsPage() {
   const queryClient = useQueryClient()
 
   const [editing, setEditing] = useState<GroupRow | null>(null)
-  const [creating, setCreating] = useState<GroupType | null>(null)
+  /** What is being created, and — for a cell — which region it lands in. */
+  const [creating, setCreating] = useState<{ type: GroupType; regionId?: string } | null>(null)
   const [reassigning, setReassigning] = useState<GroupRow | null>(null)
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['groups'] })
@@ -65,7 +67,7 @@ function GroupsPage() {
   const activeMutation = useMutation({
     mutationFn: (input: { id: string; isActive: boolean }) => setGroupActive({ data: input }),
     onSuccess: async (_r, input) => {
-      toast.success(input.isActive ? 'Group restored' : 'Group archived')
+      toast.success(input.isActive ? 'Restored' : 'Archived')
       await refresh()
     },
     onError: (e: Error) => toast.error(e.message),
@@ -80,76 +82,129 @@ function GroupsPage() {
     onError: (e: Error) => toast.error(e.message),
   })
 
+  const regions = data.groups.filter((g) => g.type === 'region')
   const cells = data.groups.filter((g) => g.type === 'cell')
-  const otherTypes = GROUP_TYPES.filter((t) => t !== 'cell')
+  const ministries = data.groups.filter((g) => g.type === 'ministry')
+  /*
+   * Cells whose region is missing. Should be empty — migration 0029 filed
+   * every cell — but rendered rather than filtered out, because a cell that
+   * appears in no section is a cell nobody can fix.
+   */
+  const unfiled = cells.filter((c) => !c.regionId)
+
+  const onToggleActive = (g: GroupRow) => activeMutation.mutate({ id: g.id, isActive: !g.isActive })
+  const onDelete = (g: GroupRow) => deleteMutation.mutate({ id: g.id })
 
   return (
     <div className="mx-auto w-full max-w-5xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="hidden lg:block font-display text-3xl font-light">
-            Cells &amp; ministries
+            Regions, cells &amp; ministries
           </h1>
           {/*
-           * Neither of these is about attendance. Anybody on staff can mark
-           * anybody present, whatever cell they are in and whether they are
-           * in one at all — so describing a cell as "who marks a member
-           * present" was simply wrong. A cell is pastoral care: who notices.
+           * None of these is about who may take attendance. Anybody on staff
+           * can mark anybody present, whatever cell they are in and whether
+           * they are in one at all. This hierarchy is pastoral care: who
+           * notices, and who notices that *they* did not notice.
            */}
           <p className="lg:mt-1.5 text-sm text-muted-foreground">
             A <span className="font-medium text-foreground">cell</span> is who shepherds a member —
-            each person belongs to one, and its leader is who notices when they stop coming.
-            Ministries are how people serve, and can overlap.
+            each person belongs to one. A{' '}
+            <span className="font-medium text-foreground">region</span> groups cells, and its leader
+            is who follows up with cell leaders. Ministries are how people serve, and can overlap.
           </p>
         </div>
-        <Button onClick={() => setCreating('cell')}>
+        <Button onClick={() => setCreating({ type: 'region' })}>
           <Plus className="size-4" />
-          New cell
+          New region
         </Button>
       </header>
 
       {data.unassignedCount > 0 ? (
-        <div className="mt-6 flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3.5">
-          <TriangleAlert className="mt-0.5 size-5 shrink-0 text-destructive" />
-          <div className="text-sm">
-            <p className="font-medium">
-              {data.unassignedCount.toLocaleString()}{' '}
-              {data.unassignedCount === 1 ? 'member has' : 'members have'} no cell.
-            </p>
-            <p className="mt-0.5 text-muted-foreground">
-              Nobody is responsible for checking on them. Assign them from the member list.
-            </p>
-          </div>
-        </div>
+        <Warning
+          title={`${data.unassignedCount.toLocaleString()} ${
+            data.unassignedCount === 1 ? 'member has' : 'members have'
+          } no cell.`}
+          detail="Nobody is responsible for checking on them. Assign them from the member list."
+        />
       ) : null}
 
+      {data.unfiledCellCount > 0 ? (
+        <Warning
+          title={`${data.unfiledCellCount.toLocaleString()} ${
+            data.unfiledCellCount === 1 ? 'cell is' : 'cells are'
+          } not in any region.`}
+          detail="They are listed at the bottom of this page. Edit each one to file it under a region."
+        />
+      ) : null}
+
+      <section className="mt-9">
+        <div className="flex items-baseline justify-between gap-4">
+          <div>
+            <h2 className="font-display text-xl font-light">Regions</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Each holds cells. Its leader is accountable for whether those cells report.
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setCreating({ type: 'region' })}
+            className="shrink-0"
+          >
+            <Plus className="size-4" />
+            Add
+          </Button>
+        </div>
+
+        {regions.length === 0 ? (
+          <Empty />
+        ) : (
+          <div className="mt-4 space-y-4">
+            {regions.map((region) => (
+              <RegionCard
+                key={region.id}
+                region={region}
+                cells={cells.filter((c) => c.regionId === region.id)}
+                onEdit={setEditing}
+                onReassign={setReassigning}
+                onToggleActive={onToggleActive}
+                onDelete={onDelete}
+                onAddCell={() => setCreating({ type: 'cell', regionId: region.id })}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
       <Section
-        title="Cells"
-        hint="Each has a leader who looks after its members."
-        groups={cells}
+        title="Ministries"
+        hint="How people serve. Used for reports and messaging. Church-wide, because a choir spans regions."
+        groups={ministries}
         onEdit={setEditing}
-        onReassign={setReassigning}
-        onToggleActive={(g) => activeMutation.mutate({ id: g.id, isActive: !g.isActive })}
-        onDelete={(g) => deleteMutation.mutate({ id: g.id })}
-        onCreate={() => setCreating('cell')}
+        onToggleActive={onToggleActive}
+        onDelete={onDelete}
+        onCreate={() => setCreating({ type: 'ministry' })}
       />
 
-      {otherTypes.map((type) => (
+      {unfiled.length > 0 ? (
         <Section
-          key={type}
-          title={GROUP_TYPE_PLURALS[type]}
-          hint="How people serve. Used for reports and messaging."
-          groups={data.groups.filter((g) => g.type === type)}
+          title="Cells with no region"
+          hint="Edit each one and pick a region. Until then they appear in no region's figures."
+          groups={unfiled}
           onEdit={setEditing}
-          onToggleActive={(g) => activeMutation.mutate({ id: g.id, isActive: !g.isActive })}
-          onDelete={(g) => deleteMutation.mutate({ id: g.id })}
-          onCreate={() => setCreating(type)}
+          onReassign={setReassigning}
+          onToggleActive={onToggleActive}
+          onDelete={onDelete}
         />
-      ))}
+      ) : null}
 
       {creating ? (
         <CreateDialog
-          type={creating}
+          type={creating.type}
+          regionId={creating.regionId ?? null}
+          regions={regions}
           leaderOptions={data.leaderOptions}
           onClose={() => setCreating(null)}
           onDone={refresh}
@@ -159,6 +214,7 @@ function GroupsPage() {
       {editing ? (
         <EditDialog
           group={editing}
+          regions={regions}
           leaderOptions={data.leaderOptions}
           onClose={() => setEditing(null)}
           onDone={refresh}
@@ -173,6 +229,210 @@ function GroupsPage() {
           onDone={refresh}
         />
       ) : null}
+    </div>
+  )
+}
+
+function Warning({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="mt-6 flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3.5">
+      <TriangleAlert className="mt-0.5 size-5 shrink-0 text-destructive" />
+      <div className="text-sm">
+        <p className="font-medium">{title}</p>
+        <p className="mt-0.5 text-muted-foreground">{detail}</p>
+      </div>
+    </div>
+  )
+}
+
+function Empty() {
+  return (
+    <p className="mt-4 rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
+      None yet.
+    </p>
+  )
+}
+
+/** The people-and-leader line under a group's name. */
+function GroupMeta({ group }: { group: GroupRow }) {
+  return (
+    <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+      <span>
+        {group.memberCount.toLocaleString()} {group.memberCount === 1 ? 'member' : 'members'}
+      </span>
+      {group.type === 'region' ? (
+        <span>
+          {group.cellCount.toLocaleString()} {group.cellCount === 1 ? 'cell' : 'cells'}
+        </span>
+      ) : null}
+      <span className="inline-flex items-center gap-1">
+        <UserRound className="size-3" />
+        {group.leaderName ?? (
+          <span className={group.type === 'ministry' ? undefined : 'text-destructive'}>
+            No leader
+          </span>
+        )}
+      </span>
+    </p>
+  )
+}
+
+function GroupActions({
+  group,
+  onEdit,
+  onReassign,
+  onToggleActive,
+  onDelete,
+}: {
+  group: GroupRow
+  onEdit: (g: GroupRow) => void
+  onReassign?: (g: GroupRow) => void
+  onToggleActive: (g: GroupRow) => void
+  onDelete: (g: GroupRow) => void
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      {onReassign && group.memberCount > 0 ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => onReassign(group)}
+          title="Move all members to another cell"
+        >
+          <ArrowRightLeft className="size-4" />
+          <span className="sr-only sm:not-sr-only">Move</span>
+        </Button>
+      ) : null}
+      <Button variant="ghost" size="sm" onClick={() => onEdit(group)}>
+        <Pencil className="size-4" />
+        <span className="sr-only sm:not-sr-only">Edit</span>
+      </Button>
+      {!group.isUnassignedBucket ? (
+        <>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onToggleActive(group)}
+            title={group.isActive ? 'Archive' : 'Restore'}
+          >
+            {group.isActive ? (
+              <Archive className="size-4" />
+            ) : (
+              <ArchiveRestore className="size-4" />
+            )}
+            <span className="sr-only">{group.isActive ? 'Archive' : 'Restore'}</span>
+          </Button>
+          {group.memberCount === 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onDelete(group)}
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              title="Delete permanently"
+            >
+              <Trash2 className="size-4" />
+              <span className="sr-only">Delete</span>
+            </Button>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  )
+}
+
+function NameWithBadges({ group }: { group: GroupRow }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className={group.isActive ? 'font-medium' : 'font-medium text-muted-foreground'}>
+        {group.name}
+      </span>
+      {!group.isActive ? (
+        <Badge variant="secondary" className="text-[10px]">
+          Archived
+        </Badge>
+      ) : null}
+      {group.isUnassignedBucket ? (
+        <Badge variant="outline" className="text-[10px]">
+          Built in
+        </Badge>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * One region and the cells under it.
+ *
+ * Its own "Unassigned" cell is hidden while empty: every region has one by
+ * construction, and eight regions each showing an empty built-in row would
+ * bury the cells that actually exist. The moment somebody is parked in it, it
+ * appears — which is the point of the bucket.
+ */
+function RegionCard({
+  region,
+  cells,
+  onEdit,
+  onReassign,
+  onToggleActive,
+  onDelete,
+  onAddCell,
+}: {
+  region: GroupRow
+  cells: GroupRow[]
+  onEdit: (g: GroupRow) => void
+  onReassign: (g: GroupRow) => void
+  onToggleActive: (g: GroupRow) => void
+  onDelete: (g: GroupRow) => void
+  onAddCell: () => void
+}) {
+  const visible = cells.filter((c) => !c.isUnassignedBucket || c.memberCount > 0)
+
+  return (
+    <div className="rounded-xl border bg-card">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3.5 sm:flex-nowrap">
+        <MapPin className="size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <NameWithBadges group={region} />
+          <GroupMeta group={region} />
+        </div>
+        <Button variant="ghost" size="sm" onClick={onAddCell} className="shrink-0">
+          <Plus className="size-4" />
+          <span className="sr-only sm:not-sr-only">Cell</span>
+        </Button>
+        <GroupActions
+          group={region}
+          onEdit={onEdit}
+          onToggleActive={onToggleActive}
+          onDelete={onDelete}
+        />
+      </div>
+
+      {visible.length === 0 ? (
+        <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+          No cells in this region yet.
+        </p>
+      ) : (
+        <ul className="divide-y">
+          {visible.map((cell) => (
+            <li
+              key={cell.id}
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 pl-10 sm:flex-nowrap"
+            >
+              <div className="min-w-0 flex-1">
+                <NameWithBadges group={cell} />
+                <GroupMeta group={cell} />
+              </div>
+              <GroupActions
+                group={cell}
+                onEdit={onEdit}
+                onReassign={onReassign}
+                onToggleActive={onToggleActive}
+                onDelete={onDelete}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
@@ -194,7 +454,7 @@ function Section({
   onReassign?: (g: GroupRow) => void
   onToggleActive: (g: GroupRow) => void
   onDelete: (g: GroupRow) => void
-  onCreate: () => void
+  onCreate?: () => void
 }) {
   return (
     <section className="mt-9">
@@ -203,16 +463,16 @@ function Section({
           <h2 className="font-display text-xl font-light">{title}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>
         </div>
-        <Button variant="ghost" size="sm" onClick={onCreate} className="shrink-0">
-          <Plus className="size-4" />
-          Add
-        </Button>
+        {onCreate ? (
+          <Button variant="ghost" size="sm" onClick={onCreate} className="shrink-0">
+            <Plus className="size-4" />
+            Add
+          </Button>
+        ) : null}
       </div>
 
       {groups.length === 0 ? (
-        <p className="mt-4 rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-          None yet.
-        </p>
+        <Empty />
       ) : (
         <ul className="mt-4 divide-y rounded-xl border bg-card">
           {groups.map((g) => (
@@ -221,84 +481,16 @@ function Section({
               className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 sm:flex-nowrap"
             >
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={g.isActive ? 'font-medium' : 'font-medium text-muted-foreground'}
-                  >
-                    {g.name}
-                  </span>
-                  {!g.isActive ? (
-                    <Badge variant="secondary" className="text-[10px]">
-                      Archived
-                    </Badge>
-                  ) : null}
-                  {g.isUnassignedBucket ? (
-                    <Badge variant="outline" className="text-[10px]">
-                      Built in
-                    </Badge>
-                  ) : null}
-                </div>
-                <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
-                  <span>
-                    {g.memberCount.toLocaleString()} {g.memberCount === 1 ? 'member' : 'members'}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <UserRound className="size-3" />
-                    {g.leaderName ?? (
-                      <span className={g.type === 'cell' ? 'text-destructive' : undefined}>
-                        {g.type === 'cell' ? 'No leader' : 'No leader'}
-                      </span>
-                    )}
-                  </span>
-                </p>
+                <NameWithBadges group={g} />
+                <GroupMeta group={g} />
               </div>
-
-              <div className="flex shrink-0 items-center gap-1">
-                {onReassign && g.memberCount > 0 ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onReassign(g)}
-                    title="Move all members to another cell"
-                  >
-                    <ArrowRightLeft className="size-4" />
-                    <span className="sr-only sm:not-sr-only">Move</span>
-                  </Button>
-                ) : null}
-                <Button variant="ghost" size="sm" onClick={() => onEdit(g)}>
-                  <Pencil className="size-4" />
-                  <span className="sr-only sm:not-sr-only">Edit</span>
-                </Button>
-                {!g.isUnassignedBucket ? (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onToggleActive(g)}
-                      title={g.isActive ? 'Archive' : 'Restore'}
-                    >
-                      {g.isActive ? (
-                        <Archive className="size-4" />
-                      ) : (
-                        <ArchiveRestore className="size-4" />
-                      )}
-                      <span className="sr-only">{g.isActive ? 'Archive' : 'Restore'}</span>
-                    </Button>
-                    {g.memberCount === 0 ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => onDelete(g)}
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        title="Delete permanently"
-                      >
-                        <Trash2 className="size-4" />
-                        <span className="sr-only">Delete</span>
-                      </Button>
-                    ) : null}
-                  </>
-                ) : null}
-              </div>
+              <GroupActions
+                group={g}
+                onEdit={onEdit}
+                onReassign={onReassign}
+                onToggleActive={onToggleActive}
+                onDelete={onDelete}
+              />
             </li>
           ))}
         </ul>
@@ -307,13 +499,46 @@ function Section({
   )
 }
 
+/** The region picker, shared by the create and edit dialogs. */
+function RegionSelect({
+  id,
+  value,
+  regions,
+  onChange,
+}: {
+  id: string
+  value: string
+  regions: GroupRow[]
+  onChange: (v: string) => void
+}) {
+  const choices = regions.filter((r) => r.isActive || r.id === value)
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger id={id} className="w-full">
+        <SelectValue placeholder="Pick a region" />
+      </SelectTrigger>
+      <SelectContent>
+        {choices.map((r) => (
+          <SelectItem key={r.id} value={r.id}>
+            {r.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
 function CreateDialog({
   type,
+  regionId,
+  regions,
   leaderOptions,
   onClose,
   onDone,
 }: {
   type: GroupType
+  regionId: string | null
+  regions: GroupRow[]
   leaderOptions: LeaderOption[]
   onClose: () => void
   onDone: () => Promise<unknown>
@@ -321,6 +546,7 @@ function CreateDialog({
   const [name, setName] = useState('')
   const [leader, setLeader] = useState<string | null>(null)
   const [description, setDescription] = useState('')
+  const [region, setRegion] = useState(regionId ?? '')
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -330,6 +556,7 @@ function CreateDialog({
           type,
           leaderMemberId: leader,
           description: description.trim() || null,
+          regionId: canHaveRegion(type) ? region || null : null,
         },
       }),
     onSuccess: async (r) => {
@@ -341,6 +568,12 @@ function CreateDialog({
   })
 
   const label = GROUP_TYPE_LABELS[type].toLowerCase()
+  const blurb =
+    type === 'region'
+      ? 'A region holds cells. Its leader follows up with the cell leaders under them.'
+      : type === 'cell'
+        ? 'A cell is a group of members with a leader who looks after them.'
+        : 'A ministry groups people who serve together, for reports and messaging.'
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -353,11 +586,7 @@ function CreateDialog({
         >
           <DialogHeader>
             <DialogTitle>New {label}</DialogTitle>
-            <DialogDescription>
-              {type === 'cell'
-                ? 'A cell is a group of members with a leader who looks after them.'
-                : `A ${label} groups people who serve together, for reports and messaging.`}
-            </DialogDescription>
+            <DialogDescription>{blurb}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4">
@@ -369,9 +598,26 @@ function CreateDialog({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={type === 'cell' ? 'e.g. Dansoman Cell' : 'e.g. Choir'}
+                placeholder={
+                  type === 'region'
+                    ? 'e.g. Tema'
+                    : type === 'cell'
+                      ? 'e.g. Dansoman Cell'
+                      : 'e.g. Choir'
+                }
               />
             </div>
+
+            {canHaveRegion(type) ? (
+              <div className="space-y-2">
+                <Label htmlFor="region">Region</Label>
+                <RegionSelect id="region" value={region} regions={regions} onChange={setRegion} />
+                <p className="text-xs text-muted-foreground">
+                  Leave this and the cell goes into the “Unassigned” region, where it is counted but
+                  belongs to no region leader.
+                </p>
+              </div>
+            ) : null}
 
             <div className="space-y-2">
               <Label htmlFor="leader">Leader</Label>
@@ -382,9 +628,9 @@ function CreateDialog({
                 options={leaderOptions}
               />
               <p className="text-xs text-muted-foreground">
-                {type === 'cell'
-                  ? 'Anyone on the roll can lead a cell. Naming them here does not give them a login — use “Give access” on their member record for that.'
-                  : 'Optional.'}
+                {type === 'ministry'
+                  ? 'Optional.'
+                  : 'Anyone on the roll can lead. Naming them here does not give them a login — use “Give access” on their member record for that.'}
               </p>
             </div>
 
@@ -415,11 +661,13 @@ function CreateDialog({
 
 function EditDialog({
   group,
+  regions,
   leaderOptions,
   onClose,
   onDone,
 }: {
   group: GroupRow
+  regions: GroupRow[]
   leaderOptions: LeaderOption[]
   onClose: () => void
   onDone: () => Promise<unknown>
@@ -427,6 +675,11 @@ function EditDialog({
   const [name, setName] = useState(group.name)
   const [leader, setLeader] = useState<string | null>(group.leaderMemberId)
   const [description, setDescription] = useState(group.description ?? '')
+  const [region, setRegion] = useState(group.regionId ?? '')
+
+  /* A bucket belongs to its region; moving it would leave that region without
+   * one and give another two. The server refuses it either way. */
+  const canMove = canHaveRegion(group.type) && !group.isUnassignedBucket
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -436,6 +689,7 @@ function EditDialog({
           name,
           leaderMemberId: leader,
           description: description.trim() || null,
+          ...(canMove && region ? { regionId: region } : {}),
         },
       }),
     onSuccess: async () => {
@@ -458,8 +712,9 @@ function EditDialog({
           <DialogHeader>
             <DialogTitle>Edit {GROUP_TYPE_LABELS[group.type].toLowerCase()}</DialogTitle>
             <DialogDescription>
-              {group.memberCount.toLocaleString()} {group.memberCount === 1 ? 'member' : 'members'}.
-              Changing the leader changes who can mark this roll.
+              {group.type === 'region'
+                ? `${group.cellCount.toLocaleString()} ${group.cellCount === 1 ? 'cell' : 'cells'}, ${group.memberCount.toLocaleString()} ${group.memberCount === 1 ? 'member' : 'members'}. The leader here is who follows up with the cell leaders.`
+                : `${group.memberCount.toLocaleString()} ${group.memberCount === 1 ? 'member' : 'members'}. The leader here is who notices when one of them stops coming.`}
             </DialogDescription>
           </DialogHeader>
 
@@ -480,6 +735,17 @@ function EditDialog({
                 </p>
               ) : null}
             </div>
+
+            {canMove ? (
+              <div className="space-y-2">
+                <Label htmlFor="region">Region</Label>
+                <RegionSelect id="region" value={region} regions={regions} onChange={setRegion} />
+                <p className="text-xs text-muted-foreground">
+                  Moving a cell moves its members’ region too, in past reports as well as future
+                  ones — figures are always read off where a cell sits today.
+                </p>
+              </div>
+            ) : null}
 
             <div className="space-y-2">
               <Label htmlFor="leader">Leader</Label>
@@ -556,7 +822,7 @@ function ReassignDialog({
           <DialogDescription>
             All {group.memberCount.toLocaleString()}{' '}
             {group.memberCount === 1 ? 'member' : 'members'} will move to the cell you pick, and
-            will be counted under it in reports from then on.
+            will be counted under it — and under its region — in reports from then on.
           </DialogDescription>
         </DialogHeader>
 
@@ -569,8 +835,11 @@ function ReassignDialog({
             <SelectContent>
               {targets.map((c) => (
                 <SelectItem key={c.id} value={c.id}>
-                  {c.name}
-                  {c.isUnassignedBucket ? ' (no leader — they will not be marked)' : ''}
+                  {/* Qualified, because every region has an "Unassigned" cell
+                      and three identical rows is how a member ends up in the
+                      wrong region. */}
+                  {qualifiedCellName(c.name, c.regionName)}
+                  {c.isUnassignedBucket ? ' (no leader — nobody will be looking after them)' : ''}
                 </SelectItem>
               ))}
             </SelectContent>

@@ -5,6 +5,10 @@
  *   pnpm dev                                   # in another terminal
  *   pnpm tsx scripts/check-groups.ts
  *
+ * For a built workerd server, set CHECK_BUILT=true and BETTER_AUTH_URL — the
+ * runtime that actually ships resolves server functions by hashed id, not by
+ * the dev server's encoding of the source path.
+ *
  * Why over HTTP rather than calling the handlers directly: the guard rails that
  * matter here (capability checks, the refusal to strand members) live in
  * middleware and handler bodies that only exist inside a request. Calling the
@@ -15,6 +19,7 @@
  * throwaway admin, and deletes everything it made on the way out.
  */
 import 'dotenv/config'
+import { globSync, readFileSync } from 'node:fs'
 import { toJSON } from 'seroval'
 import { and, count as countFn, desc, eq, isNull, like, ne } from 'drizzle-orm'
 import { db, pool } from '../src/db'
@@ -53,6 +58,23 @@ function check(label: string, condition: boolean, detail = '') {
 }
 
 function serverFnUrl(exportName: string, file = 'groups'): string {
+  /*
+   * A built server exposes hashed ids, not the dev server's base64 of the
+   * source path, so the dev scheme gets "Server function info not found" and a
+   * 500 against `pnpm start`. Same arrangement as check-attendance.ts, and it
+   * is what lets this suite verify the region queries in workerd — the runtime
+   * that actually ships (CLAUDE.md §4).
+   */
+  if (process.env.CHECK_BUILT === 'true') {
+    for (const path of globSync('.output/server/**/*.mjs')) {
+      const source = readFileSync(path, 'utf8')
+      const match = new RegExp(
+        `id:"([a-f0-9]+)",name:"${exportName}",filename:"src/lib/server/${file}\\.ts"`,
+      ).exec(source)
+      if (match?.[1]) return `${BASE}/_serverFn/${match[1]}`
+    }
+    throw new Error(`No built server function found for ${exportName}.`)
+  }
   const id = Buffer.from(
     JSON.stringify({
       file: `/src/lib/server/${file}.ts?tss-serverfn-split`,
@@ -183,6 +205,24 @@ async function cleanup() {
     .select({ id: groups.id })
     .from(groups)
     .where(like(groups.name, `${PREFIX}%`))
+
+  /*
+   * A test region is created with an "Unassigned" cell of its own, and that
+   * cell does not carry the harness prefix. Deleting only the prefixed rows
+   * would leave it behind with `parent_id` set to null by the foreign key —
+   * an orphaned cell in the real database, and a permanent 1 on the "cells
+   * with no region" health count. So children go first.
+   */
+  for (const g of made) {
+    const children = await db
+      .select({ id: groups.id })
+      .from(groups)
+      .where(eq(groups.parentId, g.id))
+    for (const child of children) {
+      await db.delete(auditLog).where(eq(auditLog.entityId, child.id))
+      await db.delete(groups).where(eq(groups.id, child.id))
+    }
+  }
 
   for (const g of made) {
     await db.delete(auditLog).where(eq(auditLog.entityId, g.id))
@@ -700,6 +740,263 @@ async function main() {
      * cleanup() cascades to exactly the rows this test created, and nothing
      * else.
      */
+  }
+
+  /*
+   * --- regions (ARCHITECTURE.md §4.3) ------------------------------------
+   *
+   * The invariants worth a test are the ones that fail silently: a cell with
+   * no region vanishes from every region figure, a region with two buckets
+   * makes the import's fallback non-deterministic, and a region deleted out
+   * from under its cells leaves members nobody is looking after.
+   */
+  {
+    const regionAName = `${PREFIX}region-a`
+    const regionBName = `${PREFIX}region-b`
+
+    const madeA = await call('createGroup', { name: regionAName, type: 'region' })
+    check('creates a region', madeA.ok, madeA.ok ? '' : madeA.error)
+    check(
+      'creates a second region',
+      (await call('createGroup', { name: regionBName, type: 'region' })).ok,
+    )
+
+    const regionA = await db.query.groups.findFirst({
+      where: and(eq(groups.name, regionAName), eq(groups.type, 'region')),
+    })
+    const regionB = await db.query.groups.findFirst({
+      where: and(eq(groups.name, regionBName), eq(groups.type, 'region')),
+    })
+    if (!regionA || !regionB) throw new Error('Test regions were not created; cannot continue.')
+
+    check('a new region has no parent of its own', regionA.parentId === null)
+
+    const buckets = await db
+      .select({ id: groups.id })
+      .from(groups)
+      .where(and(eq(groups.parentId, regionA.id), eq(groups.isUnassignedBucket, true)))
+    check(
+      'a new region is given exactly one "Unassigned" cell',
+      buckets.length === 1,
+      `found ${buckets.length}`,
+    )
+
+    /* A cell asked for a region goes into it. */
+    const inRegionName = `${PREFIX}cell-in-a`
+    const placed = await call('createGroup', {
+      name: inRegionName,
+      type: 'cell',
+      regionId: regionA.id,
+    })
+    check('creates a cell inside a region', placed.ok, placed.ok ? '' : placed.error)
+    const placedRow = await db.query.groups.findFirst({
+      where: and(eq(groups.name, inRegionName), eq(groups.type, 'cell')),
+    })
+    check(
+      'and it is parented to that region',
+      placedRow?.parentId === regionA.id,
+      `parent is ${String(placedRow?.parentId)}`,
+    )
+
+    /*
+     * A cell created without a region must not be left with a null parent —
+     * that is the state that makes it invisible to every region report.
+     */
+    const driftingName = `${PREFIX}cell-no-region`
+    check(
+      'creates a cell with no region given',
+      (await call('createGroup', { name: driftingName, type: 'cell' })).ok,
+    )
+    const drifting = await db.query.groups.findFirst({
+      where: and(eq(groups.name, driftingName), eq(groups.type, 'cell')),
+    })
+    const unassignedRegion = await db.query.groups.findFirst({
+      where: and(eq(groups.type, 'region'), eq(groups.isUnassignedBucket, true)),
+    })
+    check(
+      'and it lands in the "Unassigned" region rather than nowhere',
+      !!drifting?.parentId && drifting.parentId === unassignedRegion?.id,
+      `parent is ${String(drifting?.parentId)}`,
+    )
+
+    /* Names are unique per region now, not per type. */
+    const sameNameOtherRegion = await call('createGroup', {
+      name: inRegionName,
+      type: 'cell',
+      regionId: regionB.id,
+    })
+    check(
+      'two regions may each have a cell with the same name',
+      sameNameOtherRegion.ok,
+      sameNameOtherRegion.ok ? '' : sameNameOtherRegion.error,
+    )
+
+    const sameNameSameRegion = await call('createGroup', {
+      name: inRegionName,
+      type: 'cell',
+      regionId: regionA.id,
+    })
+    check(
+      'but not twice in one region',
+      !sameNameSameRegion.ok && /already a cell called/i.test(sameNameSameRegion.error),
+      sameNameSameRegion.ok ? 'the duplicate was allowed' : sameNameSameRegion.error,
+    )
+
+    /* Only a cell has a region. Every server function is publicly POST-able. */
+    const ministryWithRegion = await call('createGroup', {
+      name: `${PREFIX}ministry-in-region`,
+      type: 'ministry',
+      regionId: regionA.id,
+    })
+    check(
+      'a ministry cannot be put under a region',
+      !ministryWithRegion.ok && /does not sit under a region/i.test(ministryWithRegion.error),
+      ministryWithRegion.ok ? 'it was allowed' : ministryWithRegion.error,
+    )
+
+    const nestedRegion = await call('createGroup', {
+      name: `${PREFIX}region-nested`,
+      type: 'region',
+      regionId: regionA.id,
+    })
+    check(
+      'a region cannot be nested under another region',
+      !nestedRegion.ok,
+      nestedRegion.ok ? 'a three-level hierarchy was allowed' : '',
+    )
+
+    const cellUnderCell = await call('createGroup', {
+      name: `${PREFIX}cell-under-cell`,
+      type: 'cell',
+      regionId: placedRow?.id,
+    })
+    check(
+      'a cell cannot sit under another cell',
+      !cellUnderCell.ok && /not a region/i.test(cellUnderCell.error),
+      cellUnderCell.ok ? 'it was allowed' : cellUnderCell.error,
+    )
+
+    /*
+     * Moving a cell between regions. Its own name, because region B already
+     * has a `cell-in-a` from the same-name test above and a move into a clash
+     * is correctly refused — which would make this assert the wrong thing.
+     */
+    const moverName = `${PREFIX}cell-mover`
+    check(
+      'creates a cell to move',
+      (await call('createGroup', { name: moverName, type: 'cell', regionId: regionA.id })).ok,
+    )
+    const moverRow = await db.query.groups.findFirst({
+      where: and(eq(groups.name, moverName), eq(groups.type, 'cell')),
+    })
+
+    const moved = await call('updateGroup', {
+      id: moverRow?.id,
+      name: moverName,
+      leaderMemberId: null,
+      description: null,
+      regionId: regionB.id,
+    })
+    check('moves a cell to another region', moved.ok, moved.ok ? '' : moved.error)
+    const movedRow = await db.query.groups.findFirst({ where: eq(groups.id, moverRow?.id ?? '') })
+    check(
+      'and the move persisted',
+      movedRow?.parentId === regionB.id,
+      `parent is ${String(movedRow?.parentId)}`,
+    )
+
+    const movedAudit = await db.query.auditLog.findFirst({
+      where: and(eq(auditLog.entityId, moverRow?.id ?? ''), eq(auditLog.action, 'group.updated')),
+      orderBy: desc(auditLog.at),
+    })
+    check(
+      'the move is audited with the region it came from and went to',
+      JSON.stringify(movedAudit?.before ?? {}).includes(regionA.id) &&
+        JSON.stringify(movedAudit?.after ?? {}).includes(regionB.id),
+      'the audit row did not record both regions',
+    )
+
+    /* A bucket belongs to its region. */
+    const bucketId = buckets[0]?.id
+    const movedBucket = await call('updateGroup', {
+      id: bucketId,
+      name: 'Unassigned',
+      leaderMemberId: null,
+      description: null,
+      regionId: regionB.id,
+    })
+    check(
+      'a region’s "Unassigned" cell cannot be moved to another region',
+      !movedBucket.ok && /cannot be moved/i.test(movedBucket.error),
+      movedBucket.ok ? 'it was moved' : movedBucket.error,
+    )
+
+    /* Archiving and deleting must not strand cells. */
+    const archiveWithCells = await call('setGroupActive', { id: regionB.id, isActive: false })
+    check(
+      'a region with cells in it cannot be archived',
+      !archiveWithCells.ok && /cells? in it/i.test(archiveWithCells.error),
+      archiveWithCells.ok ? 'it was archived' : archiveWithCells.error,
+    )
+
+    const deleteWithCells = await call('deleteGroup', { id: regionB.id })
+    check(
+      'a region with cells in it cannot be deleted',
+      !deleteWithCells.ok && /cells? in it/i.test(deleteWithCells.error),
+      deleteWithCells.ok ? 'it was deleted' : deleteWithCells.error,
+    )
+
+    /*
+     * An empty region can be deleted, bucket and all. Without the exception
+     * for its own bucket no region could ever be deleted, because every
+     * region is created with one — so this is the case that proves a region
+     * created by a typo is not permanent. A fresh region, because A and B both
+     * still hold cells from the tests above.
+     */
+    const emptyName = `${PREFIX}region-empty`
+    check(
+      'creates a region to delete',
+      (await call('createGroup', { name: emptyName, type: 'region' })).ok,
+    )
+    const emptyRegion = await db.query.groups.findFirst({
+      where: and(eq(groups.name, emptyName), eq(groups.type, 'region')),
+    })
+    const emptyBucket = await db.query.groups.findFirst({
+      where: and(eq(groups.parentId, emptyRegion?.id ?? ''), eq(groups.isUnassignedBucket, true)),
+    })
+
+    const emptyDeleted = await call('deleteGroup', { id: emptyRegion?.id })
+    check(
+      'an empty region can be deleted',
+      emptyDeleted.ok,
+      emptyDeleted.ok ? '' : emptyDeleted.error,
+    )
+    const bucketAfter = emptyBucket?.id
+      ? await db.query.groups.findFirst({ where: eq(groups.id, emptyBucket.id) })
+      : undefined
+    check(
+      'and its "Unassigned" cell goes with it, rather than being left with no region',
+      bucketAfter === undefined || bucketAfter === null,
+      'the bucket cell survived its region',
+    )
+
+    /* The health count the groups screen shows must stay at zero. */
+    const orphans = await db
+      .select({ id: groups.id })
+      .from(groups)
+      .where(and(eq(groups.type, 'cell'), isNull(groups.parentId)))
+    check(
+      'no cell anywhere is left without a region',
+      orphans.length === 0,
+      `${orphans.length} cell(s) have no region`,
+    )
+
+    const payload = await callGet('fetchGroups', undefined)
+    check(
+      'fetchGroups reports the region hierarchy',
+      payload.ok && payload.value.includes(regionBName) && payload.value.includes('cellCount'),
+      payload.ok ? 'the payload carried no region rows' : payload.error,
+    )
   }
 
   const removed = await cleanup()

@@ -102,7 +102,9 @@ Confirmed choice. The deciding factor is that **your users may not have email ad
 10. **Vercel response bodies cap at 4.5 MB.** Large PDFs go to Blob storage and are served by redirect.
 11. **Never export a plain function from a server module a component imports.** `createServerFn` exports are replaced with client stubs, so importing one from a route is safe. A _plain_ exported function is not replaced: the browser then evaluates the whole module, including its `import { db } from '@/db'`, pulls `pg` into the client bundle and throws `ReferenceError: Buffer is not defined` during init. Hydration dies **app-wide** — forms fall back to native submits, buttons stop responding — and nothing on screen says why. Shared plain helpers live in a module no component imports (`segment-engine.ts`, `absence.ts`); client-safe display helpers live outside `lib/server` entirely (`lib/sms/display.ts`). `export type` is erased and always safe.
 12. **Drizzle only qualifies column names when the query has a join.** A correlated subquery written as ``sql`(select count(*) from ${services} where ${services.serviceTypeId} = ${serviceTypes.id})` `` renders as `where "service_type_id" = "id"` with no table prefixes, so inside the subquery _both_ sides resolve to the inner table. The comparison becomes `services.service_type_id = services.id`, which is never true: every count comes back 0, no error is raised, and the screen confidently reports "never held" for a service held every week. The identical pattern in `groups.ts` is correct only because that query happens to have a `leftJoin` forcing qualification. Prefer `leftJoin` + `groupBy` with `count(<non-null column>)` — and note `count(*)` there would report 1 for a parent with no children, because the left join hands it one all-null row.
-13. **A custom column on `user` must be declared in `user.additionalFields`** or Better Auth silently strips it from the session. The column keeps its value in the database and `getSession` reports the default, so a flag like `mustChangePassword` reads as `false` and whatever it guards never fires. It fails open, and nothing logs it.
+13. **A drizzle `alias()` interpolated into a `sql` template emits only the alias name.** Not `"groups" "region_cell"` — just `"region_cell"`. Used in a `select` list or a `where` it is correct, because the alias is already in the statement's `from`; used inside a **correlated subquery's own `from`** it names a relation that does not exist, and the query throws `relation "region_cell" does not exist`, which in a loader means the whole page 500s. This is the louder sibling of item 12: there the unaliased self-reference silently resolved both sides to the same table and returned 0 with no error. Prefer a second grouped query and a `Map` over a self-referencing subquery; `fetchGroups` counts a region's cells and members that way for exactly this reason.
+
+14. **A custom column on `user` must be declared in `user.additionalFields`** or Better Auth silently strips it from the session. The column keeps its value in the database and `getSession` reports the default, so a flag like `mustChangePassword` reads as `false` and whatever it guards never fires. It fails open, and nothing logs it.
 
 ---
 
@@ -157,10 +159,15 @@ households                     -- solves the 69 shared-phone rows
   -- prevents SMS hitting one handset four times
 
 groups
-  id, name, type enum(cell, ministry)   -- two types, because there are two behaviours
-  parent_id uuid fk null
+  id, name, type enum(region, cell, ministry)  -- three types, three behaviours
+  parent_id uuid fk null        -- a CELL's region. Null on a region and a ministry.
   leader_member_id uuid fk -> members null   -- a MEMBER, not a user: see §4.3
+  is_unassigned_bucket bool     -- a built-in catch-all: one region, one cell per region
   is_active bool
+  unique nulls not distinct (parent_id, name, type)
+      -- per region, not per type: two regions may each have a "Grace" cell, and
+      -- every region has an "Unassigned" one. NULLS NOT DISTINCT is what keeps
+      -- the parentless rows (ministries, regions) unique at all.
 
 group_members
   group_id, member_id, role enum(member, leader, assistant), joined_at
@@ -234,11 +241,14 @@ Better Auth owns `user`, `session`, `account`, `verification`. We extend `user` 
 
 ### 4.3 Group membership rule — **confirmed**
 
-GHLC runs **both cells and ministries**, so the two serve different purposes and must not be conflated:
+GHLC runs **regions, cells and ministries**, so the three serve different purposes and must not be conflated:
 
+- **Regions own cells, never members.** A cell's `parent_id` is its region. No member ever points at a region — a member's region is derived through their cell — and a region never marks a roll. Its leader's job is accountability: whether the cells under them reported at all.
 - **Cells own attendance.** `members.primary_cell_id` points at exactly one group of `type = cell`, and that cell's leader is the person responsible for marking them. This is pastoral ownership.
-- **Ministries are for segmentation.** `group_members` allows unlimited overlapping membership of choir, ushers, media, protocol. A ministry leader never marks a roll — otherwise the same person gets marked twice by two leaders.
-- A seeded **"Unassigned"** cell catches every member without one, owned explicitly by an admin. This makes the gap _visible_ on the roster-health report instead of silently rendering someone absent every week forever.
+- **Ministries are for segmentation.** `group_members` allows unlimited overlapping membership of choir, ushers, media, protocol. A ministry leader never marks a roll — otherwise the same person gets marked twice by two leaders. Ministries are **church-wide and have no region**, because a choir spans regions and filing it under one would hide the other regions' singers from it.
+- **The hierarchy is exactly two deep.** `parent_id` could nest further and nothing does; a Zone between region and cell is a later decision, not a shape to half-support now.
+- A seeded **"Unassigned"** cell catches every member without one, owned explicitly by an admin. This makes the gap _visible_ on the roster-health report instead of silently rendering someone absent every week forever. There is now **one per region**, so a region leader can chase the people in their region who are in no cell, plus a seeded **"Unassigned" region** holding cells nobody has filed yet. Both are found by `is_unassigned_bucket`, never by name, and the app refuses to rename, archive or delete either. Code wanting the church-wide fallback — the import, a walk-up registration — wants the bucket of the Unassigned region specifically (`unassignedFallbackCellId`); `findFirst` on the flag alone would scatter members across regions at random.
+- **Region attribution is read off the hierarchy as it is today.** Move a cell to another region and last month's region figures change with it. Deliberate: one source of truth, no snapshot join on every report. The move is audited with both regions, and the UI says so where a cell is moved.
 - `unique (service_id, member_id)` is the backstop: even if two people mark someone, they count once.
 - **A cell's leader is a member, not a user.** `groups.leader_member_id` references `members.id`. It pointed at `user.id` originally, which meant the leader picker could only offer the two people who happened to have logins while the other ~908 cell leaders were unnameable. Leading a cell is a fact about the church; having an account is a fact about the app. Being named here grants **no** app access — that is a separate explicit action, see §5.
 
@@ -474,15 +484,15 @@ Apps Script form sync; nightly read-only mirror export; roster-health dashboard;
 
 All seven original open questions are resolved (2026-10-29):
 
-| Question            | Decision                                                                   | Effect                                                                                          |
-| ------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Group structure     | **Both cells and ministries**                                              | Cells own attendance via `primary_cell_id`; ministries are overlapping segmentation only (§4.3) |
-| Who marks under-18s | **Mixed into regular cells**                                               | No youth structure to model; youth reporting via age fields and segments                        |
-| Excused absences    | **Present/absent only in v1**                                              | Single-gesture attendance screen; `excused` reserved in the enum for later                      |
-| Photos              | **Design for them, collect later**                                         | `members.photo_url` nullable, initials fallback, no upfront collection effort                   |
-| Service types       | **Four**: First Sunday, Second Sunday, Midweek/Bible study, Prayer meeting | Seeded in phase 0; each gets its own roll and reports                                           |
-| Absence threshold   | **3 consecutive misses**                                                   | In `app_settings`; Sunday services only count toward the streak (§4.4)                          |
-| Administration      | **Multiple technical admins + office staff/secretary**                     | Self-service user management moves **into phase 0** — it cannot be deferred or seeded by hand   |
+| Question            | Decision                                                                   | Effect                                                                                                                           |
+| ------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Group structure     | **Regions, cells and ministries**                                          | Regions hold cells; cells own attendance via `primary_cell_id`; ministries are overlapping, church-wide segmentation only (§4.3) |
+| Who marks under-18s | **Mixed into regular cells**                                               | No youth structure to model; youth reporting via age fields and segments                                                         |
+| Excused absences    | **Present/absent only in v1**                                              | Single-gesture attendance screen; `excused` reserved in the enum for later                                                       |
+| Photos              | **Design for them, collect later**                                         | `members.photo_url` nullable, initials fallback, no upfront collection effort                                                    |
+| Service types       | **Four**: First Sunday, Second Sunday, Midweek/Bible study, Prayer meeting | Seeded in phase 0; each gets its own roll and reports                                                                            |
+| Absence threshold   | **3 consecutive misses**                                                   | In `app_settings`; Sunday services only count toward the streak (§4.4)                                                           |
+| Administration      | **Multiple technical admins + office staff/secretary**                     | Self-service user management moves **into phase 0** — it cannot be deferred or seeded by hand                                    |
 
 ### Still to confirm (non-blocking)
 

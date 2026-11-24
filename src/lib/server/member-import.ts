@@ -26,10 +26,11 @@ import type ExcelJS from 'exceljs'
 import Workbook from 'exceljs/lib/doc/workbook.js'
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '@/db'
-import { groups, importBatches, importRows, members, mergeCandidates } from '@/db/schema'
+import { importBatches, importRows, members, mergeCandidates } from '@/db/schema'
 import { type MatchCandidate, findDuplicatePairs } from '@/lib/duplicate-match'
 import { parseFullName } from '@/lib/names'
 import { parsePhone } from '@/lib/phone'
+import { unassignedFallbackCellId } from './group-tree'
 
 /** The tab Google Forms writes its responses to. */
 export const SHEET_NAME = 'Form Responses 1'
@@ -554,13 +555,14 @@ export async function writeImport(
   }
 }
 
-/** The cell every imported member lands in until somebody assigns them. */
+/**
+ * The cell every imported member lands in until somebody assigns them.
+ *
+ * Delegates, because since regions arrived there is one "Unassigned" cell per
+ * region and `findFirst` on the flag alone would scatter an import across
+ * regions at random. The one that means "region unknown too" is the bucket of
+ * the Unassigned region.
+ */
 export async function requireUnassignedCell(): Promise<string> {
-  const unassigned = await db.query.groups.findFirst({
-    where: eq(groups.isUnassignedBucket, true),
-  })
-  if (!unassigned) {
-    throw new Error('There is no "Unassigned" cell to put imported members in.')
-  }
-  return unassigned.id
+  return await unassignedFallbackCellId()
 }

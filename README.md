@@ -423,6 +423,18 @@ Collected while building this; most cost real debugging time.
     message names the endpoint for exactly this reason. Check with
     `env | grep ANTHROPIC_BASE_URL` before debugging a key.
 
+23. **A drizzle `alias()` dropped into a `sql` template renders as the bare
+    alias name.** `${regionCell}` emits `"region_cell"`, not
+    `"groups" "region_cell"`. In a `select` list or a `where` that is right,
+    because the alias is already in the statement's `from`. Inside a
+    correlated subquery's own `from` it names a relation that does not exist:
+    `relation "region_cell" does not exist`, thrown from a loader, so the
+    whole page 500s. Counting a region's cells this way took out `/groups`
+    entirely, and the suite caught it — the matching silent version, where an
+    _unaliased_ self-reference makes both sides the same table and every count
+    comes back 0, is ARCHITECTURE.md §3.5 item 12. Use a second grouped query
+    and a `Map` instead; `fetchGroups` does.
+
 ### Adding members in bulk
 
 One button on the Members screen — **Add members** — covers every bulk route:

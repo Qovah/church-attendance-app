@@ -81,6 +81,7 @@ import { formatPhoneForDisplay } from '@/lib/phone'
 import { membersQueryOptions } from '@/lib/queries/members'
 import { createSearcher } from '@/lib/search'
 import { type MemberListRow, assignMembersToCell, downloadMembersCsv } from '@/lib/server/members'
+import { qualifiedCellName } from '@/lib/groups'
 
 export const Route = createFileRoute('/_app/members/')({
   loader: ({ context }) => context.queryClient.query(membersQueryOptions),
@@ -280,8 +281,13 @@ function MembersPage() {
   const unassignedCount = data.members.filter(
     (m) => m.cellName === null || m.cellId === null,
   ).length
-  const bucketName = data.cells.find((c) => c.isUnassignedBucket)?.name
-  const inBucket = data.members.filter((m) => m.cellName === bucketName).length
+  /*
+   * Matched on id, not name. Every region has a cell called "Unassigned" now,
+   * so a name comparison counts whoever happens to share the spelling and
+   * misses nothing only by luck.
+   */
+  const bucketIds = new Set(data.cells.filter((c) => c.isUnassignedBucket).map((c) => c.id))
+  const inBucket = data.members.filter((m) => m.cellId && bucketIds.has(m.cellId)).length
 
   // `getRowCount()` is the count after filtering; `rows.length` is just this page.
   const filteredCount = table.getRowCount()
@@ -534,7 +540,7 @@ function MembersPage() {
                 <SelectContent>
                   {data.cells.map((c) => (
                     <SelectItem key={c.id} value={c.id}>
-                      {c.name}
+                      {qualifiedCellName(c.name, c.regionName)}
                     </SelectItem>
                   ))}
                 </SelectContent>
