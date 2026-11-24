@@ -255,10 +255,21 @@ function GroupsPage() {
   ]
 
   return (
-    <div className="mx-auto w-full max-w-6xl">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="hidden font-display text-3xl font-light lg:block">
+    /*
+     * This page owns its own layout — the shell gives it the content region
+     * with no padding (`isFullBleed` in `src/routes/_app.tsx`). So the
+     * heading is full width, the panes reach the edges, and scrolling happens
+     * inside each pane rather than on the page.
+     */
+    <div className="flex h-full min-h-0 flex-col">
+      {/*
+       * Stacked on a phone, side by side from `lg`. Beside the button the
+       * blurb is squeezed into a seven-line column that eats a third of the
+       * screen before a single region is visible; at full width it is four.
+       */}
+      <header className="flex flex-col gap-3 border-b px-5 py-4 sm:px-7 sm:py-5 lg:flex-row lg:items-start lg:justify-between lg:gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="hidden font-display text-2xl font-light tracking-tight lg:block">
             Regions, cells &amp; ministries
           </h1>
           {/*
@@ -267,25 +278,25 @@ function GroupsPage() {
            * they are in one at all. This hierarchy is pastoral care: who
            * notices, and who notices that *they* did not notice.
            */}
-          <p className="text-sm text-muted-foreground lg:mt-1.5">
+          <p className="max-w-[78ch] text-sm text-muted-foreground lg:mt-1.5">
             A <span className="font-medium text-foreground">cell</span> is who shepherds a member —
             each person belongs to one. A{' '}
             <span className="font-medium text-foreground">region</span> groups cells, and its leader
             is who follows up with cell leaders. Ministries are how people serve, and can overlap.
           </p>
         </div>
-        <Button onClick={() => setCreating({ type: 'region' })} className="shrink-0">
+        <Button onClick={() => setCreating({ type: 'region' })} className="shrink-0 self-start">
           <Plus className="size-4" />
           New region
         </Button>
       </header>
 
-      <div className="mt-6 overflow-hidden rounded-xl border bg-card lg:grid lg:grid-cols-[20rem_1fr]">
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* ---------------- list ---------------- */}
         <div
-          className={`${pane === 'detail' ? 'hidden lg:flex' : 'flex'} min-h-0 flex-col border-b lg:border-r lg:border-b-0`}
+          className={`${pane === 'detail' ? 'hidden lg:flex' : 'flex'} min-h-0 flex-1 flex-col bg-muted/20 lg:w-[21rem] lg:flex-none lg:border-r`}
         >
-          <div className="space-y-2.5 border-b p-3">
+          <div className="shrink-0 space-y-2.5 border-b p-3">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -316,7 +327,7 @@ function GroupsPage() {
             </div>
           </div>
 
-          <div className="max-h-[32rem] min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto">
             {visibleRegions.length === 0 &&
             visibleMinistries.length === 0 &&
             visibleUnfiled.length === 0 ? (
@@ -460,7 +471,9 @@ function GroupsPage() {
         </div>
 
         {/* ---------------- detail ---------------- */}
-        <div className={`${pane === 'detail' ? 'block' : 'hidden lg:block'} min-w-0`}>
+        <div
+          className={`${pane === 'detail' ? 'block' : 'hidden lg:block'} min-h-0 min-w-0 flex-1 overflow-y-auto`}
+        >
           {current ? (
             <Detail
               selection={current}
@@ -557,7 +570,7 @@ function SectionHeading({
   onAdd?: () => void
 }) {
   return (
-    <div className="flex items-center gap-2 border-y bg-muted/40 px-3.5 py-2 text-[10.5px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">
+    <div className="sticky top-0 z-[2] flex items-center gap-2 border-y bg-muted/60 px-3.5 py-2 text-[10.5px] font-semibold tracking-[0.12em] text-muted-foreground uppercase backdrop-blur">
       <span>{title}</span>
       <span className="opacity-60">{count}</span>
       <span className="ml-auto flex items-center gap-3 normal-case">{action}</span>

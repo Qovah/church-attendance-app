@@ -187,6 +187,24 @@ function AppShell() {
   const pageTitle = usePageTitle()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const isWorkflowEditor = /^\/automations\/[^/]+\/?$/.test(pathname)
+  /*
+   * Pages that lay themselves out edge to edge instead of sitting in the
+   * shell's padded, scrolling column.
+   *
+   * The two list-and-detail screens. Inside the normal column they could only
+   * be a bordered card with a capped list height, floating in a page that
+   * then scrolled separately — two scrollbars, and a great deal of empty
+   * space below a list that stopped half way up the window. Given the whole
+   * region they fill it: heading across the top, panes to the bottom edge,
+   * scrolling inside each pane rather than on the page.
+   *
+   * A list rather than a regex because this will grow, and because naming the
+   * routes here keeps "which pages do this" answerable in one place. The
+   * route still owns its own padding, which is the point — that is what lets
+   * a heading be full width and a pane reach the edge.
+   */
+  const isFullBleed = ['/groups', '/users'].includes(pathname.replace(/\/$/, ''))
+  const ownsItsLayout = isWorkflowEditor || isFullBleed
   const { state, isMobile, openMobile, setOpenMobile } = useSidebar()
   const roleLabel = session.roles.length > 0 ? session.roles.map((r) => r.name).join(', ') : 'Staff'
   const expanded = isMobile ? openMobile : state === 'expanded'
@@ -327,10 +345,12 @@ function AppShell() {
         </header>
         {/* This shell owns page padding; route containers only set their width. */}
         <div
-          data-app-content={isWorkflowEditor ? 'workflow-editor' : 'page'}
+          data-app-content={
+            isWorkflowEditor ? 'workflow-editor' : isFullBleed ? 'full-bleed' : 'page'
+          }
           className={cn(
             'relative isolate z-0 min-h-0 min-w-0 flex-1',
-            isWorkflowEditor
+            ownsItsLayout
               ? 'relative overflow-hidden p-0'
               : 'overflow-y-auto px-5 py-6 sm:px-8 lg:px-12 lg:py-10',
           )}

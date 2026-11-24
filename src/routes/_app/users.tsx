@@ -317,35 +317,37 @@ function UsersPage() {
 
   return (
     /*
-     * The app shell owns page padding. This screen gives it back below `lg` so
-     * the list can reach the edges of a 360px phone, and takes it again on
-     * desktop where the panes sit in a card.
+     * This page owns its own layout: the shell hands it the content region
+     * unpadded (`isFullBleed` in `src/routes/_app.tsx`). Edge to edge at
+     * every width, with the heading across the top and the panes filling
+     * everything below it — scrolling inside each pane, never on the page.
      */
     <div
       ref={shellRef}
-      className="-mx-5 -my-6 flex min-h-0 flex-col max-lg:h-[var(--users-visible-h,100%)] sm:-mx-8 lg:mx-auto lg:my-0 lg:h-full lg:max-w-6xl"
+      className="flex h-full min-h-0 flex-col max-lg:h-[var(--users-visible-h,100%)]"
     >
       <header
         className={cn(
-          'shrink-0 px-5 pt-5 pb-4 sm:px-8 lg:px-0 lg:pt-0',
+          'shrink-0 border-b border-border px-5 py-4 sm:px-7 sm:py-5',
           searching && 'max-lg:hidden',
         )}
       >
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
+        {/* Stacked on a phone; see the note on the same header in groups.tsx. */}
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1">
             {/* The top bar already names the page on a phone. */}
             <p className="hidden text-[11px] tracking-[0.24em] text-muted-foreground uppercase lg:block">
               Access
             </p>
-            <h1 className="hidden font-display text-4xl font-light lg:mt-2 lg:block">
+            <h1 className="hidden font-display text-2xl font-light tracking-tight lg:mt-1 lg:block">
               Who can use this
             </h1>
-            <p className="max-w-lg text-sm leading-relaxed text-muted-foreground lg:mt-3">
+            <p className="max-w-[78ch] text-sm leading-relaxed text-muted-foreground lg:mt-1.5">
               People sign in with their phone number or email and a password. You set the first one
               and they must replace it immediately. Nobody can create their own account.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
             {/*
              * What each role can do is editable data, so this is a link to
              * where it is edited rather than a copy that would go stale.
@@ -362,11 +364,11 @@ function UsersPage() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden border-y border-border bg-card lg:rounded-xl lg:border">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* ---------------------------------------------------------- list */}
         <div
           className={cn(
-            'min-h-0 min-w-0 flex-1 flex-col lg:flex lg:w-[330px] lg:flex-none lg:border-r lg:border-border',
+            'min-h-0 min-w-0 flex-1 flex-col bg-muted/20 lg:flex lg:w-[21rem] lg:flex-none lg:border-r lg:border-border',
             mobilePane === 'detail' ? 'hidden lg:flex' : 'flex',
           )}
         >
@@ -469,7 +471,7 @@ function UsersPage() {
         {/* -------------------------------------------------------- detail */}
         <div
           className={cn(
-            'min-h-0 min-w-0 flex-1 overflow-y-auto lg:block',
+            'min-h-0 min-w-0 flex-1 overflow-y-auto bg-background lg:block',
             mobilePane === 'list' ? 'hidden lg:block' : 'block',
           )}
         >
