@@ -20,6 +20,8 @@
 export const AUDIT_ENTITY_TYPES = [
   'member',
   'group',
+  /* One cell's own gathering in a home, separate from a church `service`. */
+  'cell_meeting',
   'user',
   'service',
   'event',
@@ -56,7 +58,8 @@ export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]
 
 export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   member: 'Member',
-  group: 'Cell or ministry',
+  group: 'Region, cell or ministry',
+  cell_meeting: 'Cell meeting',
   user: 'Login',
   service: 'Gathering',
   event: 'Event or programme',
@@ -121,6 +124,22 @@ export const AUDIT_ACTIONS = [
    */
   'cell_roll.completed',
   'cell_roll.reopened',
+
+  /*
+   * A cell's own midweek gathering. Note what is NOT recorded: the offering
+   * amount. The audit viewer has no notion of
+   * `cell_meetings.read.offering`, so writing the figure here would publish
+   * it to every role that can read the log and undo the split that
+   * permission exists to make. That a figure was set, and by whom, is
+   * recorded; the amount lives in one place.
+   */
+  'cell_meeting.created',
+  'cell_meeting.updated',
+  'cell_meeting.completed',
+  'cell_meeting.reopened',
+  'cell_meeting.deleted',
+  'cell_meeting.visitor_added',
+  'cell_meeting.visitor_removed',
 
   'service_type.created',
   'service_type.updated',
@@ -211,6 +230,13 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   'attendance.amended.unmarked': 'Closed roll: unmarked',
   'cell_roll.completed': 'Cell reported',
   'cell_roll.reopened': 'Cell report withdrawn',
+  'cell_meeting.created': 'Cell meeting recorded',
+  'cell_meeting.updated': 'Cell meeting edited',
+  'cell_meeting.completed': 'Cell meeting roll finished',
+  'cell_meeting.reopened': 'Cell meeting roll reopened',
+  'cell_meeting.deleted': 'Cell meeting deleted',
+  'cell_meeting.visitor_added': 'Visitor named at a cell meeting',
+  'cell_meeting.visitor_removed': 'Visitor removed from a cell meeting',
 
   'service_type.created': 'Kind of service added',
   'service_type.updated': 'Kind of service edited',

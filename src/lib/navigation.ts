@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  House as HomeIcon,
   CalendarCog,
   CalendarDays,
   HeartHandshake,
@@ -96,6 +97,18 @@ export const NAV: NavItem[] = [
     short: 'Groups',
     icon: Network,
     permissions: ['groups.read'],
+  },
+  {
+    to: '/cell-meetings',
+    label: 'Cell meetings',
+    short: 'Meetings',
+    icon: HomeIcon,
+    /*
+     * Both, because the list screen's loader needs the cell list to offer a
+     * picker and `members.read` is a prerequisite of recording one. A menu
+     * item that opens an error page is worse than no menu item.
+     */
+    permissions: ['cell_meetings.read', 'groups.read'],
   },
   {
     to: '/sms',
