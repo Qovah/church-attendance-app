@@ -53,6 +53,7 @@ import {
 import {
   Check,
   ChevronLeft,
+  ChevronRight,
   CircleAlert,
   FileSpreadsheet,
   FileText,
@@ -61,11 +62,10 @@ import {
   Paperclip,
   Sparkles,
   Trash2,
-  TriangleAlert,
   Undo2,
   X,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -86,6 +86,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { type CellChoice, RegionCellPicker } from '@/components/group-picker'
 import { formatServiceDate } from '@/lib/dates'
 import {
   type DraftRow,
@@ -96,6 +98,9 @@ import {
   ROW_BY_ROW_LIMIT,
   ROW_FLAG_INFO,
   type RowFlag,
+  type PlannedCell,
+  type StructurePlan,
+  countPlanChanges,
   describeRow,
   isBlocked,
   liveFlags,
@@ -190,7 +195,7 @@ export function AddMembersDialog({
   cells,
   onImported,
 }: {
-  cells: { id: string; name: string }[]
+  cells: CellChoice[]
   onImported: () => Promise<unknown>
 }) {
   const [open, setOpen] = useState(false)
@@ -527,7 +532,7 @@ function ReviewStep({
   onSavedForLater,
 }: {
   draft: Draft
-  cells: { id: string; name: string }[]
+  cells: CellChoice[]
   onDraft: (draft: Draft) => void
   onStartOver: () => void
   onDone: (outcome: Outcome) => Promise<void>
@@ -557,7 +562,7 @@ function ReviewStep({
   const mayMarkPresent = chosenService?.canMarkPresent === true
 
   const save = useMutation({
-    mutationFn: (rows: DraftRow[]) =>
+    mutationFn: ({ rows, plan }: { rows: DraftRow[]; plan?: StructurePlan }) =>
       saveMemberDraft({
         data: {
           draftId: draft.id,
@@ -567,7 +572,20 @@ function ReviewStep({
             keepDespiteMatch: r.keepDespiteMatch,
             stage: r.stage,
             present: r.present,
+            cellId: r.cellId,
+            plannedCellKey: r.plannedCellKey,
           })),
+          /* Only the decisions travel; the server keeps the rest. */
+          structure: plan
+            ? {
+                regions: plan.regions.map((r) => ({ key: r.key, create: r.create })),
+                cells: plan.cells.map((c) => ({
+                  key: c.key,
+                  create: c.create,
+                  leaderMemberId: c.leaderMemberId,
+                })),
+              }
+            : undefined,
         },
       }),
     onSuccess: (updated) => onDraft(updated),
@@ -596,8 +614,11 @@ function ReviewStep({
   /** Apply a change to every selected row, or to one named row. */
   const patchRows = (ids: string[], change: (row: DraftRow) => Partial<DraftRow>) => {
     const target = new Set(ids)
-    save.mutate(draft.rows.map((r) => (target.has(r.id) ? { ...r, ...change(r) } : r)))
+    save.mutate({ rows: draft.rows.map((r) => (target.has(r.id) ? { ...r, ...change(r) } : r)) })
   }
+
+  /** A change to the structure plan. Saved the same way the rows are. */
+  const setPlan = (plan: StructurePlan) => save.mutate({ rows: draft.rows, plan })
 
   const selectedIds = Object.keys(selected).filter((id) => selected[id])
   const focused = draft.rows.find((r) => r.id === focusedId) ?? null
@@ -620,7 +641,7 @@ function ReviewStep({
   if (bigDraft) {
     return (
       <>
-        <ReviewHeader draft={draft} summary={summary} />
+        <ReviewHeader draft={draft} summary={summary} onPlan={setPlan} busy={save.isPending} />
         <BigDraftSummary draft={draft} summary={summary} />
         {footer}
       </>
@@ -629,7 +650,7 @@ function ReviewStep({
 
   return (
     <>
-      <ReviewHeader draft={draft} summary={summary} />
+      <ReviewHeader draft={draft} summary={summary} onPlan={setPlan} busy={save.isPending} />
 
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div
@@ -712,7 +733,17 @@ function ReviewStep({
   )
 }
 
-function ReviewHeader({ draft, summary }: { draft: Draft; summary: ReturnType<typeof summarise> }) {
+function ReviewHeader({
+  draft,
+  summary,
+  onPlan,
+  busy,
+}: {
+  draft: Draft
+  summary: ReturnType<typeof summarise>
+  onPlan: (plan: StructurePlan) => void
+  busy: boolean
+}) {
   const sourceLabel =
     draft.sourceFiles.length > 0
       ? draft.sourceFiles.map((f) => f.filename).join(', ')
@@ -747,20 +778,336 @@ function ReviewHeader({ draft, summary }: { draft: Draft; summary: ReturnType<ty
         ) : null}
       </div>
 
-      {draft.notes.length > 0 ? (
-        <div className="mt-4 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-500" />
-          <div className="space-y-1 text-sm">
-            <p className="font-medium text-amber-700 dark:text-amber-400">Worth knowing:</p>
-            <ul className="max-h-28 list-disc space-y-0.5 overflow-y-auto pl-4 text-amber-700/90 sm:max-h-none dark:text-amber-400/90">
-              {draft.notes.slice(0, 8).map((note, i) => (
-                <li key={i}>{note}</li>
+      <WorthKnowing draft={draft} onPlan={onPlan} busy={busy} />
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* Worth knowing                                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Is there room to show this open without burying the people?
+ *
+ * `useSyncExternalStore` rather than an effect, so the first paint is already
+ * right and nothing sets state during render. The server snapshot is `false`
+ * — mobile, collapsed — because that is the safe default: a panel that starts
+ * closed and opens is a tap, a panel that starts open on a phone is a screen
+ * of amber text where the member list should be.
+ */
+function useHasRoom(): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      const mq = window.matchMedia('(min-width: 1024px)')
+      mq.addEventListener('change', notify)
+      return () => mq.removeEventListener('change', notify)
+    },
+    () => window.matchMedia('(min-width: 1024px)').matches,
+    () => false,
+  )
+}
+
+/**
+ * The one panel for everything to know before pressing Add.
+ *
+ * Two tabs rather than two panels, and that is the whole design decision.
+ * They answer the same question — *what should I know before I press the
+ * button?* — and the dialog is already tall enough on a laptop that the first
+ * member row is below the fold. A second amber block would push the list off
+ * the screen entirely on a phone.
+ *
+ * The colour follows the active tab: blue for **Structure**, because those
+ * are changes about to be made, and amber for **Notes**, because those are
+ * things to be aware of. The counts sit on the tabs so neither half can be
+ * missed while the panel is shut.
+ */
+function WorthKnowing({
+  draft,
+  onPlan,
+  busy,
+}: {
+  draft: Draft
+  onPlan: (plan: StructurePlan) => void
+  busy: boolean
+}) {
+  const plan = draft.structure
+  const hasStructure = plan.regions.length > 0 || plan.cells.length > 0
+  const hasNotes = draft.notes.length > 0
+
+  const [tab, setTab] = useState<'structure' | 'notes'>(hasStructure ? 'structure' : 'notes')
+  const hasRoom = useHasRoom()
+  const [opened, setOpened] = useState<boolean | null>(null)
+  const open = opened ?? hasRoom
+
+  if (!hasStructure && !hasNotes) return null
+
+  const changes = countPlanChanges(plan)
+  const structureTint = tab === 'structure' && hasStructure
+
+  const setRegion = (key: string, create: boolean) =>
+    onPlan({ ...plan, regions: plan.regions.map((r) => (r.key === key ? { ...r, create } : r)) })
+  const setCell = (key: string, patch: Partial<PlannedCell>) =>
+    onPlan({ ...plan, cells: plan.cells.map((c) => (c.key === key ? { ...c, ...patch } : c)) })
+
+  return (
+    <div
+      className={`mt-4 overflow-hidden rounded-xl border ${
+        structureTint ? 'border-accent/35 bg-accent/5' : 'border-amber-500/30 bg-amber-500/5'
+      }`}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpened(!open)}
+        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm font-medium"
+      >
+        <ChevronRight
+          className={`size-4 shrink-0 transition-transform ${open ? 'rotate-90' : ''} ${
+            structureTint ? 'text-accent' : 'text-amber-600 dark:text-amber-500'
+          }`}
+        />
+        <span>Worth knowing</span>
+        {hasStructure ? (
+          <Badge variant="outline" className="border-accent/40 text-accent">
+            {changes} {changes === 1 ? 'change' : 'changes'}
+          </Badge>
+        ) : null}
+        {hasNotes ? (
+          <Badge variant="outline">
+            {draft.notes.length} {draft.notes.length === 1 ? 'note' : 'notes'}
+          </Badge>
+        ) : null}
+        {!open ? (
+          <span className="ml-auto text-xs font-normal text-muted-foreground">tap to review</span>
+        ) : null}
+      </button>
+
+      {open ? (
+        <>
+          {hasStructure && hasNotes ? (
+            <div
+              className={`flex flex-wrap gap-0.5 border-t px-2.5 pt-1.5 ${
+                structureTint ? 'border-accent/25' : 'border-amber-500/25'
+              }`}
+            >
+              {(
+                [
+                  ['structure', `Structure · ${changes}`],
+                  ['notes', `Notes · ${draft.notes.length}`],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === value}
+                  onClick={() => setTab(value)}
+                  className={`rounded-t-lg px-3 py-2 text-xs font-medium ${
+                    tab === value
+                      ? 'bg-card text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {label}
+                </button>
               ))}
-            </ul>
+            </div>
+          ) : null}
+
+          <div
+            className={`border-t px-4 py-3 ${
+              structureTint ? 'border-accent/25' : 'border-amber-500/25'
+            }`}
+          >
+            {structureTint || !hasNotes ? (
+              <StructurePanel
+                plan={plan}
+                canChange={draft.canChangeStructure}
+                busy={busy}
+                onRegion={setRegion}
+                onCell={setCell}
+              />
+            ) : (
+              <ul className="max-h-40 list-disc space-y-1 overflow-y-auto pl-4 text-sm text-amber-700/90 sm:max-h-none dark:text-amber-400/90">
+                {draft.notes.slice(0, 12).map((note, i) => (
+                  <li key={i}>{note}</li>
+                ))}
+              </ul>
+            )}
           </div>
-        </div>
+        </>
       ) : null}
     </div>
+  )
+}
+
+/**
+ * The regions and cells this list would create, each with a switch.
+ *
+ * Switched **on** by default, because the overwhelmingly common case is a
+ * list from a cell that genuinely is new and the reviewer agreeing with it.
+ * Switching one off is not a loss of data: the people under it fall back to
+ * their region's "Unassigned" cell, where a region leader can still see and
+ * chase them. Nobody ever lands nowhere.
+ */
+function StructurePanel({
+  plan,
+  canChange,
+  busy,
+  onRegion,
+  onCell,
+}: {
+  plan: StructurePlan
+  canChange: boolean
+  busy: boolean
+  onRegion: (key: string, create: boolean) => void
+  onCell: (key: string, patch: Partial<PlannedCell>) => void
+}) {
+  return (
+    <div className="space-y-0.5">
+      {!canChange ? (
+        <p className="mb-2 rounded-lg border border-accent/30 bg-card px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          Your role can add members but not create regions or cells, so these are switched off.
+          Everyone here will go to their region’s <em>Unassigned</em> cell instead. Ask an
+          administrator for “Create them” under cells and ministries.
+        </p>
+      ) : null}
+
+      {plan.regions.map((region) => (
+        <PlanRow
+          key={region.key}
+          badge="new"
+          title={`Region · ${region.name}`}
+          detail="Read from the list. No region by this name exists yet."
+          on={region.create && canChange}
+          disabled={busy || !canChange}
+          onToggle={(on) => onRegion(region.key, on)}
+        />
+      ))}
+
+      {plan.cells.map((cell) => (
+        <div key={cell.key}>
+          <PlanRow
+            badge={cell.matchedCellId ? 'match?' : 'new'}
+            title={`Cell · ${cell.name}`}
+            detail={
+              cell.matchedCellId
+                ? `Looks like the existing “${cell.matchedCellName}” in ${cell.regionName}. Use that one rather than making a second.`
+                : `New cell in ${cell.regionName} · ${cell.peopleCount} ${
+                    cell.peopleCount === 1 ? 'person' : 'people'
+                  } from your list`
+            }
+            on={cell.create && canChange}
+            disabled={busy || !canChange}
+            onToggle={(on) => onCell(cell.key, { create: on })}
+          />
+
+          {/*
+           * The leader, only where the list named one and the reviewer can
+           * act on it. Candidates carry the phone number because that is the
+           * field that tells two people of the same name apart — which is
+           * the entire difficulty with "Cell leader: Kwame".
+           */}
+          {cell.leaderText && cell.create && canChange ? (
+            <div className="mb-2 ml-1 space-y-1.5 border-l-2 border-accent/25 pl-3">
+              <p className="text-xs text-muted-foreground">
+                The list says{' '}
+                <span className="font-medium text-foreground">“{cell.leaderText}”</span> leads this
+                cell.{' '}
+                {cell.leaderCandidates.length === 0
+                  ? 'Nobody on the roll matches that name, so it will be created without a leader.'
+                  : 'Pick who that is, or leave it without one.'}
+              </p>
+              {cell.leaderCandidates.map((candidate) => (
+                <button
+                  key={candidate.memberId}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={cell.leaderMemberId === candidate.memberId}
+                  onClick={() => onCell(cell.key, { leaderMemberId: candidate.memberId })}
+                  className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-sm ${
+                    cell.leaderMemberId === candidate.memberId
+                      ? 'border-primary bg-primary/10'
+                      : 'bg-card hover:border-primary/40'
+                  }`}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{candidate.displayName}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {[candidate.phoneDisplay, candidate.cellName, candidate.reason]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </span>
+                  {cell.leaderMemberId === candidate.memberId ? (
+                    <Check className="size-4 shrink-0 text-primary" />
+                  ) : null}
+                </button>
+              ))}
+              {cell.leaderCandidates.length > 0 ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={cell.leaderMemberId === null}
+                  onClick={() => onCell(cell.key, { leaderMemberId: null })}
+                  className={`flex w-full items-center rounded-lg border px-2.5 py-1.5 text-left text-sm italic ${
+                    cell.leaderMemberId === null
+                      ? 'border-primary bg-primary/10'
+                      : 'bg-card text-muted-foreground hover:border-primary/40'
+                  }`}
+                >
+                  None of these — create the cell without a leader
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ))}
+
+      <p className="pt-1.5 text-xs leading-relaxed text-muted-foreground">
+        Nothing is created until you press <span className="font-medium">Add</span>. Switch a row
+        off and the people under it go to that region’s <em>Unassigned</em> cell instead — still
+        visible to a region leader, never nowhere.
+      </p>
+    </div>
+  )
+}
+
+function PlanRow({
+  badge,
+  title,
+  detail,
+  on,
+  disabled,
+  onToggle,
+}: {
+  badge: 'new' | 'match?'
+  title: string
+  detail: string
+  on: boolean
+  disabled: boolean
+  onToggle: (on: boolean) => void
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-2.5 border-b border-accent/15 py-2 last:border-b-0">
+      <Badge
+        variant="outline"
+        className={`mt-0.5 shrink-0 ${badge === 'new' ? 'border-accent/40 text-accent' : ''}`}
+      >
+        {badge}
+      </Badge>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{detail}</span>
+      </span>
+      <Switch
+        checked={on}
+        disabled={disabled}
+        onCheckedChange={onToggle}
+        className="mt-0.5 shrink-0"
+      />
+    </label>
   )
 }
 
@@ -813,7 +1160,7 @@ function BulkToolbar({
   setOnlyAttention: (v: boolean) => void
   attentionCount: number
   total: number
-  cells: { id: string; name: string }[]
+  cells: CellChoice[]
   cellId: string
   setCellId: (v: string) => void
   services: { id: string; date: string; typeName: string; canMarkPresent?: boolean }[]
@@ -854,21 +1201,28 @@ function BulkToolbar({
        * for a reason that was off-screen.
        */}
       <div className="grid grid-cols-2 items-end gap-2 sm:flex sm:flex-wrap">
-        <div className="space-y-1">
-          <Label className="text-xs text-muted-foreground">Into cell</Label>
-          <Select value={cellId} onValueChange={setCellId}>
-            <SelectTrigger size="sm" className="w-full sm:w-[160px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="unassigned">Unassigned</SelectItem>
-              {cells.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        {/*
+         * Region then cell, the same pair as the member form. A flat list of
+         * every cell in the church was readable at a dozen and is not at
+         * sixty, and the region here is a filter rather than a saved field —
+         * only the cell id is ever sent.
+         *
+         * This is the fallback for anyone the list did not place. A row that
+         * named its own cell keeps it; this does not override them.
+         */}
+        <div className="col-span-2 min-w-0 space-y-1 sm:w-[320px]">
+          <Label className="text-xs text-muted-foreground">
+            Into cell · for anyone the list did not place
+          </Label>
+          <RegionCellPicker
+            idPrefix="bulk-cell"
+            cells={cells}
+            value={cellId === 'unassigned' ? null : cellId}
+            onChange={(id) => setCellId(id ?? 'unassigned')}
+            showLabels={false}
+            showHints={false}
+            className="grid grid-cols-2 gap-2"
+          />
         </div>
         <div className="space-y-1">
           <Label className="text-xs text-muted-foreground">Registered at</Label>
@@ -1711,6 +2065,30 @@ function DoneStep({ outcome, onClose }: { outcome: Outcome; onClose: () => void 
       </DialogHeader>
 
       <div className="mt-4 space-y-3 rounded-xl border bg-card p-4 text-sm">
+        {/*
+         * Said out loud, because this is the half of the import that changed
+         * the shape of the church rather than its roll. Somebody who skimmed
+         * the Structure tab should still learn here that a region now exists
+         * that did not before.
+         */}
+        {outcome.regionsCreated > 0 || outcome.cellsCreated > 0 || outcome.leadersSet > 0 ? (
+          <p className="text-muted-foreground">
+            {[
+              outcome.regionsCreated > 0
+                ? `${outcome.regionsCreated} ${outcome.regionsCreated === 1 ? 'region' : 'regions'}`
+                : null,
+              outcome.cellsCreated > 0
+                ? `${outcome.cellsCreated} ${outcome.cellsCreated === 1 ? 'cell' : 'cells'}`
+                : null,
+              outcome.leadersSet > 0
+                ? `${outcome.leadersSet} ${outcome.leadersSet === 1 ? 'leader' : 'leaders'}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(' and ')}{' '}
+            created from the list. You can change any of it under cells and ministries.
+          </p>
+        ) : null}
         {outcome.markedPresent > 0 ? (
           <p className="text-muted-foreground">
             {outcome.markedPresent} {outcome.markedPresent === 1 ? 'was' : 'were'} marked present at

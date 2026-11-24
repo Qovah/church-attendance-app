@@ -260,6 +260,22 @@ GHLC runs **regions, cells and ministries**, so the three serve different purpos
 - `unique (service_id, member_id)` is the backstop: even if two people mark someone, they count once.
 - **A cell's leader is a member, not a user.** `groups.leader_member_id` references `members.id`. It pointed at `user.id` originally, which meant the leader picker could only offer the two people who happened to have logins while the other ~908 cell leaders were unnameable. Leading a cell is a fact about the church; having an account is a fact about the app. Being named here grants **no** app access — that is a separate explicit action, see §5.
 
+**How the hierarchy is shown and chosen.** Two consequences of the above fall
+out in the UI, and both are the shape of the data rather than taste:
+
+- **Picking a cell is two controls, region then cell** (`RegionCellPicker`).
+  Only the cell id is ever saved — the region narrows the list and is read
+  back through the cell — so the two can never contradict each other. It is a
+  searchable combobox rather than a `<select>` for the reason in DECISIONS.md
+  §2, matching on the cell's name, its region **and its leader's name**,
+  because "which cell is Esi's?" is the question people actually have.
+- **`/groups` is list-and-detail, not a stack of cards.** One search across
+  regions, cells, ministries and leader names; regions collapse; and the two
+  figures that used to be permanent red banners — members with no cell, cells
+  in no region — are filter chips, so they take you to the rows instead of
+  only stating a number. `/users` follows the same pattern for the same
+  reason, with roles as filters rather than a truncated box per card.
+
 **Youth are mixed into the regular cells** — there is no separate youth structure, so no special-casing in the model. Youth-specific reporting still works off `birth_date` / `age_group_reported`, and segments can target the 13–19 band without a dedicated group.
 
 ### 4.3a Cell meetings — a cell's own gathering
@@ -939,6 +955,8 @@ routes use:
 | Is this person already on the roll? | `scoreRegistrationMatch`         |
 | What membership stage?              | the reviewer, once for the batch |
 | Does this record get written?       | the reviewer, per row            |
+| Which region/cell is this heading?  | `resolveStructure`, server-side  |
+| Who is the "Kwame" who leads it?    | the reviewer, from candidates    |
 
 The reason is §4's reason, applied to a less reliable source. The duplicate
 scorers in `src/lib/duplicate-match.ts` were calibrated against _this_ roster
@@ -963,6 +981,45 @@ that lossy input keeps its provenance forever. The uploaded **bytes are not
 kept** — filename, media type and size only. A photo of a sign-up sheet is a
 page of other people's details, and an un-surfaced, un-pruned second store of
 those is not something to create by accident.
+
+**The list's headings become structure, proposed and never assumed.** A real
+list is "MPOASE AREA", then "Community Nine Cell (Cell leader: Esi)", then
+forty names. The model copies those two strings verbatim onto each person
+(`regionName`, `cellName`) and reports a stated leader separately in
+`cellLeaders`; it matches nothing, because it has never seen the group tree.
+`resolveStructure` in `member-ai-import.ts` does the matching, against the
+real tree, and produces a `StructurePlan` held on the draft:
+
+- An **exact** region+cell match (after normalising case, punctuation and the
+  decorative words "cell", "area", "zone") files the person straight into that
+  cell, with no plan row. It is not a judgement call.
+- A **near** cell match becomes a plan row offering the existing cell —
+  "Comm. 1" next to "Community One" — because two cells a letter apart is the
+  failure this exists to prevent, and it is not undoable by the person who
+  caused it.
+- **No match** becomes a plan row proposing the cell, switched on by default.
+- Cells match **only within their resolved region**. Two regions may each have
+  a "Grace" and the unique index permits exactly that, so a church-wide name
+  lookup would file somebody under the wrong region's group.
+- A region is reused on a near match, which is laxer than the cell rule on
+  purpose: a region owns no attendance, so mis-filing a cell is draggable,
+  while a second "Tema" quietly halves every regional report.
+
+A **named leader is never resolved to a person by the model or the server.**
+`Kwame` matches four people on this roster, so the plan row offers the
+candidates with their phone numbers — the one field that tells two people of
+the same name apart — and the reviewer picks. The server pre-picks only when
+exactly one person on the roll bears that name exactly. A leader is never
+written onto a cell that already has one: a WhatsApp message is not authority
+to replace somebody chosen in the app.
+
+Committing a plan that creates anything requires **`groups.create` as well as
+`members.import_ai`**, checked inside `commitMemberDraft`. Reshaping the
+church is a different authority from adding people to it, and without the
+second permission the importer would be a side door around the former.
+Switching a plan row off is not a loss: those people land in their region's
+own `Unassigned` bucket, visible to that region's leader. Nobody ever lands
+nowhere — which is the reason every region has a bucket at all.
 
 **Stage and attendance belong to the row, not the batch.** The first build put
 one membership stage in the footer and applied it to everyone; it silently

@@ -225,6 +225,13 @@
       "when": 1795520735698,
       "tag": "0031_cell_meeting_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795530985627,
+      "tag": "0032_breezy_nick_fury",
+      "breakpoints": true
     }
   ]
 }
