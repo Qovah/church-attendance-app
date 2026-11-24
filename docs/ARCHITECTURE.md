@@ -269,6 +269,14 @@ out in the UI, and both are the shape of the data rather than taste:
   searchable combobox rather than a `<select>` for the reason in DECISIONS.md
   §2, matching on the cell's name, its region **and its leader's name**,
   because "which cell is Esi's?" is the question people actually have.
+- **Both list-and-detail screens are full bleed.** `src/routes/_app.tsx` hands
+  `/groups` and `/users` the content region unpadded (`isFullBleed`, the same
+  mechanism the workflow editor already used), so the route owns its layout:
+  heading across the top, panes filling everything below it to the bottom
+  edge, and scrolling **inside each pane** rather than on the page. Inside the
+  shell's ordinary padded column they could only be a bordered card with a
+  capped list height floating in a mostly empty page — two scrollbars, and a
+  list that stopped half way up the window.
 - **`/groups` is list-and-detail, not a stack of cards.** One search across
   regions, cells, ministries and leader names; regions collapse; and the two
   figures that used to be permanent red banners — members with no cell, cells
