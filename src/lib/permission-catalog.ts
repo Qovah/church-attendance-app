@@ -65,6 +65,21 @@ export const PERMISSIONS = [
    */
   'members.read.phone',
   'members.read.address',
+  /**
+   * Add members in bulk by having an AI read a rough list.
+   *
+   * Its own permission, and not merely `members.create` plus a button, for
+   * two reasons that pull the same way:
+   *
+   *  - It is the only feature that sends member details to a third party,
+   *    outside Ghana. Granting that should be a deliberate act, visible on
+   *    the roles screen, rather than something a secretary acquires by being
+   *    allowed to add one person at a time.
+   *  - It creates many records at once from a source nobody has checked. The
+   *    review step is what makes that safe, and the permission is what
+   *    decides whose review counts.
+   */
+  'members.import_ai',
 
   /* Cells and ministries -------------------------------------------- */
   'groups.read',
@@ -143,10 +158,6 @@ export const PERMISSIONS = [
 
   /* The audit log --------------------------------------------------- */
   'audit.read',
-
-  /* Spreadsheet import --------------------------------------------- */
-  'imports.read',
-  'imports.create',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]
@@ -243,6 +254,12 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: 'members.create', label: 'Add members' },
       { id: 'members.update', label: 'Edit members' },
       { id: 'members.delete', label: 'Delete members' },
+      {
+        id: 'members.import_ai',
+        label: 'Add members in bulk from a rough list',
+        description:
+          'Paste a WhatsApp list or photograph a sign-up sheet and let an AI read it. What you paste or upload is sent to an AI provider outside Ghana. Every record is reviewed before anything is saved.',
+      },
     ],
   },
   {
@@ -394,15 +411,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
         label: 'Read the audit log',
         description: 'Shows what changed, including values that were edited.',
       },
-    ],
-  },
-  {
-    key: 'imports',
-    label: 'Imports',
-    description: 'Loading the membership spreadsheet.',
-    permissions: [
-      { id: 'imports.read', label: 'See past imports' },
-      { id: 'imports.create', label: 'Run an import' },
     ],
   },
 ]
@@ -618,6 +626,12 @@ export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
   'members.create': ['members.read'],
   'members.update': ['members.read'],
   'members.delete': ['members.read'],
+  /*
+   * Reviewing a draft means reading the roster it is compared against — the
+   * whole value of the review screen is "this looks like somebody you already
+   * have" — and committing it creates members.
+   */
+  'members.import_ai': ['members.read', 'members.create'],
   'groups.create': ['groups.read'],
   'groups.update': ['groups.read'],
   'groups.delete': ['groups.read'],
@@ -640,13 +654,6 @@ export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
   'roles.update': ['roles.read'],
   'roles.delete': ['roles.read'],
   'settings.update': ['settings.read'],
-  /*
-   * An import creates members, so it needs the permission that creates them —
-   * and the one that reads them, since it compares every new row against the
-   * roster to build the duplicate queue.
-   */
-  'imports.create': ['imports.read', 'members.read', 'members.create'],
-
   /*
    * The attendance screen lists the gatherings to mark against and the people
    * to tick off. Without both it is an error page.

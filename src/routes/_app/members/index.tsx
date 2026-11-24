@@ -75,7 +75,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { ImportMembersDialog } from '@/components/import-members-dialog'
+import { AddMembersDialog } from '@/components/add-members-dialog'
 import { saveBase64File } from '@/lib/download'
 import { formatPhoneForDisplay } from '@/lib/phone'
 import { membersQueryOptions } from '@/lib/queries/members'
@@ -138,7 +138,7 @@ function MembersPage() {
     onSuccess: (result) => saveBase64File(result.base64, result.filename, 'text/csv;charset=utf-8'),
     onError: (e: Error) => toast.error(e.message),
   })
-  const mayImport = session.permissions.includes('imports.create')
+  const mayBulkAdd = session.permissions.includes('members.import_ai')
 
   const [selectedIds, setSelectedIds] = useState<Record<string, true>>({})
   const [assigning, setAssigning] = useState(false)
@@ -310,8 +310,9 @@ function MembersPage() {
               {csv.isPending ? 'Exporting…' : 'Export members Excel'}
             </Button>
           ) : null}
-          {mayImport ? (
-            <ImportMembersDialog
+          {mayBulkAdd ? (
+            <AddMembersDialog
+              cells={data.cells.filter((c) => !c.isUnassignedBucket)}
               onImported={() => queryClient.invalidateQueries({ queryKey: ['members'] })}
             />
           ) : null}

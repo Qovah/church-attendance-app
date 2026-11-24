@@ -29,7 +29,7 @@ import {
   userRoles,
   verification,
 } from '../src/db/schema'
-import { auth, syntheticEmailForPhone } from '../src/lib/auth'
+import { auth, mayDisableRateLimit, syntheticEmailForPhone } from '../src/lib/auth'
 import { DELIVERY_DEFAULT, DELIVERY_SETTING_KEY } from '../src/lib/delivery'
 
 const BASE = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'
@@ -182,8 +182,39 @@ async function cleanup() {
   }
 }
 
+/**
+ * The local-only escape hatch for sign-in rate limiting must stay local-only.
+ *
+ * `AUTH_DISABLE_RATE_LIMIT` turns off brute-force protection on an app whose
+ * users sign in with a phone number and a password, so the guard that keeps
+ * it off deployed environments is a security control, not a convenience.
+ * Pure, so it costs nothing and runs without a server.
+ */
+function checkRateLimitEscapeHatch() {
+  console.info('The rate-limit escape hatch is local-only')
+
+  const cases: [label: string, flag: string | undefined, url: string, allowed: boolean][] = [
+    ['the flag unset leaves it on', undefined, 'http://localhost:3000', false],
+    ['the flag on localhost turns it off', 'true', 'http://localhost:3000', true],
+    ['…on any local port', 'true', 'http://localhost:3007', true],
+    ['…and on 127.0.0.1', 'true', 'http://127.0.0.1:3000', true],
+    ['PRODUCTION ignores it', 'true', 'https://ghlc-attendance.qovah.workers.dev', false],
+    ['STAGING ignores it', 'true', 'https://ghlc-attendance-staging.qovah.workers.dev', false],
+    /* Previews set BETTER_AUTH_URL="" and infer the origin per request. */
+    ['a PREVIEW ignores it', 'true', '', false],
+    /* The two ways a sloppy substring test would be fooled. */
+    ['a lookalike host cannot claim it', 'true', 'https://localhost.evil.com', false],
+    ['nor can localhost in a path', 'true', 'https://evil.com/localhost', false],
+  ]
+
+  for (const [label, flag, url, allowed] of cases) {
+    check(label, mayDisableRateLimit(flag, url) === allowed, `url=${url || '(empty)'}`)
+  }
+}
+
 async function main() {
   console.info(`Checking app-access granting against ${BASE}\n`)
+  checkRateLimitEscapeHatch()
   await cleanup()
 
   /* Remember the real setting so the harness can put it back. */

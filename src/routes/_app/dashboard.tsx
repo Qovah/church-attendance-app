@@ -4,6 +4,7 @@ import {
   ArrowRight,
   CakeSlice,
   ClipboardCheck,
+  ClipboardList,
   PhoneOff,
   SignpostBig,
   TriangleAlert,
@@ -186,6 +187,32 @@ function ApprovalQueue({ rows }: { rows: PendingApprovalRow[] }) {
 
 function TodoSection({ issues }: { issues: RosterHealth['issues'] }) {
   const items = [
+    {
+      /*
+       * First, above even duplicates: these are people somebody has already
+       * written down and started adding, who are on no roll at all until
+       * the review is finished. Every other item here is about a record
+       * that exists and is merely incomplete.
+       *
+       * Until this card existed the only way to discover an unfinished
+       * review was to reopen the Add members dialog and happen to notice
+       * it — so a list half-checked on a Sunday was simply forgotten.
+       */
+      key: 'drafts',
+      count: issues.draftsAwaitingReview,
+      icon: ClipboardList,
+      title:
+        issues.draftsAwaitingReview === 1
+          ? 'Person waiting to be added'
+          : 'People waiting to be added',
+      body:
+        issues.draftCount === 1
+          ? 'A list you started reviewing is unfinished. They are not on the roll yet.'
+          : `${issues.draftCount} lists you started reviewing are unfinished. They are not on the roll yet.`,
+      to: '/members',
+      cta: 'Finish the review',
+      urgent: true,
+    },
     {
       key: 'dupes',
       count: issues.pendingDuplicates,
