@@ -23,7 +23,7 @@ import {
   type EmploymentStatus,
   followUpFor,
 } from '@/lib/employment'
-import { qualifiedCellName } from '@/lib/groups'
+import { type CellChoice, RegionCellPicker } from '@/components/group-picker'
 import {
   Select,
   SelectContent,
@@ -138,7 +138,7 @@ export function MemberForm({
   onCancel,
 }: {
   initial: MemberFormValues
-  cells: { id: string; name: string; regionName?: string | null }[]
+  cells: CellChoice[]
   ministries: { id: string; name: string }[]
   allowMarkPresent?: boolean
   /**
@@ -327,21 +327,6 @@ export function MemberForm({
          * from the type would send `null` on every save and quietly erase the
          * years the import captured.
          */}
-        <Field label="Cell" htmlFor="cell" hint="Whoever leads this cell looks after them.">
-          <Picker
-            id="cell"
-            value={values.cellId ?? NONE}
-            onChange={(v) => set('cellId', v === NONE ? null : v)}
-            placeholder="Unassigned"
-            /* Region-qualified: every region has an "Unassigned" cell, so a
-               bare name cannot say whose. */
-            options={cells.map((c) => ({
-              value: c.id,
-              label: qualifiedCellName(c.name, c.regionName),
-            }))}
-          />
-        </Field>
-
         <Field label="Stage" htmlFor="stage">
           <Picker
             id="stage"
@@ -360,6 +345,21 @@ export function MemberForm({
           />
         </Field>
       </div>
+
+      {/*
+       * Where they belong: a region, then a cell inside it.
+       *
+       * Its own row rather than two more boxes in the grid above, because the
+       * pair is one decision and the second control depends on the first —
+       * splitting them across a wrap on a phone would put the cell above the
+       * region that governs it. Only `cellId` is submitted; see
+       * `RegionCellPicker` for why the region is not stored.
+       */}
+      <RegionCellPicker
+        cells={cells}
+        value={values.cellId}
+        onChange={(cellId) => set('cellId', cellId)}
+      />
 
       {/*
        * Ministries are PLURAL and a cell is singular, and that asymmetry is

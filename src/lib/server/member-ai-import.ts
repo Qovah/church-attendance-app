@@ -52,12 +52,18 @@ import {
   type DraftMatch,
   type DraftRow,
   type ExtractedPerson,
+  type Extraction,
+  type LeaderCandidate,
   type MembershipStage,
+  type PlannedCell,
+  type PlannedRegion,
   type RowFlag,
+  type StructurePlan,
   extractionSchema,
 } from '@/lib/member-intake'
 import { parseFullName } from '@/lib/names'
 import { formatPhoneForDisplay, parsePhone } from '@/lib/phone'
+import { normalizeText, rankBySearch, trigramSimilarity, trigrams } from '@/lib/search'
 
 /* ------------------------------------------------------------------ */
 /* Models                                                             */
@@ -166,7 +172,10 @@ Fields:
 - maritalStatus: only when stated.
 - email: only when an actual address appears.
 - residentialAddress: where they live, if given. Not a landmark mentioned in chat.
+- regionName / cellName: the heading this person was listed under, copied VERBATIM. Lists are usually "MPOASE AREA" then "Community Nine Cell" then the names, so the same two strings repeat for every person under that heading — that is correct, repeat them. A region is the larger area; a cell is the small group inside it. If only one heading is given and you cannot tell which it is, put it in cellName and leave regionName null. Do NOT translate, expand, tidy or guess these, and do NOT invent a region for a list that has no headings — null is the right answer there. Do not treat a ministry (choir, ushers, media) as a cell; mention it in that person's note instead.
 - note: anything else said about this specific person that does not fit a field — "wants to join the choir", "Mensah's wife", "first time", "needs transport". Keep it brief and factual, in the source's own words where possible. This is valuable; do not discard it.
+
+Separately from the people, "cellLeaders" is for a leader stated for a CELL rather than for a person — "Cell leader: Esi Darko", "Led by Bro Kofi", "Leader — Mensah". Give the cell name as written, the region if one was given, the leader's name exactly as written, and the fragment you read it from. Do not put a leader in this list because they happen to be the first name under a heading; only when the source actually says they lead it. If the leader is also listed as one of the people, include them in both — they are a member and a leader.
 
 Return every person you can read, in the order they appear in the source.`
 
@@ -209,6 +218,8 @@ export type IngestInput = {
 export type ExtractionResult = {
   people: ExtractedPerson[]
   notes: string[]
+  /** Leaders stated for a cell rather than for a person. */
+  cellLeaders: Extraction['cellLeaders']
   /** Which model answered, for the provenance column. */
   model: string
   /** Models that were tried and failed, for the error message if all do. */
@@ -290,6 +301,7 @@ export async function extractPeople(input: IngestInput): Promise<ExtractionResul
       return {
         people: output.people,
         notes: output.notes,
+        cellLeaders: output.cellLeaders,
         model: spec.label,
         attempts,
       }
@@ -342,6 +354,273 @@ export async function loadRoster(): Promise<RosterRow[]> {
     .where(isNull(members.mergedIntoId))
 }
 
+/* ------------------------------------------------------------------ */
+/* Structure the list implies                                         */
+/* ------------------------------------------------------------------ */
+
+/** The regions and cells that exist, as the resolver needs them. */
+export type ExistingGroups = {
+  regions: { id: string; name: string }[]
+  cells: { id: string; name: string; regionId: string | null; leaderMemberId: string | null }[]
+}
+
+export async function loadGroupTree(): Promise<ExistingGroups> {
+  const rows = await db
+    .select({
+      id: groups.id,
+      name: groups.name,
+      type: groups.type,
+      parentId: groups.parentId,
+      leaderMemberId: groups.leaderMemberId,
+      isUnassignedBucket: groups.isUnassignedBucket,
+    })
+    .from(groups)
+    .where(eq(groups.isActive, true))
+
+  return {
+    regions: rows.filter((r) => r.type === 'region').map((r) => ({ id: r.id, name: r.name })),
+    cells: rows
+      /*
+       * The built-in buckets are excluded from *matching* on purpose. Every
+       * region has a cell called "Unassigned", so a list that happens to say
+       * "unassigned" would otherwise match one of them at random. They are
+       * still where people land when a plan row is switched off — that is
+       * resolved by region at commit time, by flag, not by name.
+       */
+      .filter((r) => r.type === 'cell' && !r.isUnassignedBucket)
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        regionId: r.parentId,
+        leaderMemberId: r.leaderMemberId,
+      })),
+  }
+}
+
+/**
+ * How alike two group names must be before one is offered as the other.
+ *
+ * Tuned to be *suggestive, not decisive*. Above this the reviewer is shown
+ * "did you mean the existing one?" with a switch; nothing is reused silently,
+ * because merging two cells that are genuinely different is not undoable by
+ * the person who did it. Exact matches after normalisation skip this
+ * entirely and are simply reused — "Community One" and "community one " are
+ * not a judgement call.
+ */
+const GROUP_NAME_SIMILARITY = 0.55
+
+/** Strip the words that decorate a cell or region name without naming it. */
+function groupKey(name: string): string {
+  return normalizeText(name)
+    .replaceAll(/\b(cell|region|area|zone|group|fellowship)\b/g, '')
+    .replaceAll(/\s+/g, ' ')
+    .trim()
+}
+
+function bestNameMatch<T extends { name: string }>(
+  name: string,
+  candidates: T[],
+): { row: T; exact: boolean } | null {
+  const key = groupKey(name)
+  if (key === '') return null
+
+  const exact = candidates.find((c) => groupKey(c.name) === key)
+  if (exact) return { row: exact, exact: true }
+
+  const wanted = trigrams(key)
+  let best: { row: T; score: number } | null = null
+  for (const candidate of candidates) {
+    const score = trigramSimilarity(wanted, trigrams(groupKey(candidate.name)))
+    if (score >= GROUP_NAME_SIMILARITY && (!best || score > best.score)) {
+      best = { row: candidate, score }
+    }
+  }
+  return best ? { row: best.row, exact: false } : null
+}
+
+/** How many people on the roll are offered as one named leader. */
+const MAX_LEADER_CANDIDATES = 4
+
+/**
+ * Who on the roll might be the leader a list names.
+ *
+ * Ranked with the same matcher every other people-search uses, and
+ * deliberately NOT auto-applied unless the answer is unambiguous: a cell
+ * leader is an accountable role, and "Kwame" matches four people on this
+ * roster. The reviewer picks, with the phone number in front of them, because
+ * that is the field that actually tells two Kwames apart.
+ */
+function leaderCandidatesFor(
+  leaderName: string,
+  roster: RosterRow[],
+  canSeePhones: boolean,
+): { candidates: LeaderCandidate[]; prePicked: string | null } {
+  const ranked = rankBySearch(
+    roster,
+    (r) => ({ name: r.displayName, cellName: r.cellName }),
+    leaderName,
+    MAX_LEADER_CANDIDATES,
+  )
+  if (ranked.length === 0) return { candidates: [], prePicked: null }
+
+  const wanted = normalizeText(leaderName)
+  const exact = ranked.filter((r) => normalizeText(r.displayName) === wanted)
+
+  const candidates: LeaderCandidate[] = ranked.map((r) => ({
+    memberId: r.id,
+    displayName: r.displayName,
+    phoneDisplay: canSeePhones && r.phoneE164 ? formatPhoneForDisplay(r.phoneE164) : null,
+    cellName: r.cellName,
+    reason: normalizeText(r.displayName) === wanted ? 'Exact name match' : 'Similar name',
+  }))
+
+  /*
+   * Pre-picked only when exactly one person on the roll has that name
+   * exactly. Two exact matches means the list does not identify anybody, and
+   * choosing the first would be a coin toss recorded as a fact.
+   */
+  return { candidates, prePicked: exact.length === 1 ? (exact[0] as RosterRow).id : null }
+}
+
+export type ResolvedStructure = {
+  plan: StructurePlan
+  /** Per person, in the order given: where that person should land. */
+  placements: { cellId: string | null; plannedCellKey: string | null }[]
+}
+
+/**
+ * Work out what the list's headings mean against the church as it is.
+ *
+ * This is the half of the feature the model is not allowed to do. It decides
+ * nothing irreversible — every outcome is either "this already exists, use
+ * it" or a plan row with a switch — but it is where "Mpoase Area" becomes
+ * either an existing region or a proposal, and that decision is made against
+ * the real group tree, here, not by a model that has never seen it.
+ */
+export function resolveStructure(
+  people: ExtractedPerson[],
+  leaders: Extraction['cellLeaders'],
+  existing: ExistingGroups,
+  roster: RosterRow[],
+  options: { canSeePhones: boolean; previous?: StructurePlan },
+): ResolvedStructure {
+  const plannedRegions = new Map<string, PlannedRegion>()
+  const plannedCells = new Map<string, PlannedCell>()
+  const placements: ResolvedStructure['placements'] = []
+
+  /** Carry the reviewer's switches across a re-analysis, keyed by name. */
+  const priorRegion = new Map(options.previous?.regions.map((r) => [r.key, r]) ?? [])
+  const priorCell = new Map(options.previous?.cells.map((c) => [c.key, c]) ?? [])
+
+  /** Resolve a region name to an existing id, or to a planned key. */
+  function regionFor(name: string | null): {
+    id: string | null
+    key: string | null
+    label: string
+  } {
+    if (!name || groupKey(name) === '') return { id: null, key: null, label: '' }
+    const match = bestNameMatch(name, existing.regions)
+    /*
+     * A region is reused on a *near* match as well as an exact one, which is
+     * deliberately laxer than the rule for cells. A region is a container
+     * with no attendance of its own, so attaching a cell to the almost-right
+     * region is a filing error somebody can drag back; creating a second
+     * "Tema" is a split that quietly halves every regional report.
+     */
+    if (match) return { id: match.row.id, key: null, label: match.row.name }
+
+    const key = `region:${groupKey(name)}`
+    if (!plannedRegions.has(key)) {
+      plannedRegions.set(key, {
+        key,
+        name: name.trim(),
+        create: priorRegion.get(key)?.create ?? true,
+      })
+    }
+    return { id: null, key, label: name.trim() }
+  }
+
+  for (const person of people) {
+    const region = regionFor(person.regionName)
+
+    if (!person.cellName || groupKey(person.cellName) === '') {
+      /* A region with no cell named is a real and common answer; the person
+         goes to that region's bucket, which is resolved at commit time. */
+      placements.push({ cellId: null, plannedCellKey: null })
+      continue
+    }
+
+    /*
+     * Cells are matched only WITHIN the resolved region. Two regions may each
+     * have a "Grace", and the unique index permits exactly that, so matching
+     * a cell name church-wide would file somebody under another region's
+     * group of the same name.
+     */
+    const inRegion = region.id
+      ? existing.cells.filter((c) => c.regionId === region.id)
+      : /* No region named: only an unambiguous church-wide name can match. */
+        existing.cells
+    const match = bestNameMatch(person.cellName, inRegion)
+
+    if (match?.exact) {
+      placements.push({ cellId: match.row.id, plannedCellKey: null })
+      continue
+    }
+
+    const key = `cell:${region.id ?? region.key ?? '-'}:${groupKey(person.cellName)}`
+    const prior = priorCell.get(key)
+    let cell = plannedCells.get(key)
+    if (!cell) {
+      cell = {
+        key,
+        name: person.cellName.trim(),
+        regionId: region.id,
+        regionKey: region.key,
+        regionName: region.label || 'Unassigned',
+        create: prior?.create ?? true,
+        peopleCount: 0,
+        matchedCellId: match?.row.id ?? null,
+        matchedCellName: match?.row.name ?? null,
+        leaderText: null,
+        leaderCandidates: [],
+        leaderMemberId: prior?.leaderMemberId ?? null,
+      }
+      plannedCells.set(key, cell)
+    }
+    cell.peopleCount += 1
+    placements.push({ cellId: null, plannedCellKey: key })
+  }
+
+  /*
+   * Leaders, attached to whichever cell they name — planned or existing. A
+   * leader for a cell that already has one is skipped: the list is not
+   * authority to replace a leader somebody chose in the app.
+   */
+  for (const stated of leaders) {
+    const region = regionFor(stated.regionName)
+    const key = `cell:${region.id ?? region.key ?? '-'}:${groupKey(stated.cellName)}`
+    const cell = plannedCells.get(key)
+    if (!cell) continue
+    if (cell.matchedCellId) {
+      const already = existing.cells.find((c) => c.id === cell.matchedCellId)
+      if (already?.leaderMemberId) continue
+    }
+    const { candidates, prePicked } = leaderCandidatesFor(
+      stated.leaderName,
+      roster,
+      options.canSeePhones,
+    )
+    cell.leaderText = stated.leaderName
+    cell.leaderCandidates = candidates
+    cell.leaderMemberId = priorCell.get(key)?.leaderMemberId ?? prePicked
+  }
+
+  return {
+    plan: { regions: [...plannedRegions.values()], cells: [...plannedCells.values()] },
+    placements,
+  }
+}
+
 /** How many roster matches a single row offers before it is just noise. */
 const MAX_MATCHES_PER_ROW = 3
 
@@ -376,6 +655,14 @@ export function analyseRows(
     matchRoster?: boolean
     /** Stage per row, where a spreadsheet column supplied one. */
     stages?: (MembershipStage | null)[]
+    /**
+     * Where each person should land, from `resolveStructure`.
+     *
+     * Passed in rather than computed here because it needs the group tree and
+     * this function is deliberately pure apart from the roster it is handed —
+     * which is what lets the check suite drive it with fixtures.
+     */
+    placements?: { cellId: string | null; plannedCellKey: string | null }[]
   },
 ): DraftRow[] {
   const matchRoster = options.matchRoster !== false
@@ -478,6 +765,15 @@ export function analyseRows(
        */
       stage: carried?.stage ?? options.stages?.[index] ?? 'first_timer',
       present: carried?.present ?? false,
+      /*
+       * A reviewer who has moved somebody to a particular cell keeps that
+       * choice; otherwise the headings decide. `undefined` and `null` differ
+       * here — no placements at all (a re-analysis that did not redo the
+       * structure) must not wipe what was resolved the first time.
+       */
+      cellId: carried?.cellId ?? options.placements?.[index]?.cellId ?? null,
+      plannedCellKey:
+        carried?.plannedCellKey ?? options.placements?.[index]?.plannedCellKey ?? null,
     }
   })
 
