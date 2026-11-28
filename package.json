@@ -47,7 +47,8 @@
     "check:reporting-access": "tsx scripts/check-reporting-access.ts",
     "check:manual-automations": "tsx scripts/check-manual-automations.ts",
     "check:duplicate-match": "tsx scripts/check-duplicate-match.ts",
-    "check:ai-import": "tsx scripts/check-ai-import.ts"
+    "check:ai-import": "tsx scripts/check-ai-import.ts",
+    "check:attendance-intake": "tsx scripts/check-attendance-intake.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.107",

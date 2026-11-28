@@ -370,134 +370,156 @@ const markInput = z.object({
 export const markAttendance = createServerFn({ method: 'POST' })
   .middleware([requirePermission('attendance.create')])
   .validator((data: unknown) => markInput.parse(data))
-  .handler(async ({ data, context }): Promise<{ presentCount: number }> => {
-    const service = await db.query.services.findFirst({
-      where: eq(services.id, data.serviceId),
-      columns: { id: true, rollClosedAt: true, closureRequestedAt: true },
-    })
-    if (!service) throw new Error('That service no longer exists.')
+  .handler(
+    async ({ data, context }): Promise<{ presentCount: number; presentMemberIds: string[] }> => {
+      /*
+       * Filter to members who actually exist and are markable, rather than
+       * trusting the ids. Without this a merged-away member could be marked
+       * present and would then be counted twice under two names.
+       */
+      await db.transaction(async (tx) => {
+        const [service] = await tx
+          .select({
+            id: services.id,
+            rollClosedAt: services.rollClosedAt,
+            closureRequestedAt: services.closureRequestedAt,
+          })
+          .from(services)
+          .where(eq(services.id, data.serviceId))
+          .for('update')
+        if (!service) throw new Error('That service no longer exists.')
 
-    /*
-     * A submitted roll is frozen, for everybody — including an administrator
-     * who could otherwise amend it. An approver has to be approving the
-     * figures they were shown, so the way to change a pending roll is to
-     * withdraw or send back the request, not to edit underneath it.
-     */
-    if (!service.rollClosedAt && service.closureRequestedAt) {
-      throw new Error(
-        'This attendance is waiting for approval. Withdraw the request first if you need to change it.',
-      )
-    }
+        /*
+         * A submitted roll is frozen, for everybody — including an administrator
+         * who could otherwise amend it. An approver has to be approving the
+         * figures they were shown, so the way to change a pending roll is to
+         * withdraw or send back the request, not to edit underneath it.
+         */
+        if (!service.rollClosedAt && service.closureRequestedAt) {
+          throw new Error(
+            'This attendance is waiting for approval. Withdraw the request first if you need to change it.',
+          )
+        }
 
-    /*
-     * Editing a closed roll is a different act from taking attendance: by then
-     * every blank has already been published as an absence, and reports and
-     * follow-up SMS may have gone out against it. So it needs the narrower
-     * capability, and the message says how to proceed rather than just "no".
-     */
-    if (service.rollClosedAt && !can(context.permissions, 'attendance.update')) {
-      throw new Error(
-        'This attendance has been closed. Ask a pastor or an administrator to reopen it.',
-      )
-    }
+        /*
+         * Editing a closed roll is a different act from taking attendance: by then
+         * every blank has already been published as an absence, and reports and
+         * follow-up SMS may have gone out against it. So it needs the narrower
+         * capability, and the message says how to proceed rather than just "no".
+         */
+        if (service.rollClosedAt && !can(context.permissions, 'attendance.update')) {
+          throw new Error(
+            'This attendance has been closed. Ask a pastor or an administrator to reopen it.',
+          )
+        }
 
-    /*
-     * Filter to members who actually exist and are markable, rather than
-     * trusting the ids. Without this a merged-away member could be marked
-     * present and would then be counted twice under two names.
-     */
-    await db.transaction(async (tx) => {
-      // Lock in a stable order: simultaneous marks at different services must
-      // see each other before deciding whether this is the second attendance.
-      const valid = await tx
-        .select({ id: members.id })
-        .from(members)
-        .where(and(inArray(members.id, data.memberIds), markable))
-        .orderBy(asc(members.id))
-        .for('update')
-      const validIds = valid.map((v) => v.id)
+        // Lock in a stable order: simultaneous marks at different services must
+        // see each other before deciding whether this is the second attendance.
+        const valid = await tx
+          .select({ id: members.id })
+          .from(members)
+          .where(and(inArray(members.id, data.memberIds), markable))
+          .orderBy(asc(members.id))
+          .for('update')
+        const validIds = valid.map((v) => v.id)
 
-      if (validIds.length > 0) {
-        if (data.present) {
-          await tx
-            .insert(attendance)
-            .values(
-              validIds.map((memberId) => ({
-                serviceId: data.serviceId,
-                memberId,
-                viaGroupId: data.viaGroupId,
-                method: 'group_leader' as const,
-                recordedBy: context.user.id,
-              })),
-            )
-            /* Idempotent: a retry or a double-tap must not error. */
-            .onConflictDoNothing({
-              target: [attendance.serviceId, attendance.memberId],
-            })
+        if (validIds.length > 0) {
+          if (data.present) {
+            await tx
+              .insert(attendance)
+              .values(
+                validIds.map((memberId) => ({
+                  serviceId: data.serviceId,
+                  memberId,
+                  viaGroupId: data.viaGroupId,
+                  method: 'group_leader' as const,
+                  recordedBy: context.user.id,
+                })),
+              )
+              /* Idempotent: a retry or a double-tap must not error. */
+              .onConflictDoNothing({
+                target: [attendance.serviceId, attendance.memberId],
+              })
 
-          const promoted = await tx
-            .update(members)
-            .set({ membershipStage: 'regular', updatedAt: new Date() })
-            .where(
-              and(
-                inArray(members.id, validIds),
-                eq(members.membershipStage, 'first_timer'),
-                sql`(select count(*) from ${attendance} where ${attendance.memberId} = ${members.id}) >= 2`,
-              ),
-            )
-            .returning({ id: members.id })
-          for (const member of promoted) {
+            const promoted = await tx
+              .update(members)
+              .set({ membershipStage: 'regular', updatedAt: new Date() })
+              .where(
+                and(
+                  inArray(members.id, validIds),
+                  eq(members.membershipStage, 'first_timer'),
+                  sql`(select count(*) from ${attendance} where ${attendance.memberId} = ${members.id}) >= 2`,
+                ),
+              )
+              .returning({ id: members.id })
+            for (const member of promoted) {
+              await recordAudit(
+                {
+                  actorUserId: context.user.id,
+                  action: 'member.updated',
+                  entityType: 'member',
+                  entityId: member.id,
+                  before: { membershipStage: 'first_timer' },
+                  after: {
+                    membershipStage: 'regular',
+                    reason: 'second_attendance',
+                    serviceId: data.serviceId,
+                  },
+                },
+                tx,
+              )
+            }
+          } else {
+            await tx
+              .delete(attendance)
+              .where(
+                and(
+                  eq(attendance.serviceId, data.serviceId),
+                  inArray(attendance.memberId, validIds),
+                ),
+              )
+          }
+
+          /*
+           * Audited only when the roll was already closed — that is history being
+           * rewritten, and it is the case anyone will later want explained. Logging
+           * every ordinary tap would bury it under thousands of rows.
+           */
+          if (service.rollClosedAt) {
             await recordAudit(
               {
                 actorUserId: context.user.id,
-                action: 'member.updated',
-                entityType: 'member',
-                entityId: member.id,
-                before: { membershipStage: 'first_timer' },
-                after: {
-                  membershipStage: 'regular',
-                  reason: 'second_attendance',
-                  serviceId: data.serviceId,
-                },
+                action: data.present ? 'attendance.amended.marked' : 'attendance.amended.unmarked',
+                entityType: 'service',
+                entityId: data.serviceId,
+                after: { memberIds: validIds, count: validIds.length },
               },
               tx,
             )
           }
-        } else {
-          await tx
-            .delete(attendance)
-            .where(
-              and(eq(attendance.serviceId, data.serviceId), inArray(attendance.memberId, validIds)),
-            )
         }
+      })
 
-        /*
-         * Audited only when the roll was already closed — that is history being
-         * rewritten, and it is the case anyone will later want explained. Logging
-         * every ordinary tap would bury it under thousands of rows.
-         */
-        if (service.rollClosedAt) {
-          await recordAudit(
-            {
-              actorUserId: context.user.id,
-              action: data.present ? 'attendance.amended.marked' : 'attendance.amended.unmarked',
-              entityType: 'service',
-              entityId: data.serviceId,
-              after: { memberIds: validIds, count: validIds.length },
-            },
-            tx,
-          )
-        }
+      const [total] = await db
+        .select({ value: count() })
+        .from(attendance)
+        .where(eq(attendance.serviceId, data.serviceId))
+
+      const presentRows = await db
+        .select({ memberId: attendance.memberId })
+        .from(attendance)
+        .where(
+          and(
+            eq(attendance.serviceId, data.serviceId),
+            inArray(attendance.memberId, data.memberIds),
+          ),
+        )
+      return {
+        presentCount: total?.value ?? 0,
+        presentMemberIds: presentRows.map((row) => row.memberId),
       }
-    })
-
-    const [total] = await db
-      .select({ value: count() })
-      .from(attendance)
-      .where(eq(attendance.serviceId, data.serviceId))
-
-    return { presentCount: total?.value ?? 0 }
-  })
+    },
+  )
 
 /* ------------------------------------------------------------------ */
 /* Closing: submit, approve, withdraw                                  */
@@ -529,18 +551,21 @@ const closeInput = z.object({
 })
 
 /** The two counts frozen into the service when it closes. */
-async function closingCounts(serviceId: string): Promise<{
+async function closingCounts(
+  serviceId: string,
+  reader: Pick<typeof db, 'select'> = db,
+): Promise<{
   presentCount: number
   rosterSize: number
 }> {
   const [[present], [roster]] = await Promise.all([
-    db.select({ value: count() }).from(attendance).where(eq(attendance.serviceId, serviceId)),
+    reader.select({ value: count() }).from(attendance).where(eq(attendance.serviceId, serviceId)),
     /*
      * Snapshot only *active* members: the denominator for "how many came"
      * should not include people recorded as relocated or inactive, or the
      * rate drifts down for reasons that have nothing to do with Sunday.
      */
-    db
+    reader
       .select({ value: count() })
       .from(members)
       .where(and(markable, eq(members.status, 'active'))),
@@ -566,40 +591,51 @@ async function writeClose(args: {
   /** True when the approver authenticated on the submitter's device. */
   approvedInPerson: boolean
 }): Promise<{ presentCount: number; rosterSize: number }> {
-  const { presentCount, rosterSize } = await closingCounts(args.serviceId)
+  return db.transaction(async (tx) => {
+    const [service] = await tx
+      .select({ id: services.id, closedAt: services.rollClosedAt })
+      .from(services)
+      .where(eq(services.id, args.serviceId))
+      .for('update')
+    if (!service || service.closedAt) throw new Error('This attendance is no longer open.')
+    const { presentCount, rosterSize } = await closingCounts(args.serviceId, tx)
 
-  await db
-    .update(services)
-    .set({
-      rollClosedAt: new Date(),
-      rollClosedBy: args.approverUserId,
-      rosterSizeAtClose: rosterSize,
-      doorHeadcount: args.doorHeadcount,
-      /*
-       * The submitted figure has been accepted, so it stops being a separate
-       * pending number. `closureRequestedAt`/`By` stay as provenance: "Ama
-       * submitted, the pastor approved" is readable off the row afterwards.
-       */
-      closureRequestedHeadcount: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(services.id, args.serviceId))
+    await tx
+      .update(services)
+      .set({
+        rollClosedAt: new Date(),
+        rollClosedBy: args.approverUserId,
+        rosterSizeAtClose: rosterSize,
+        doorHeadcount: args.doorHeadcount,
+        /*
+         * The submitted figure has been accepted, so it stops being a separate
+         * pending number. `closureRequestedAt`/`By` stay as provenance: "Ama
+         * submitted, the pastor approved" is readable off the row afterwards.
+         */
+        closureRequestedHeadcount: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(services.id, args.serviceId))
 
-  await recordAudit({
-    actorUserId: args.approverUserId,
-    action: 'attendance.closed',
-    entityType: 'service',
-    entityId: args.serviceId,
-    after: {
-      presentCount,
-      rosterSize,
-      doorHeadcount: args.doorHeadcount,
-      requestedBy: args.requestedBy,
-      approvedInPerson: args.approvedInPerson,
-    },
+    await recordAudit(
+      {
+        actorUserId: args.approverUserId,
+        action: 'attendance.closed',
+        entityType: 'service',
+        entityId: args.serviceId,
+        after: {
+          presentCount,
+          rosterSize,
+          doorHeadcount: args.doorHeadcount,
+          requestedBy: args.requestedBy,
+          approvedInPerson: args.approvedInPerson,
+        },
+      },
+      tx,
+    )
+
+    return { presentCount, rosterSize }
   })
-
-  return { presentCount, rosterSize }
 }
 
 /**
@@ -612,39 +648,49 @@ async function writeClose(args: {
 export const submitForApproval = createServerFn({ method: 'POST' })
   .middleware([requirePermission('attendance.create')])
   .validator((data: unknown) => closeInput.parse(data))
-  .handler(async ({ data, context }): Promise<{ presentCount: number }> => {
-    const service = await db.query.services.findFirst({
-      where: eq(services.id, data.serviceId),
-      columns: { id: true, rollClosedAt: true, closureRequestedAt: true },
-    })
-    if (!service) throw new Error('That service no longer exists.')
-    if (service.rollClosedAt) throw new Error('This attendance is already closed.')
-    if (service.closureRequestedAt) {
-      throw new Error('This attendance is already waiting for approval.')
-    }
+  .handler(async ({ data, context }): Promise<{ presentCount: number }> =>
+    db.transaction(async (tx) => {
+      const [service] = await tx
+        .select({
+          id: services.id,
+          rollClosedAt: services.rollClosedAt,
+          closureRequestedAt: services.closureRequestedAt,
+        })
+        .from(services)
+        .where(eq(services.id, data.serviceId))
+        .for('update')
+      if (!service) throw new Error('That service no longer exists.')
+      if (service.rollClosedAt) throw new Error('This attendance is already closed.')
+      if (service.closureRequestedAt) {
+        throw new Error('This attendance is already waiting for approval.')
+      }
 
-    const { presentCount } = await closingCounts(data.serviceId)
+      const { presentCount } = await closingCounts(data.serviceId, tx)
 
-    await db
-      .update(services)
-      .set({
-        closureRequestedAt: new Date(),
-        closureRequestedBy: context.user.id,
-        closureRequestedHeadcount: data.doorHeadcount,
-        updatedAt: new Date(),
-      })
-      .where(eq(services.id, data.serviceId))
+      await tx
+        .update(services)
+        .set({
+          closureRequestedAt: new Date(),
+          closureRequestedBy: context.user.id,
+          closureRequestedHeadcount: data.doorHeadcount,
+          updatedAt: new Date(),
+        })
+        .where(eq(services.id, data.serviceId))
 
-    await recordAudit({
-      actorUserId: context.user.id,
-      action: 'attendance.closure_requested',
-      entityType: 'service',
-      entityId: data.serviceId,
-      after: { presentCount, closureRequestedHeadcount: data.doorHeadcount },
-    })
+      await recordAudit(
+        {
+          actorUserId: context.user.id,
+          action: 'attendance.closure_requested',
+          entityType: 'service',
+          entityId: data.serviceId,
+          after: { presentCount, closureRequestedHeadcount: data.doorHeadcount },
+        },
+        tx,
+      )
 
-    return { presentCount }
-  })
+      return { presentCount }
+    }),
+  )
 
 const withdrawInput = z.object({
   serviceId: z.string().uuid(),
