@@ -1,7 +1,7 @@
 import { ReviewFilterChip } from './review-filter-chip'
 import { Badge } from '@/components/ui/badge'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ChevronLeft, Loader2, Sparkles } from 'lucide-react'
+import { Check, ChevronLeft, Loader2, Sparkles } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { analyseAttendanceNames } from '@/lib/attendance-intake'
 import { toast } from 'sonner'
@@ -26,7 +26,7 @@ import { createMember } from '@/lib/server/members'
 type Review = Awaited<ReturnType<typeof ingestAttendanceList>>
 const LABELS = {
   clear: 'Matched',
-  ambiguous: 'Choose a member',
+  ambiguous: 'Check match',
   unmatched: 'No match found',
   repeated: 'Repeated name or member: check each entry',
   already_present: 'Already present',
@@ -145,7 +145,9 @@ export function AttendanceAiDialog({
           }),
         }
       })
-      setSelected({})
+      setSelected((previous) =>
+        Object.fromEntries(Object.entries(previous).filter(([index]) => !selection[Number(index)])),
+      )
       toast.success(`Attendance saved. ${result.presentCount} present in total.`)
       await onSaved()
     },
@@ -207,7 +209,19 @@ export function AttendanceAiDialog({
   })
   const busy = ingest.isPending || save.isPending || create.isPending
   const error = ingest.error ?? save.error ?? create.error
-  const chosen = Object.values(selected).filter(Boolean)
+  const presentIds = new Set(
+    review?.roster.filter((member) => member.present).map((member) => member.id),
+  )
+  const pendingSelection = Object.fromEntries(
+    Object.entries(selected).filter(([, id]) => id && !presentIds.has(id)),
+  )
+  const chosen = Object.values(pendingSelection)
+  function pickMember(index: number, id: string | null) {
+    if (busy) return
+    setSaved(false)
+    setSelected((previous) => ({ ...previous, [index]: id ?? '' }))
+    setEditing(null)
+  }
   const repeatedSelection = chosen.length !== new Set(chosen).size
   const attention =
     review?.rows.filter(
@@ -360,7 +374,8 @@ export function AttendanceAiDialog({
                             </button>
                           </td>
                           <td className="hidden px-2 py-2 text-muted-foreground sm:table-cell">
-                            {match.kind === 'already_present'
+                            {match.kind === 'already_present' ||
+                            presentIds.has(selected[index] ?? '')
                               ? 'Already present'
                               : selected[index]
                                 ? 'Yes'
@@ -536,65 +551,97 @@ export function AttendanceAiDialog({
                             Read from: {row.person.sourceText}
                           </p>
                         </div>
-                        <span className="text-xs">
-                          {match.kind === 'clear' && current?.present
-                            ? 'Already present'
-                            : LABELS[match.kind]}
-                        </span>
+                        {match.kind === 'already_present' ? (
+                          <Badge variant="outline">Already present</Badge>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-auto min-h-10 shrink-0 whitespace-normal text-xs"
+                            disabled={busy}
+                            aria-expanded={editing === index}
+                            onClick={() => setEditing(editing === index ? null : index)}
+                          >
+                            Pick a different member
+                          </Button>
+                        )}
                       </div>
+                      {editing === index ? (
+                        <fieldset disabled={busy}>
+                          <legend className="sr-only">
+                            Search all members for {row.person.name}
+                          </legend>
+                          <MemberCombobox
+                            options={memberOptions}
+                            value={value || null}
+                            onChange={(id) => pickMember(index, id)}
+                            emptyLabel="Search all members"
+                          />
+                        </fieldset>
+                      ) : null}
                       {row.person.note ? <p className="text-sm">{row.person.note}</p> : null}
-                      {match.candidates.map((candidate) => (
-                        <p key={candidate.id} className="text-xs text-muted-foreground">
-                          {candidate.displayName} · {candidate.cellName ?? 'No cell'} ·{' '}
-                          {candidate.reasons.join(', ')}
-                          {candidate.present ? ' · Already present' : ''}
-                        </p>
-                      ))}
+                      {match.candidates.length > 0 ? (
+                        <div className="space-y-2">
+                          <p className="text-sm font-medium">Suggested members</p>
+                          {match.candidates.map((candidate) => {
+                            const active =
+                              candidate.id === value || match.kind === 'already_present'
+                            return (
+                              <button
+                                type="button"
+                                key={candidate.id}
+                                aria-pressed={active}
+                                disabled={busy || match.kind === 'already_present'}
+                                className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring ${active ? 'border-primary bg-accent' : 'bg-background hover:bg-muted'}`}
+                                onClick={() => pickMember(index, candidate.id)}
+                              >
+                                <span className="min-w-0">
+                                  <span className="block text-sm font-medium">
+                                    {candidate.displayName}
+                                  </span>
+                                  <span className="block text-xs text-muted-foreground">
+                                    {candidate.cellName ?? 'No cell'} ·{' '}
+                                    {presentIds.has(candidate.id)
+                                      ? 'Already present'
+                                      : candidate.reasons.join(', ')}
+                                  </span>
+                                </span>
+                                {active ? (
+                                  <Check
+                                    aria-hidden="true"
+                                    className="size-4 shrink-0 text-primary"
+                                  />
+                                ) : (
+                                  <span
+                                    aria-hidden="true"
+                                    className="size-4 shrink-0 rounded-full border border-muted-foreground"
+                                  />
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      ) : null}
                       {match.kind !== 'already_present' ? (
                         <>
-                          {editing === index ? (
-                            <fieldset disabled={busy}>
-                              <legend className="sr-only">
-                                Choose a member for {row.person.name}
-                              </legend>
-                              <MemberCombobox
-                                options={memberOptions}
-                                value={value || null}
-                                onChange={(id) => {
-                                  if (busy) return
-                                  setSaved(false)
-                                  setSelected((previous) => ({ ...previous, [index]: id ?? '' }))
-                                  setEditing(null)
-                                }}
-                                emptyLabel="Choose a member"
-                              />
-                            </fieldset>
-                          ) : (
-                            <Button
-                              disabled={busy}
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setEditing(index)}
-                            >
-                              {current ? `${current.displayName} selected` : 'Choose a member'}
-                            </Button>
-                          )}
+                          <p className="text-xs text-muted-foreground" aria-live="polite">
+                            {current
+                              ? `${current.displayName} · ${current.present ? 'Already present' : 'Ready to mark present'}`
+                              : match.candidates.length
+                                ? 'Tap a suggestion to select it.'
+                                : 'No suggestions. Search the roster or leave this entry out.'}
+                          </p>
                           {value ? (
                             <Button
                               variant="ghost"
                               size="sm"
                               disabled={busy}
-                              onClick={() =>
-                                setSelected((previous) => ({ ...previous, [index]: '' }))
-                              }
+                              onClick={() => pickMember(index, null)}
                             >
                               Skip this entry
                             </Button>
-                          ) : (
-                            <p className="text-xs text-muted-foreground">
-                              Not selected. Choose a member or leave this entry out.
-                            </p>
-                          )}
+                          ) : null}
                           {canCreate &&
                           !value &&
                           !match.candidates.some((candidate) => candidate.present) ? (
@@ -662,7 +709,7 @@ export function AttendanceAiDialog({
                 </Button>
                 <Button
                   disabled={busy || chosen.length === 0 || repeatedSelection}
-                  onClick={() => save.mutate({ ...selected })}
+                  onClick={() => save.mutate(pendingSelection)}
                 >
                   {save.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
                   Mark {new Set(chosen).size} present
