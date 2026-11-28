@@ -1,3 +1,4 @@
+import { AttendanceAiDialog } from '@/components/attendance-ai-dialog'
 import { BackLink } from '@/components/back-link'
 /**
  * The screen that has to work on a Sunday morning.
@@ -418,6 +419,16 @@ function MarkAttendancePage() {
               </div>
 
               <div className="flex flex-wrap items-end gap-4">
+                {!locked &&
+                !closed &&
+                session.permissions.includes('members.import_ai') &&
+                session.permissions.includes('attendance.create') ? (
+                  <AttendanceAiDialog
+                    serviceId={serviceId}
+                    permissions={session.permissions}
+                    onSaved={refreshAll}
+                  />
+                ) : null}
                 {session.permissions.includes('members.create') ? (
                   <Button asChild variant="outline" size="sm">
                     <Link to="/members/new" search={{ serviceId }}>

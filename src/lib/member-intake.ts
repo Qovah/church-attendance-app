@@ -78,6 +78,8 @@ export const ROW_BY_ROW_LIMIT = 150
  *    prefixes and the "0268855759/0558126267" shared-cell shape.
  */
 export const extractedPersonSchema = z.object({
+  /** Explicit source uncertainty prevents preselecting a deduplicated or unclear attendance entry. */
+  needsAttendanceReview: z.boolean().optional(),
   /**
    * The person's name, exactly as written in the source.
    *

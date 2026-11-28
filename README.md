@@ -604,3 +604,30 @@ list. Empty results offer **Show everyone** to clear the filters.
 
 `pnpm exec tsx scripts/check-attendance-roster.ts` checks presence filtering,
 pending marks/unmarks, rollback, and stable row ordering.
+
+## AI attendance review
+
+Open a service and choose **Take attendance with AI**. This requires both
+`attendance.create` and the existing `members.import_ai` permission. Paste a list
+or attach photos, PDFs, CSV or XLSX files, up to eight files totalling 4.5 MB.
+The AI reads the supplied material; the church roster stays on the server.
+Explicit absent entries are excluded, and uncertain or unreadable marks are
+reported in review notes. Photos must contain written names.
+
+The dialog preselects unique full-name matches. Similar names, competing roster
+matches and repeated entries need a human decision. Each row retains the source
+fragment and matching reasons. Confirm selected members to save presence; selecting
+one member twice is blocked. Existing attendance is preserved.
+
+For an unmatched person, **Create member and mark present** opens the existing
+member form, defaulting to First Timer. Submitting that form explicitly saves the
+member and attendance together for the current service. This additionally requires
+member creation and directory access. A closed or submitted service refuses new
+AI ingestion and new-member attendance. Unfinished review survives closing the
+dialog, but is discarded when leaving or refreshing the page; uploads are not
+stored as drafts.
+
+`pnpm check:attendance-intake` checks matching decisions. `pnpm check:attendance`
+also checks the AI endpoint's permission, input and service-state guards.
+`CHECK_ATTENDANCE_AI_LIVE=true` adds an ingestion check using the configured
+provider; use an isolated database with synthetic members for these checks.
