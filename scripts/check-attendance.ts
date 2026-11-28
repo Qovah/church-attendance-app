@@ -57,12 +57,12 @@ function check(label: string, condition: boolean, detail = '') {
   }
 }
 
-function serverFnUrl(exportName: string): string {
+function serverFnUrl(exportName: string, file = 'attendance'): string {
   if (process.env.CHECK_BUILT === 'true') {
     for (const path of globSync('.output/server/**/*.mjs')) {
       const source = readFileSync(path, 'utf8')
       const match = new RegExp(
-        `id:"([a-f0-9]+)",name:"${exportName}",filename:"src/lib/server/attendance\\.ts"`,
+        `id:"([a-f0-9]+)",name:"${exportName}",filename:"src/lib/server/${file}\\.ts"`,
       ).exec(source)
       if (match?.[1]) return `${BASE}/_serverFn/${match[1]}`
     }
@@ -70,7 +70,7 @@ function serverFnUrl(exportName: string): string {
   }
   const id = Buffer.from(
     JSON.stringify({
-      file: '/src/lib/server/attendance.ts?tss-serverfn-split',
+      file: `/src/lib/server/${file}.ts?tss-serverfn-split`,
       export: `${exportName}_createServerFn_handler`,
     }),
   )
@@ -82,8 +82,8 @@ function serverFnUrl(exportName: string): string {
 type CallResult = { ok: true; value: string } | { ok: false; error: string }
 
 /** Server functions speak seroval, not plain JSON. */
-async function call(exportName: string, data: unknown): Promise<CallResult> {
-  const response = await fetch(serverFnUrl(exportName), {
+async function call(exportName: string, data: unknown, file = 'attendance'): Promise<CallResult> {
+  const response = await fetch(serverFnUrl(exportName, file), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -261,6 +261,12 @@ async function main() {
   })
   if (!serviceRow) throw new Error('The service was not created.')
   const serviceId = serviceRow.id
+  const deniedAi = await call(
+    'ingestAttendanceList',
+    { serviceId, text: 'Synthetic Name' },
+    'attendance-ai',
+  )
+  check('AI attendance requires the explicit AI import permission', !deniedAi.ok)
 
   const again = await call('openService', { serviceTypeId: type.id, serviceDate: TEST_DATE })
   check('opening the same date twice does not duplicate it', again.ok)
@@ -666,6 +672,61 @@ async function main() {
   /* ---------------- as an administrator ---------------- */
   await signIn(ADMIN_PHONE, 'admin', 'ZZ Check Admin')
   console.info('\nAs an administrator:')
+  if (process.env.CHECK_ATTENDANCE_AI_LIVE === 'true') {
+    const [aiService] = await db
+      .insert(services)
+      .values({ serviceTypeId: type.id, serviceDate: '2019-02-01' })
+      .returning({ id: services.id })
+    if (!aiService) throw new Error('Could not open AI test service.')
+    const beforeAi = await db
+      .select({ id: attendance.id })
+      .from(attendance)
+      .where(eq(attendance.serviceId, aiService.id))
+    const aiReview = await call(
+      'ingestAttendanceList',
+      { serviceId: aiService.id, text: 'ZZ Attendance Check A\nZZ AI Unknown' },
+      'attendance-ai',
+    )
+    check(
+      'AI attendance returns a review with a matched and an unmatched name',
+      aiReview.ok &&
+        (aiReview.value.includes('clear') || aiReview.value.includes('ambiguous')) &&
+        aiReview.value.includes('unmatched'),
+      aiReview.ok ? '' : aiReview.error,
+    )
+    check(
+      'AI attendance candidate payload has no roster phone numbers',
+      aiReview.ok && !/\+233\d{9}/.test(aiReview.value),
+    )
+    const afterAi = await db
+      .select({ id: attendance.id })
+      .from(attendance)
+      .where(eq(attendance.serviceId, aiService.id))
+    check(
+      'reading AI attendance never writes presence',
+      beforeAi.length === 0 && afterAi.length === 0,
+    )
+  }
+  const emptyAi = await call('ingestAttendanceList', { serviceId, text: '' }, 'attendance-ai')
+  check('AI attendance rejects empty input', !emptyAi.ok)
+  const closedAi = await call(
+    'ingestAttendanceList',
+    { serviceId, text: 'Synthetic Name' },
+    'attendance-ai',
+  )
+  check(
+    'AI attendance refuses a closed roll before model dispatch',
+    !closedAi.ok && closedAi.error.includes('open service'),
+  )
+  const unsupportedAi = await call(
+    'ingestAttendanceList',
+    {
+      serviceId,
+      files: [{ filename: 'a.exe', mediaType: 'application/octet-stream', content: 'aGVsbG8=' }],
+    },
+    'attendance-ai',
+  )
+  check('AI attendance refuses unsupported file formats', !unsupportedAi.ok)
 
   const adminReopen = await call('reopenService', { serviceId })
   check(
