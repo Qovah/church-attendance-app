@@ -318,7 +318,7 @@ function MembersPage() {
           ) : null}
           {mayBulkAdd ? (
             <AddMembersDialog
-              cells={data.cells.filter((c) => !c.isUnassignedBucket)}
+              cells={data.cells}
               onImported={() => queryClient.invalidateQueries({ queryKey: ['members'] })}
             />
           ) : null}

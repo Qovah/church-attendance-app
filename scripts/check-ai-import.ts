@@ -812,9 +812,23 @@ async function checkLifecycle(adminId: string) {
     'they are recorded as having come from an AI import',
     created.length === 3 && created.every((m) => m.source === 'ai_import'),
   )
+  const unassignedRegion = await db.query.groups.findFirst({
+    where: and(eq(groups.type, 'region'), eq(groups.isUnassignedBucket, true)),
+  })
+  const unassignedCell =
+    unassignedRegion &&
+    (await db.query.groups.findFirst({
+      where: and(
+        eq(groups.type, 'cell'),
+        eq(groups.parentId, unassignedRegion.id),
+        eq(groups.isUnassignedBucket, true),
+      ),
+    }))
   check(
-    'everybody landed in a cell rather than nowhere',
-    created.length === 3 && created.every((m) => m.cellId !== null),
+    'unplaced members land in the Unassigned region’s Unassigned cell',
+    !!unassignedCell &&
+      created.length === 3 &&
+      created.every((m) => m.cellId === unassignedCell.id),
   )
   check(
     'the repaired number was saved in E.164',

@@ -41,7 +41,11 @@ import {
 import { parseFullName } from '@/lib/names'
 import { type PermissionSet, can } from '@/lib/permission-catalog'
 import { recordAudit } from './audit'
-import { ensureRegionBucketCell, requireUnassignedRegionId } from './group-tree'
+import {
+  ensureRegionBucketCell,
+  requireUnassignedRegionId,
+  unassignedFallbackCellId,
+} from './group-tree'
 import {
   type ExtractionResult,
   analyseRows,
@@ -736,11 +740,7 @@ export const commitMemberDraft = createServerFn({ method: 'POST' })
       if (!cell || cell.type !== 'cell') throw new Error('Pick a valid cell.')
       if (!cell.isActive) throw new Error(`${cell.name} is archived. Restore it first.`)
     } else {
-      const bucket = await db.query.groups.findFirst({
-        where: eq(groups.isUnassignedBucket, true),
-        columns: { id: true },
-      })
-      cellId = bucket?.id ?? null
+      cellId = await unassignedFallbackCellId()
     }
 
     /*
