@@ -323,6 +323,7 @@ export function RegionCellPicker({
   idPrefix = 'cell',
   showLabels = true,
   showHints = true,
+  defaultToRegionBucket = false,
   className = 'grid gap-5 sm:grid-cols-2',
 }: {
   cells: CellChoice[]
@@ -331,6 +332,7 @@ export function RegionCellPicker({
   idPrefix?: string
   showLabels?: boolean
   showHints?: boolean
+  defaultToRegionBucket?: boolean
   className?: string
 }) {
   const selectedCell = value ? cells.find((c) => c.id === value) : undefined
@@ -386,11 +388,16 @@ export function RegionCellPicker({
           id={`${idPrefix}-region`}
           aria-label="Region"
           value={region}
-          /* Changing region always clears the cell: keeping it would leave a
-             cell from somewhere else selected under a region it is not in. */
+          /* Never carry a cell from the previous region into the new one. */
           onChange={(next) => {
             setRegion(next)
-            onChange(null)
+            const bucket =
+              defaultToRegionBucket && next !== null
+                ? cells.find(
+                    (cell) => (cell.regionId ?? NO_REGION) === next && cell.isUnassignedBucket,
+                  )
+                : undefined
+            onChange(bucket?.id ?? null)
           }}
           options={regionOptions}
           placeholder="Choose a region"
