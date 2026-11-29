@@ -1217,6 +1217,7 @@ function BulkToolbar({
           </Label>
           <RegionCellPicker
             idPrefix="bulk-cell"
+            defaultToRegionBucket
             cells={cells}
             value={cellId === 'unassigned' ? null : cellId}
             onChange={(id) => setCellId(id ?? 'unassigned')}
