@@ -716,7 +716,15 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
          */
         .where(gte(services.serviceDate, onRollFrom))
         .orderBy(desc(services.serviceDate))
-        .limit(80)
+        /*
+         * Wide enough that open rolls cannot shorten the closed history.
+         * Both kinds of row share this budget, so a church carrying a backlog
+         * of unclosed gatherings would otherwise return fewer than the 60
+         * closed entries the profile shows — and compute its attendance rate
+         * from the shorter list. A few hundred rows of (id, date, flag) is
+         * cheap; a silently shorter history is not.
+         */
+        .limit(300)
 
       /*
        * A date is only readable once every qualifying gathering on it is

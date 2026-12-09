@@ -89,9 +89,10 @@ export async function watchlistData(
      * date would silently count as a complete occasion that nobody attended.
      * One read, one truth.
      *
-     * The window is widened to 80 rows because it now holds both, and is
-     * sliced back to 40 closed occasions after the incomplete dates are
-     * dropped.
+     * The window holds both kinds of row, so it is wide enough that open
+     * rolls cannot crowd out the 40 closed occasions the streak is measured
+     * over. A church carrying a backlog of unclosed gatherings would
+     * otherwise get a quietly shorter history, and shorter streaks with it.
      */
     const recent = await db
       .select({
@@ -104,7 +105,7 @@ export async function watchlistData(
       .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
       .where(eq(serviceTypes.countsTowardAbsenceStreak, true))
       .orderBy(desc(services.serviceDate))
-      .limit(80)
+      .limit(300)
     /*
      * A date whose roll is not finished is not an occasion yet.
      *
