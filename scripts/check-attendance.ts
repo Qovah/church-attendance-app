@@ -261,6 +261,17 @@ async function main() {
   })
   if (!serviceRow) throw new Error('The service was not created.')
   const serviceId = serviceRow.id
+  /*
+   * Load the page before calling its server function.
+   *
+   * `src/lib/server/attendance-ai.ts` is imported only by the Attendance
+   * assist dialog, so in dev the server function is not registered until
+   * something pulls that module in. Calling the endpoint cold answers
+   * "Invalid server function ID" — which is falsy, so the refusal checks
+   * below passed without ever reaching the permission gate they name. One
+   * SSR render of the attendance page registers it, and the assertions bite.
+   */
+  await fetch(`${BASE}/attendance/${serviceId}`, { headers: { Cookie: cookie } }).catch(() => {})
   const deniedAi = await call(
     'ingestAttendanceList',
     { serviceId, text: 'Synthetic Name' },
@@ -273,7 +284,11 @@ async function main() {
    * to create members in bulk, and the Roles screen never showed that
    * attendance had an AI route at all.
    */
-  check('AI attendance requires the AI attendance permission', !deniedAi.ok)
+  check(
+    'AI attendance requires the AI attendance permission',
+    !deniedAi.ok && /ai\.attendance|permission/i.test(deniedAi.error),
+    deniedAi.ok ? 'a cell leader reached Attendance assist' : deniedAi.error,
+  )
 
   const again = await call('openService', { serviceTypeId: type.id, serviceDate: TEST_DATE })
   check('opening the same date twice does not duplicate it', again.ok)

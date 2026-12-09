@@ -296,13 +296,13 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     key: 'ai',
     label: 'AI assistance',
     description:
-      'Features where an AI reads a list for you. All of them send what you paste or upload to an AI provider outside Ghana, so each is granted on purpose. Nothing is ever saved without somebody reviewing it first.',
+      'Features where an AI reads a list for you. All of them send what you paste or upload to an AI provider outside Ghana, so each is granted on purpose. No member is added and nobody is marked present until somebody has reviewed and confirmed it.',
     permissions: [
       {
         id: 'ai.members_import',
         label: 'Add members in bulk from a rough list',
         description:
-          'Paste a WhatsApp list or photograph a sign-up sheet and let an AI read it. Every record is reviewed before anything is saved.',
+          'Paste a WhatsApp list or photograph a sign-up sheet and let an AI read it. What it reads is kept as a draft you can come back to, and nobody joins the roll until you confirm the review.',
       },
       {
         id: 'ai.attendance',
