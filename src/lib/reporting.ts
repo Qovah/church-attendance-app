@@ -128,7 +128,19 @@ export function defaultReportFilters(now = new Date()): ReportFilters {
     compare: true,
     serviceTypeId: null,
     groupId: null,
-    stage: null,
+    /*
+     * Reports open without visitors.
+     *
+     * A visitor is somebody who came once and has not joined, so they are not
+     * part of "how many people do we have" — and these reports are read as
+     * exactly that. Counting them inflated the roll the attendance figures are
+     * measured against, which made every rate slightly pessimistic for a
+     * reason nobody reading the report could see.
+     *
+     * It is a default, not a rule: "All stages" is one click away and the
+     * filter line at the top of the report always says which is in force.
+     */
+    stage: 'not_visitor',
     returnWeeks: 4,
   }
 }

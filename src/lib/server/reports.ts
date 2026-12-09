@@ -276,11 +276,42 @@ export type AbsenteeRow = {
  * Refuses on an open roll rather than returning the whole roster: an open roll
  * means "not marked yet", and handing someone a 900-name follow-up list would
  * be actively harmful.
+ *
+ * ## Absence belongs to the DAY, not to one service
+ *
+ * This list used to be per service, and that made it actively misleading. A
+ * man who comes to first service every week and goes home is not an absentee
+ * from second service — he was in church that morning. Calling him one puts
+ * him on a follow-up list and eventually gets him a message asking where he
+ * was, which is worse than sending nothing: it tells a faithful member that
+ * nobody noticed he was there.
+ *
+ * The watchlist already took this view — `absence.anySundayServiceCounts`
+ * collapses both Sunday services into one occasion precisely "so switching
+ * services never flags anyone". The two features now agree, which is the
+ * point: one rule, so the follow-up list and the streak cannot disagree about
+ * who went missing.
+ *
+ * So: present stays a property of a service (you need it for the door
+ * headcount and to see which service is growing), and absent is a property of
+ * the day. Someone is absent only if they were marked at NO qualifying
+ * gathering that date.
+ *
+ * Gatherings that do not count toward the absence streak — midweek, prayer
+ * meeting — are excluded for the same reason the watchlist excludes them:
+ * somebody who simply never attends prayer meeting has not gone missing. If
+ * the service being asked about is itself one of those, it is treated alone,
+ * because there is no "day" of such gatherings to speak of.
  */
 export type AbsenteePayload = {
   serviceLabel: string
   absentees: AbsenteeRow[]
   canSeeContacts: boolean
+  /** The date this covers, and every gathering counted toward it. */
+  date: string
+  countedServices: { id: string; typeName: string }[]
+  /** True when the day holds more than one counting gathering. */
+  combinesServices: boolean
 }
 
 /*
@@ -292,79 +323,145 @@ async function absenteeData(
   permissions: PermissionSet,
   data: { serviceId: string },
 ): Promise<AbsenteePayload> {
-  {
-    const [service] = await db
-      .select({
-        date: services.serviceDate,
-        typeName: serviceTypes.name,
-        closedAt: services.rollClosedAt,
-      })
-      .from(services)
-      .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-      .where(eq(services.id, data.serviceId))
-      .limit(1)
+  const [service] = await db
+    .select({
+      date: services.serviceDate,
+      typeName: serviceTypes.name,
+      closedAt: services.rollClosedAt,
+      counts: serviceTypes.countsTowardAbsenceStreak,
+    })
+    .from(services)
+    .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+    .where(eq(services.id, data.serviceId))
+    .limit(1)
 
-    if (!service) throw new Error('That service no longer exists.')
-    if (!service.closedAt) {
-      throw new Error(
-        'This attendance has not been closed yet, so nobody counts as absent. Close it first.',
-      )
-    }
+  if (!service) throw new Error('That service no longer exists.')
 
-    const canSeeContacts = can(permissions, 'members.read.phone')
-    const captured = await capturedServiceRoster(data.serviceId)
-    if (captured)
-      return {
-        serviceLabel: `${service.typeName} · ${service.date}`,
-        canSeeContacts,
-        absentees: captured.rows
-          .filter((r) => r.eligible && !r.present)
-          .map((r) => ({
-            id: r.memberId,
-            displayName: r.displayName,
-            cellName: r.cellName,
+  /*
+   * Every counting gathering on the same date, not just the one asked for.
+   * A non-counting gathering (midweek, prayer) has no "day" to belong to and
+   * is answered on its own, so asking about it still gives a usable list.
+   */
+  const sameDay = service.counts
+    ? await db
+        .select({
+          id: services.id,
+          typeName: serviceTypes.name,
+          closedAt: services.rollClosedAt,
+        })
+        .from(services)
+        .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+        .where(
+          and(
+            eq(services.serviceDate, service.date),
+            eq(serviceTypes.countsTowardAbsenceStreak, true),
+          ),
+        )
+        .orderBy(asc(serviceTypes.sortOrder))
+    : [{ id: data.serviceId, typeName: service.typeName, closedAt: service.closedAt }]
+
+  /*
+   * One open roll on the day means the day is not marked yet. Naming it is
+   * the difference between a dead end and a next step.
+   */
+  const open = sameDay.filter((s) => !s.closedAt)
+  if (open.length > 0)
+    throw new Error(
+      sameDay.length === 1
+        ? 'This attendance has not been closed yet, so nobody counts as absent. Close it first.'
+        : `Absence is counted for the whole day, and ${open
+            .map((s) => s.typeName)
+            .join(' and ')} ${open.length === 1 ? 'is' : 'are'} not closed yet. Close ${
+            open.length === 1 ? 'it' : 'them'
+          } first.`,
+    )
+
+  const canSeeContacts = can(permissions, 'members.read.phone')
+  const serviceIds = sameDay.map((s) => s.id)
+  const shared = {
+    date: service.date,
+    countedServices: sameDay.map((s) => ({ id: s.id, typeName: s.typeName })),
+    combinesServices: sameDay.length > 1,
+    serviceLabel:
+      sameDay.length > 1
+        ? `${sameDay.map((s) => s.typeName).join(' and ')} · ${service.date}`
+        : `${service.typeName} · ${service.date}`,
+    canSeeContacts,
+  }
+
+  /*
+   * Snapshots where every gathering on the day has one: eligibility is frozen
+   * as it was, and presence is the UNION across the day. Someone eligible at
+   * either service and present at either is not absent.
+   */
+  const captures = await Promise.all(serviceIds.map((id) => capturedServiceRoster(id)))
+  if (captures.every((capture) => capture !== null)) {
+    const present = new Set<string>()
+    const eligible = new Map<string, AbsenteeRow>()
+    for (const capture of captures)
+      for (const row of capture!.rows) {
+        if (row.present) present.add(row.memberId)
+        if (row.eligible && !eligible.has(row.memberId))
+          eligible.set(row.memberId, {
+            id: row.memberId,
+            displayName: row.displayName,
+            cellName: row.cellName,
             leaderName: null,
-            phoneE164: canSeeContacts ? r.phoneE164 : null,
-            membershipStage: r.membershipStage,
-          }))
-          .sort((a, b) => a.displayName.localeCompare(b.displayName)),
+            phoneE164: canSeeContacts ? row.phoneE164 : null,
+            membershipStage: row.membershipStage,
+          })
       }
+    return {
+      ...shared,
+      absentees: [...eligible.values()]
+        .filter((row) => !present.has(row.id))
+        .sort((a, b) =>
+          a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }),
+        ),
+    }
+  }
 
-    const rows = await db
-      .select({
-        id: members.id,
-        displayName: members.displayName,
-        cellName: groups.name,
-        leaderName: sql<string | null>`leader.display_name`,
-        phoneE164: members.phoneE164,
-        membershipStage: members.membershipStage,
-      })
-      .from(members)
-      .leftJoin(groups, eq(groups.id, members.primaryCellId))
-      .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
-      .where(
-        and(
-          notMerged,
-          eq(members.status, 'active'),
-          eligibleOn(sql`${service.date}::date`),
-          sql`not exists (
+  const rows = await db
+    .select({
+      id: members.id,
+      displayName: members.displayName,
+      cellName: groups.name,
+      leaderName: sql<string | null>`leader.display_name`,
+      phoneE164: members.phoneE164,
+      membershipStage: members.membershipStage,
+    })
+    .from(members)
+    .leftJoin(groups, eq(groups.id, members.primaryCellId))
+    .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
+    .where(
+      and(
+        notMerged,
+        eq(members.status, 'active'),
+        eligibleOn(sql`${service.date}::date`),
+        /*
+         * Absent from the whole day: no attendance row at ANY of the day's
+         * counting gatherings. `sql.join` rather than interpolating the array,
+         * which would bind it as one value and silently match nothing.
+         */
+        sql`not exists (
               select 1 from ${attendance}
               where ${attendance.memberId} = ${members.id}
-                and ${attendance.serviceId} = ${data.serviceId}
+                and ${attendance.serviceId} in (${sql.join(
+                  serviceIds.map((id) => sql`${id}::uuid`),
+                  sql`, `,
+                )})
             )`,
-        ),
-      )
-      .orderBy(asc(groups.name), asc(byName))
+      ),
+    )
+    .orderBy(asc(groups.name), asc(byName))
 
-    return {
-      serviceLabel: `${service.typeName} · ${service.date}`,
-      absentees: rows.map((r) => ({
-        ...r,
-        /* Redacted server-side, as everywhere else. */
-        phoneE164: canSeeContacts ? r.phoneE164 : null,
-      })),
-      canSeeContacts,
-    }
+  return {
+    ...shared,
+    absentees: rows.map((r) => ({
+      ...r,
+      /* Redacted server-side, as everywhere else. */
+      phoneE164: canSeeContacts ? r.phoneE164 : null,
+    })),
   }
 }
 
@@ -516,10 +613,25 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
       }))
 
       const attendedCount = entries.filter((e) => e.present).length
-      let streak = 0
+      /*
+       * The streak is counted in DAYS, not services — the same rule the
+       * watchlist and the absentee list use.
+       *
+       * Counting services would charge somebody who comes to first service
+       * and goes home with a miss for second service, every single week: his
+       * profile would read "missed 4 in a row" for a month in which he was in
+       * church every Sunday. Two services on one date are one occasion, and a
+       * person who was at either of them was in church.
+       */
+      const byDate = new Map<string, boolean>()
       for (const e of entries) {
-        if (e.present) break
-        if (e.counts) streak += 1
+        if (!e.counts) continue
+        byDate.set(e.date, (byDate.get(e.date) ?? false) || e.present)
+      }
+      let streak = 0
+      for (const [, present] of [...byDate].toSorted((a, b) => b[0].localeCompare(a[0]))) {
+        if (present) break
+        streak += 1
       }
 
       return {
@@ -803,7 +915,14 @@ export const downloadAbsenteesPdf = createServerFn({ method: 'POST' })
       title: 'Absentee list',
       subtitle: payload.serviceLabel,
       notes: [
-        'Everyone active and on the roll who was not marked present at this gathering.',
+        payload.combinesServices
+          ? `Everyone active and on the roll who was not marked present at ANY gathering on ${formatServiceDate(payload.date)}: ${payload.countedServices.map((s) => s.typeName).join(', ')}.`
+          : 'Everyone active and on the roll who was not marked present at this gathering.',
+        ...(payload.combinesServices
+          ? [
+              'Somebody who attended only one of the day’s services is not an absentee — they were in church. Midweek and prayer meetings are not counted.',
+            ]
+          : []),
         'Grouped by cell, so follow-up can be handed to whoever leads it.',
       ],
       columns: [
