@@ -700,6 +700,8 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
           counts: serviceTypes.countsTowardAbsenceStreak,
           presentId: attendance.id,
           closedAt: services.rollClosedAt,
+          /* Orders the gatherings WITHIN a date: first service, then second. */
+          sortOrder: serviceTypes.sortOrder,
         })
         .from(services)
         .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
@@ -715,7 +717,13 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
          * occasion nobody attended.
          */
         .where(gte(services.serviceDate, onRollFrom))
-        .orderBy(desc(services.serviceDate))
+        /*
+         * Date, then the gathering's place within that date. Without the
+         * second key two same-date services tie, and Postgres may return them
+         * in either order — which decides, arbitrarily, where a streak stops
+         * when gatherings are counted separately.
+         */
+        .orderBy(desc(services.serviceDate), desc(serviceTypes.sortOrder))
         /*
          * Wide enough that open rolls cannot shorten the closed history.
          * Both kinds of row share this budget, so a church carrying a backlog
@@ -773,6 +781,17 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
        * watchlist and the absentee list all answer the same question the same
        * way — which is the entire point of this change.
        */
+      /*
+       * `closed` already arrives newest-first, by date and then by the
+       * gathering's place within that date, so insertion order IS the order
+       * the streak walks. A Map preserves it.
+       *
+       * Deliberately not re-sorted here: sorting by the key would order uuids
+       * at random in per-gathering mode, and sorting by date alone leaves two
+       * same-date gatherings tied — either way the streak stops at whichever
+       * "attended" the comparator happened to reach first, which is a silent
+       * undercount and the failure this area keeps producing.
+       */
       const occasions = new Map<string, { date: string; present: boolean }>()
       for (const r of closed) {
         if (!r.counts) continue
@@ -783,16 +802,8 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
           present: (before?.present ?? false) || r.presentId !== null,
         })
       }
-      /*
-       * Ordered by DATE, newest first — never by the key, which is a uuid
-       * when gatherings are counted separately and would sort into a random
-       * order that silently truncates the streak at the first "attended" it
-       * happened to meet.
-       */
       let streak = 0
-      for (const occasion of [...occasions.values()].toSorted((a, b) =>
-        b.date.localeCompare(a.date),
-      )) {
+      for (const occasion of occasions.values()) {
         if (incomplete.has(occasion.date)) continue
         if (occasion.present) break
         streak += 1
