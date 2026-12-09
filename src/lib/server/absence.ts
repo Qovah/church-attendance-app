@@ -104,7 +104,13 @@ export async function watchlistData(
       .from(services)
       .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
       .where(eq(serviceTypes.countsTowardAbsenceStreak, true))
-      .orderBy(desc(services.serviceDate))
+      /*
+       * The same ordering the member profile uses: date, then the gathering's
+       * place within that date. Two same-date services would otherwise tie,
+       * and the two screens could walk them in opposite orders and disagree
+       * about the same Sunday.
+       */
+      .orderBy(desc(services.serviceDate), desc(serviceTypes.sortOrder))
       .limit(300)
     /*
      * A date whose roll is not finished is not an occasion yet.
