@@ -949,7 +949,7 @@ a WhatsApp group, or photographs a sign-up sheet, and somebody with
 `members.create` retypes it. Only a few people hold that permission, so the
 retyping is a bottleneck, and what does not get retyped does not exist.
 
-`members.import_ai` adds that route. A model reads the paste, the photo or the
+`ai.members_import` adds that route. A model reads the paste, the photo or the
 PDF; the result is a **draft**, reviewed by a person, and only then members.
 
 **The division of labour is the design.** The model reads and nothing else.
@@ -1022,7 +1022,7 @@ written onto a cell that already has one: a WhatsApp message is not authority
 to replace somebody chosen in the app.
 
 Committing a plan that creates anything requires **`groups.create` as well as
-`members.import_ai`**, checked inside `commitMemberDraft`. Reshaping the
+`ai.members_import`**, checked inside `commitMemberDraft`. Reshaping the
 church is a different authority from adding people to it, and without the
 second permission the importer would be a side door around the former.
 Switching a plan row off is not a loss: those people land in their region's

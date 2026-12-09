@@ -19,6 +19,7 @@ import { eq, like } from 'drizzle-orm'
 import { toJSON } from 'seroval'
 import { db, pool } from '../src/db'
 import { assignRoleBySlug } from './harness-roles'
+import { withPrerequisites } from '../src/lib/permission-catalog'
 import {
   appSettings,
   auditLog,
@@ -562,6 +563,44 @@ async function main() {
     .from(members)
     .where(like(members.displayName, `${MEMBER_PREFIX}%`))
   check('the harness cleaned up after itself', leftovers.length === 0, `${leftovers.length} left`)
+
+  /*
+   * Saving a role must never hand it authority nobody chose to give it.
+   *
+   * Prerequisites are expanded and persisted on every save (updateRole ->
+   * withPrerequisites), so a permission that declares `attendance.create` as
+   * a prerequisite turns a RENAME into a grant of the authority to mark
+   * people present. `ai.attendance` therefore carries only the roster it
+   * reads; marking is granted deliberately and enforced in the handler.
+   */
+  console.info('\nPermission prerequisites:')
+  const expandedAi = withPrerequisites(['ai.attendance'])
+  check(
+    'reading an attendance list does not imply marking attendance',
+    !expandedAi.includes('attendance.create'),
+    `expanded to ${expandedAi.join(', ')}`,
+  )
+  check(
+    'and does not imply seeing contact details',
+    !expandedAi.includes('members.read.phone') && !expandedAi.includes('members.read.address'),
+    `expanded to ${expandedAi.join(', ')}`,
+  )
+  check(
+    'it does carry the roster it matches names against',
+    expandedAi.includes('members.read'),
+    `expanded to ${expandedAi.join(', ')}`,
+  )
+  const expandedImport = withPrerequisites(['ai.members_import'])
+  check(
+    'bulk import still carries what it needs to review and commit',
+    expandedImport.includes('members.read') && expandedImport.includes('members.create'),
+    `expanded to ${expandedImport.join(', ')}`,
+  )
+  check(
+    'and grants no attendance authority either',
+    !expandedImport.includes('attendance.create'),
+    `expanded to ${expandedImport.join(', ')}`,
+  )
 
   console.info(`\n${passed} passed, ${failures.length} failed.`)
   if (failures.length > 0) {
