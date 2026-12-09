@@ -65,21 +65,6 @@ export const PERMISSIONS = [
    */
   'members.read.phone',
   'members.read.address',
-  /**
-   * Add members in bulk by having an AI read a rough list.
-   *
-   * Its own permission, and not merely `members.create` plus a button, for
-   * two reasons that pull the same way:
-   *
-   *  - It is the only feature that sends member details to a third party,
-   *    outside Ghana. Granting that should be a deliberate act, visible on
-   *    the roles screen, rather than something a secretary acquires by being
-   *    allowed to add one person at a time.
-   *  - It creates many records at once from a source nobody has checked. The
-   *    review step is what makes that safe, and the permission is what
-   *    decides whose review counts.
-   */
-  'members.import_ai',
 
   /* Cell meetings --------------------------------------------------- */
   /**
@@ -141,6 +126,33 @@ export const PERMISSIONS = [
   'attendance.delete',
   /** Sign off a roll somebody else submitted, which is what closes it. */
   'attendance.approve',
+
+  /* AI assistance --------------------------------------------------- */
+  /**
+   * Everything where an AI reads something on the church's behalf lives
+   * here, under `ai.*`, rather than beside the feature it assists.
+   *
+   * These permissions are grouped by what they have in common, because what
+   * they have in common is the thing worth deciding once: **they are the only
+   * features that send this congregation's details to a third party outside
+   * Ghana.** That is a cross-border transfer under the Data Protection Act,
+   * and it is a different question from "may this person take attendance".
+   * An administrator should be able to see every such feature on one screen
+   * and switch them on deliberately, one at a time.
+   *
+   * They are deliberately separate ids rather than a single "AI" switch. The
+   * two features carry different payloads — a sign-up sheet of strangers
+   * versus a list of names checked against the existing roll — and are used
+   * by different people. The secretary who imports a sign-up sheet is not
+   * usually the person reading a cell leader's attendance list.
+   *
+   * Each still requires the ordinary permission for the underlying act (see
+   * PERMISSION_REQUIRES): the AI only ever proposes, and a human reviews
+   * before anything is written. Granting `ai.attendance` to somebody who
+   * cannot mark attendance would be a button that fails at the last step.
+   */
+  'ai.members_import',
+  'ai.attendance',
 
   /* Reports --------------------------------------------------------- */
   'reports.read',
@@ -278,11 +290,25 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: 'members.create', label: 'Add members' },
       { id: 'members.update', label: 'Edit members' },
       { id: 'members.delete', label: 'Delete members' },
+    ],
+  },
+  {
+    key: 'ai',
+    label: 'AI assistance',
+    description:
+      'Features where an AI reads a list for you. All of them send what you paste or upload to an AI provider outside Ghana, so each is granted on purpose. Nothing is ever saved without somebody reviewing it first.',
+    permissions: [
       {
-        id: 'members.import_ai',
+        id: 'ai.members_import',
         label: 'Add members in bulk from a rough list',
         description:
-          'Paste a WhatsApp list or photograph a sign-up sheet and let an AI read it. What you paste or upload is sent to an AI provider outside Ghana. Every record is reviewed before anything is saved.',
+          'Paste a WhatsApp list or photograph a sign-up sheet and let an AI read it. Every record is reviewed before anything is saved.',
+      },
+      {
+        id: 'ai.attendance',
+        label: 'Read an attendance list',
+        description:
+          'Paste or photograph a list of names from a cell leader and let an AI match it against the roll. Every match is confirmed before anybody is marked present.',
       },
     ],
   },
@@ -703,7 +729,15 @@ export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
    * whole value of the review screen is "this looks like somebody you already
    * have" — and committing it creates members.
    */
-  'members.import_ai': ['members.read', 'members.create'],
+  'ai.members_import': ['members.read', 'members.create'],
+  /*
+   * Reading an attendance list is only ever a proposal: the matches are
+   * confirmed and then marked through the ordinary attendance path. Without
+   * the roster it has nothing to match against, and without `attendance.create`
+   * the review ends in a button that cannot save — a grant that fails at the
+   * last step is worse than no grant at all.
+   */
+  'ai.attendance': ['members.read', 'attendance.read', 'attendance.create'],
   /*
    * Recording a meeting means picking the cell and its members, so the cell
    * list and the roster are both load-bearing. Without them the screen opens

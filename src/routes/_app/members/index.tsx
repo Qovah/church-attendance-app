@@ -160,7 +160,7 @@ function MembersPage() {
     onSuccess: (result) => saveBase64File(result.base64, result.filename, 'text/csv;charset=utf-8'),
     onError: (e: Error) => toast.error(e.message),
   })
-  const mayBulkAdd = session.permissions.includes('members.import_ai')
+  const mayBulkAdd = session.permissions.includes('ai.members_import')
 
   const [selectedIds, setSelectedIds] = useState<Record<string, true>>({})
   const [assigning, setAssigning] = useState(false)

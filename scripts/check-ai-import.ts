@@ -673,13 +673,13 @@ function checkStructure() {
 async function checkPermissions(adminId: string) {
   console.info('\nCapability gate')
 
-  /* A cell leader has members.read but not members.import_ai. */
+  /* A cell leader has members.read but not ai.members_import. */
   await signIn(OUTSIDER_PHONE, 'group_leader')
 
   const draftId = await seedDraft(adminId, [{ name: `${PREFIX} Gate Test` }])
 
   const ingest = await call('ingestMemberList', { text: 'Someone 0244111222', files: [] })
-  check('a role without members.import_ai cannot ingest a list', !ingest.ok, ingest.ok ? '' : '')
+  check('a role without ai.members_import cannot ingest a list', !ingest.ok, ingest.ok ? '' : '')
 
   const read = await callGet('fetchMemberDraft', { draftId })
   check('…nor read a draft', !read.ok)

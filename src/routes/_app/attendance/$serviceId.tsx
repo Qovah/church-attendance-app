@@ -421,7 +421,7 @@ function MarkAttendancePage() {
               <div className="flex flex-wrap items-end gap-4">
                 {!locked &&
                 !closed &&
-                session.permissions.includes('members.import_ai') &&
+                session.permissions.includes('ai.attendance') &&
                 session.permissions.includes('attendance.create') ? (
                   <AttendanceAiDialog
                     serviceId={serviceId}

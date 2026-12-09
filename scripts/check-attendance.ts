@@ -266,7 +266,14 @@ async function main() {
     { serviceId, text: 'Synthetic Name' },
     'attendance-ai',
   )
-  check('AI attendance requires the explicit AI import permission', !deniedAi.ok)
+  /*
+   * `ai.attendance`, which is its own permission now. It used to be gated on
+   * `members.import_ai` — the bulk member import — so reading a cell leader's
+   * attendance list could not be granted without also granting the authority
+   * to create members in bulk, and the Roles screen never showed that
+   * attendance had an AI route at all.
+   */
+  check('AI attendance requires the AI attendance permission', !deniedAi.ok)
 
   const again = await call('openService', { serviceTypeId: type.id, serviceDate: TEST_DATE })
   check('opening the same date twice does not duplicate it', again.ok)

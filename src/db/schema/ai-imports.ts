@@ -97,7 +97,7 @@ export const aiImportDrafts = pgTable(
      * planned cell, and because "this region does not exist yet" is a
      * statement about the church rather than about a person. Nothing here is
      * acted on until the draft is committed, and committing it needs
-     * `groups.create` on top of `members.import_ai` — reshaping the church is
+     * `groups.create` on top of `ai.members_import` — reshaping the church is
      * a different authority from adding people to it.
      *
      * jsonb for the same reason `rows` is: this is the review screen's shape,
