@@ -735,8 +735,11 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
        * an incomplete date is skipped: it neither counts as a miss nor ends
        * the streak behind it.
        */
+      const collapseByDate = await readSetting<boolean>('absence.anySundayServiceCounts', true)
       const incomplete = new Set(
-        rows.filter((r) => r.closedAt === null && r.counts).map((r) => r.date),
+        collapseByDate
+          ? rows.filter((r) => r.closedAt === null && r.counts).map((r) => r.date)
+          : [],
       )
       const closed = rows.filter((r) => r.closedAt !== null)
       /* The displayed history: closed gatherings, newest first. */
@@ -763,16 +766,35 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
        * screen shows. The display window is a display decision; measuring the
        * streak through it would cut a long absence short the moment somebody
        * had enough recent services to fill the list.
+       *
+       * ...unless `absence.anySundayServiceCounts` is off, in which case each
+       * gathering is its own occasion and the profile must say so too. The
+       * key below is the service rather than the date, so the profile, the
+       * watchlist and the absentee list all answer the same question the same
+       * way — which is the entire point of this change.
        */
-      const byDate = new Map<string, boolean>()
+      const occasions = new Map<string, { date: string; present: boolean }>()
       for (const r of closed) {
         if (!r.counts) continue
-        byDate.set(r.date, (byDate.get(r.date) ?? false) || r.presentId !== null)
+        const key = collapseByDate ? r.date : r.serviceId
+        const before = occasions.get(key)
+        occasions.set(key, {
+          date: r.date,
+          present: (before?.present ?? false) || r.presentId !== null,
+        })
       }
+      /*
+       * Ordered by DATE, newest first — never by the key, which is a uuid
+       * when gatherings are counted separately and would sort into a random
+       * order that silently truncates the streak at the first "attended" it
+       * happened to meet.
+       */
       let streak = 0
-      for (const [date, present] of [...byDate].toSorted((a, b) => b[0].localeCompare(a[0]))) {
-        if (incomplete.has(date)) continue
-        if (present) break
+      for (const occasion of [...occasions.values()].toSorted((a, b) =>
+        b.date.localeCompare(a.date),
+      )) {
+        if (incomplete.has(occasion.date)) continue
+        if (occasion.present) break
         streak += 1
       }
 

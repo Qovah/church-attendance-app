@@ -114,8 +114,16 @@ export async function watchlistData(
      * watchlist would flag them for follow-up on a morning they attended.
      * The same rule the absentee list and the member profile use: an
      * unmarked roll is "not recorded yet", never "absent".
+     *
+     * This only applies when same-date gatherings count TOGETHER. With
+     * `anySundayServiceCounts` off each gathering is its own occasion, so an
+     * open second service says nothing about the first: suppressing the
+     * closed one would discard a finished roll because an unrelated one is
+     * still being marked.
      */
-    const incomplete = new Set(recent.filter((s) => s.closedAt === null).map((s) => s.date))
+    const incomplete = anySundayCounts
+      ? new Set(recent.filter((s) => s.closedAt === null).map((s) => s.date))
+      : new Set<string>()
     /*
      * Incomplete dates are dropped BEFORE the window is taken, or a half-
      * marked Sunday would eat slots and silently shorten the history the
