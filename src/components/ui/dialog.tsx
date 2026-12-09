@@ -66,7 +66,21 @@ function DialogContent({
           // whole dialog past the viewport and defeated every `truncate` under
           // it. Letting the direct children shrink is what makes truncation
           // work at all in here.
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none [&>*]:min-w-0 sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          // `max-h` + `overflow-y-auto` are load-bearing too. This is centred
+          // with `-translate-y-1/2`, so a dialog taller than the window does
+          // not merely overflow the bottom — it grows off BOTH edges, and the
+          // submit button at the end of a long form becomes unreachable with
+          // no way to scroll to it. That is what happened to "New cell": name,
+          // region, leader search, results and notes together outgrew a laptop
+          // window and the Create button sat below the screen.
+          //
+          // `dvh`, not `vh`, because on a phone browser `vh` is the height
+          // with the toolbars hidden — the one measurement that is wrong while
+          // you are actually looking at it.
+          //
+          // A dialog that manages its own height (the AI review panes) passes
+          // its own `max-h`/`overflow`, and tailwind-merge lets that win.
+          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none [&>*]:min-w-0 sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}

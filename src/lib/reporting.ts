@@ -20,6 +20,15 @@ export const reportTitles: Record<ReportArea, string> = {
   quality: 'Administration and data quality',
 }
 const dateSchema = z.iso.date()
+export const reportStages = z.enum(['first_timer', 'visitor', 'regular', 'member', 'not_visitor'])
+/** How a stage filter is written on screen and in an export's header. */
+export const reportStageLabels: Record<string, string> = {
+  first_timer: 'First timer',
+  visitor: 'Visitor',
+  regular: 'Regular',
+  member: 'Member',
+  not_visitor: 'All stages except visitors',
+}
 export const reportFilterSchema = z
   .object({
     mode: z.enum(['day', 'service', 'range']).optional(),
@@ -31,7 +40,13 @@ export const reportFilterSchema = z
     compare: z.boolean().default(true),
     serviceTypeId: z.string().uuid().nullable().default(null),
     groupId: z.string().uuid().nullable().default(null),
-    stage: z.enum(['first_timer', 'visitor', 'regular', 'member']).nullable().default(null),
+    /*
+     * `not_visitor` is "every stage except visitor", not a stage anybody can
+     * hold. It is in the same field because it answers the same question the
+     * dropdown asks, and keeping it here means one filter travels through the
+     * URL, the model and every export unchanged.
+     */
+    stage: reportStages.nullable().default(null),
     returnWeeks: z.number().int().min(1).max(52).default(4),
   })
   .superRefine((v, ctx) => {

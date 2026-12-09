@@ -3,7 +3,12 @@ import { SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { reportDateLabel, reportFilterSchema, reportPeriodRange } from '@/lib/reporting'
+import {
+  reportDateLabel,
+  reportFilterSchema,
+  reportPeriodRange,
+  reportStageLabels,
+} from '@/lib/reporting'
 import type { ChurchReport, ReportFilters } from '@/lib/reporting'
 
 const selectClass = 'h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm'
@@ -89,7 +94,7 @@ export function ReportFiltersForm({
         <span className="text-xs text-muted-foreground">
           {[
             report.options.groups.find((group) => group.id === report.filters.groupId)?.name,
-            report.filters.stage?.replaceAll('_', ' '),
+            report.filters.stage ? reportStageLabels[report.filters.stage] : null,
           ]
             .filter(Boolean)
             .join(' · ') || 'All people'}
@@ -237,6 +242,7 @@ export function ReportFiltersForm({
               }
             >
               <option value="">All stages</option>
+              <option value="not_visitor">{reportStageLabels.not_visitor}</option>
               <option value="first_timer">First timer</option>
               <option value="visitor">Visitor</option>
               <option value="regular">Regular</option>

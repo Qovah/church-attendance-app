@@ -245,11 +245,20 @@ export function ReportView({
     (breakdown) => breakdown.tableKey === 'registrations',
   )
   const simple = report.area === 'overview' || report.area === 'services'
+  /*
+   * Present, absent and the list total sit together deliberately: the three
+   * numbers are meant to be checked against each other at a glance, and
+   * showing attendance without the roll it is drawn from is what made the
+   * figures impossible to reconcile.
+   */
   const summaryMetrics = simple
-    ? report.metrics.filter((metric) => ['participants', 'registrations'].includes(metric.key))
+    ? report.metrics.filter((metric) =>
+        ['registered', 'participants', 'absent', 'registrations'].includes(metric.key),
+      )
     : report.metrics
   const labels: Record<string, string> = {
-    participants: 'Attendance',
+    participants: 'Present',
+    absent: 'Absent',
     registrations: 'New registrations',
     registered: 'People on the list',
     first: 'First attendance',
@@ -267,16 +276,26 @@ export function ReportView({
         : `${reportDate(report.filters.from)} – ${reportDate(report.filters.to)}`
   const tableLabels: Record<string, string> = {
     registrations: 'New registrations',
-    participants: 'Attendance',
+    participants: 'Present',
+    absentees: 'Absent',
     services: 'Services',
     population: 'People',
     newcomers: 'First attendance',
   }
-  const availableTables = simple
-    ? report.tables.filter((table) =>
-        ['registrations', 'participants', 'services'].includes(table.key),
-      )
-    : report.tables
+  /*
+   * An unclosed roll has no absentee list — an empty one would read as
+   * "nobody was absent" when the truth is "nobody has been marked yet".
+   */
+  const absenceKnown =
+    report.metrics.find((metric) => metric.key === 'absent')?.value !== null &&
+    report.metrics.some((metric) => metric.key === 'absent')
+  const availableTables = (
+    simple
+      ? report.tables.filter((table) =>
+          ['registrations', 'participants', 'absentees', 'services'].includes(table.key),
+        )
+      : report.tables
+  ).filter((table) => table.key !== 'absentees' || absenceKnown)
   const selectedTable =
     availableTables.find((table) => table.key === detailKey) ?? availableTables[0]
   const displayTable = selectedTable

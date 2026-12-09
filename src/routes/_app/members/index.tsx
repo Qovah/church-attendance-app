@@ -90,6 +90,16 @@ export const Route = createFileRoute('/_app/members/')({
 
 const ALL = '__all__'
 
+/**
+ * The directory's default: everybody except visitors.
+ *
+ * A visitor is somebody who came once and has not joined. They are not part of
+ * the membership, so they do not belong in the list that is read as "who we
+ * have" — but they must stay reachable, hence an explicit option rather than
+ * dropping them from the query. "All stages" still shows everyone.
+ */
+const NOT_VISITOR = '__not_visitor__'
+
 const STAGE_LABELS: Record<string, string> = {
   first_timer: 'First timer',
   visitor: 'Visitor',
@@ -117,7 +127,18 @@ const features = tableFeatures({
   filteredRowModel: createFilteredRowModel(),
   sortedRowModel: createSortedRowModel(),
   paginatedRowModel: createPaginatedRowModel(),
-  filterFns: { equals: filterFn_equals },
+  /*
+   * `stage` wraps `equals` so one dropdown can express both "exactly this
+   * stage" and "every stage but visitor". A named filter function must be
+   * registered here or v9 skips it silently (see the note at the top).
+   */
+  filterFns: {
+    equals: filterFn_equals,
+    stage: (row, columnId, filterValue) =>
+      filterValue === NOT_VISITOR
+        ? row.getValue(columnId) !== 'visitor'
+        : row.getValue(columnId) === filterValue,
+  },
   sortFns: { text: sortFn_text },
 })
 
@@ -215,7 +236,7 @@ function MembersPage() {
         }),
         helper.accessor('membershipStage', {
           header: 'Stage',
-          filterFn: 'equals',
+          filterFn: 'stage',
           cell: (ctx) => STAGE_LABELS[ctx.getValue()] ?? ctx.getValue(),
         }),
         helper.accessor('status', {
@@ -260,7 +281,11 @@ function MembersPage() {
     state: { rowSelection: selectedIds },
     onRowSelectionChange: (updater) =>
       setSelectedIds((prev) => (typeof updater === 'function' ? updater(prev) : updater)),
-    initialState: { pagination: { pageIndex: 0, pageSize: 25 } },
+    initialState: {
+      pagination: { pageIndex: 0, pageSize: 25 },
+      /* Visitors are hidden until somebody asks for them. */
+      columnFilters: [{ id: 'membershipStage', value: NOT_VISITOR }],
+    },
     enableMultiSort: false,
   })
 
@@ -391,7 +416,10 @@ function MembersPage() {
           onChange={(v) =>
             table.getColumn('membershipStage')?.setFilterValue(v === ALL ? undefined : v)
           }
-          options={Object.entries(STAGE_LABELS).map(([value, label]) => ({ value, label }))}
+          options={[
+            { value: NOT_VISITOR, label: 'All stages except visitors' },
+            ...Object.entries(STAGE_LABELS).map(([value, label]) => ({ value, label })),
+          ]}
         />
 
         <FilterSelect
