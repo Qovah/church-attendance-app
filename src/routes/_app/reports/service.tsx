@@ -133,7 +133,18 @@ function Summary({ serviceId }: { serviceId: string }) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="New registrations" value={String(data.newRegistrations)} />
         <Stat label="Present" value={String(data.present)} />
-        <Stat label="Absent" value={data.absent === null ? 'Not closed' : String(data.absent)} />
+        {/*
+         * NOT "Absent". This counts the roll that was not ticked at THIS
+         * service, which is a measure of how complete this roll is — not a
+         * list of people who missed church. Somebody at first service only is
+         * in this number for second service, and calling him absent is how a
+         * faithful member ends up being asked where he was. The absentee list
+         * below is the one that answers that, and it covers the whole day.
+         */}
+        <Stat
+          label="Not marked at this service"
+          value={data.absent === null ? 'Not closed' : String(data.absent)}
+        />
         <Stat label="On the roll" value={String(data.eligible)} />
         <Stat label="Attendance rate" value={percent(data.attendanceRate)} />
       </div>
@@ -297,7 +308,11 @@ function Absentees({ serviceId }: { serviceId: string }) {
             <span className="ml-2 text-base text-muted-foreground">({data.absentees.length})</span>
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Grouped by cell, so follow-up can be handed to whoever leads it.
+            {data.combinesServices
+              ? `Nobody marked present at any service on ${formatServiceDate(data.date)} — ${data.countedServices
+                  .map((service) => service.typeName)
+                  .join(' or ')}. Someone who came to only one of them is not here.`
+              : 'Grouped by cell, so follow-up can be handed to whoever leads it.'}
           </p>
         </div>
         <Button

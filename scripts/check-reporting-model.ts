@@ -6,7 +6,20 @@ import {
   returnOutcome,
   selectReportExport,
 } from '../src/lib/reporting'
-const filters = defaultReportFilters(new Date('2026-03-10T12:00:00Z'))
+const productDefaults = defaultReportFilters(new Date('2026-03-10T12:00:00Z'))
+/*
+ * Reports open with visitors excluded, which is a product decision about what
+ * a report should say rather than a fact about the model.
+ */
+assert.equal(productDefaults.stage, 'not_visitor', 'Reports default to excluding visitors')
+/*
+ * Everything below tests the model's mechanics, so it pins the stage filter
+ * explicitly instead of inheriting that default. Without this the fixtures
+ * silently lose their visitor and the expected counts move whenever somebody
+ * changes what a report opens with — a test that fails for a reason unrelated
+ * to what it is checking.
+ */
+const filters = { ...productDefaults, stage: null }
 assert.deepEqual(comparisonRange(filters), { from: '2026-02-19', to: '2026-02-28' })
 assert.equal(comparisonRange({ ...filters, compare: false }), null)
 assert.deepEqual(

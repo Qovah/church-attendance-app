@@ -19,15 +19,20 @@
  * second implementation would eventually disagree with the screen a pastor
  * reads, and the disagreement would be invisible.
  */
-import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '@/db'
 import { attendance, groups, members, serviceTypes, services } from '@/db/schema'
 import { type PermissionSet, can } from '@/lib/permission-catalog'
 import { notMerged } from '@/lib/server/roster-filters'
 import { readSetting } from '@/lib/server/settings'
 
-/** Services that may contribute absences: closed, and of a counting type. */
-const closedServices = isNotNull(services.rollClosedAt)
+/*
+ * Closedness is no longer a WHERE clause here. The one query below fetches
+ * counting gatherings whether their roll is closed or not, and partitions
+ * them in TypeScript, so that "which dates are finished" and "who attended"
+ * can never come from two different snapshots of a database being written to
+ * on a Sunday morning.
+ */
 
 export type WatchlistRow = {
   id: string
@@ -75,17 +80,65 @@ export async function watchlistData(
      * as non-counting so that someone who simply never attends prayer
      * meetings is not mistaken for someone who has stopped coming.
      */
-    const counting = await db
+    /*
+     * Closed AND open gatherings in ONE query, then partitioned here.
+     *
+     * Two queries would be two snapshots of a database that is being written
+     * to on a Sunday morning: a roll closing between them would be absent
+     * from the "still open" list and absent from the closed list too, so its
+     * date would silently count as a complete occasion that nobody attended.
+     * One read, one truth.
+     *
+     * The window holds both kinds of row, so it is wide enough that open
+     * rolls cannot crowd out the 40 closed occasions the streak is measured
+     * over. A church carrying a backlog of unclosed gatherings would
+     * otherwise get a quietly shorter history, and shorter streaks with it.
+     */
+    const recent = await db
       .select({
         id: services.id,
         date: services.serviceDate,
         typeName: serviceTypes.name,
+        closedAt: services.rollClosedAt,
       })
       .from(services)
       .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-      .where(and(closedServices, eq(serviceTypes.countsTowardAbsenceStreak, true)))
-      .orderBy(desc(services.serviceDate))
-      .limit(40)
+      .where(eq(serviceTypes.countsTowardAbsenceStreak, true))
+      /*
+       * The same ordering the member profile uses: date, then the gathering's
+       * place within that date. Two same-date services would otherwise tie,
+       * and the two screens could walk them in opposite orders and disagree
+       * about the same Sunday.
+       */
+      .orderBy(desc(services.serviceDate), desc(serviceTypes.sortOrder))
+      .limit(300)
+    /*
+     * A date whose roll is not finished is not an occasion yet.
+     *
+     * With first service closed and second still being marked, somebody who
+     * came to second service reads as absent for the whole date — and the
+     * watchlist would flag them for follow-up on a morning they attended.
+     * The same rule the absentee list and the member profile use: an
+     * unmarked roll is "not recorded yet", never "absent".
+     *
+     * This only applies when same-date gatherings count TOGETHER. With
+     * `anySundayServiceCounts` off each gathering is its own occasion, so an
+     * open second service says nothing about the first: suppressing the
+     * closed one would discard a finished roll because an unrelated one is
+     * still being marked.
+     */
+    const incomplete = anySundayCounts
+      ? new Set(recent.filter((s) => s.closedAt === null).map((s) => s.date))
+      : new Set<string>()
+    /*
+     * Incomplete dates are dropped BEFORE the window is taken, or a half-
+     * marked Sunday would eat slots and silently shorten the history the
+     * streak is measured over — fewer occasions considered, shorter streaks,
+     * people quietly falling off the follow-up list.
+     */
+    const counting = recent
+      .filter((s) => s.closedAt !== null && !incomplete.has(s.date))
+      .slice(0, 40)
 
     if (counting.length === 0) {
       return {

@@ -19,7 +19,7 @@
  */
 import 'dotenv/config'
 import fs from 'node:fs'
-import { and, eq, inArray, isNotNull, like, notInArray } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, like, notInArray } from 'drizzle-orm'
 import { fromCrossJSON, toJSON } from 'seroval'
 import { db, pool } from '../src/db'
 import { assignRoleBySlug } from './harness-roles'
@@ -27,6 +27,8 @@ import {
   attendance,
   auditLog,
   members,
+  serviceReportingCaptures,
+  serviceRosterSnapshots,
   serviceTypes,
   services,
   user as userTable,
@@ -39,6 +41,8 @@ const BASE = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000'
 const ADMIN_PHONE = '+233240000086'
 const TYPE_SUNDAY = 'zzrep-Sunday'
 const TYPE_MIDWEEK = 'zzrep-Midweek'
+/** The church runs two Sunday services, which are two TYPES on one date. */
+const TYPE_SECOND = 'zzrep-SecondService'
 const NAME_PREFIX = 'ZZReport'
 
 /* Four consecutive Sundays, oldest first. */
@@ -224,13 +228,15 @@ async function cleanup() {
     .select({ id: services.id })
     .from(services)
     .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-    .where(inArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK]))
+    .where(inArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK, TYPE_SECOND]))
   for (const s of made) {
     await db.delete(attendance).where(eq(attendance.serviceId, s.id))
     await db.delete(auditLog).where(eq(auditLog.entityId, s.id))
     await db.delete(services).where(eq(services.id, s.id))
   }
-  await db.delete(serviceTypes).where(inArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK]))
+  await db
+    .delete(serviceTypes)
+    .where(inArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK, TYPE_SECOND]))
 
   const testMembers = await db
     .select({ id: members.id })
@@ -276,7 +282,22 @@ async function main() {
       sortOrder: 91,
     })
     .returning({ id: serviceTypes.id })
-  if (!sundayType || !midweekType) throw new Error('Could not create service types.')
+  /*
+   * Second service is its own TYPE, not a second instance of the first:
+   * `services_type_date_unique` allows one service per type per date, and the
+   * church's two Sunday gatherings really are two named types (Morning Glory,
+   * Hope Secrets). It counts toward absence exactly as the first does.
+   */
+  const [secondType] = await db
+    .insert(serviceTypes)
+    .values({
+      name: TYPE_SECOND,
+      dayOfWeek: 0,
+      countsTowardAbsenceStreak: true,
+      sortOrder: 92,
+    })
+    .returning({ id: serviceTypes.id })
+  if (!sundayType || !midweekType || !secondType) throw new Error('Could not create service types.')
 
   const mk = async (date: string, typeId: string, closed: boolean) => {
     const [row] = await db
@@ -292,6 +313,12 @@ async function main() {
   }
 
   const s1 = await mk(D1, sundayType.id, true)
+  /*
+   * A SECOND Sunday service on D1, which is the shape the church actually
+   * runs: first service, then second service. Deliberately on an existing
+   * date so the watchlist still sees four occasions — both collapse into one.
+   */
+  const s1b = await mk(D1, secondType.id, true)
   const s2 = await mk(D2, sundayType.id, true)
   const s3 = await mk(D3, sundayType.id, true)
   const s4 = await mk(D4, sundayType.id, true)
@@ -299,6 +326,13 @@ async function main() {
   await mk(D4, midweekType.id, true)
   /* An OPEN service after everything, which must contribute no absences. */
   const sOpen = await mk('2019-03-31', sundayType.id, false)
+  /*
+   * D2 now runs two counting services and only the first is closed — the
+   * Sunday morning where somebody is still marking second service. The date
+   * is not readable yet, so it is neither an occasion nor a miss for anyone
+   * until that roll is closed.
+   */
+  await mk(D2, secondType.id, false)
 
   const addMember = async (name: string, joinedAt: string, birthMonth: number) => {
     const [row] = await db
@@ -323,6 +357,11 @@ async function main() {
    * GhostNewbie  — joined after D3, never attended             → streak 1 only
    *                (D4), not 4. This is the eligibility guard.
    */
+  /*
+   * FirstOnly comes to first service and goes home, every week. The whole
+   * point of day-level absence: he must never appear on the follow-up list
+   * for second service, because he was in church that morning.
+   */
   const faithful = await addMember('Faithful', '2019-01-01', 3)
   const quiet = await addMember('Quiet', '2019-01-01', 3)
   const newcomer = await addMember('Newcomer', '2019-03-20', 7)
@@ -332,8 +371,21 @@ async function main() {
     await db.insert(attendance).values({ serviceId, memberId, method: 'group_leader' })
   }
 
+  const firstOnly = await addMember('FirstOnly', '2019-01-01', 3)
+  /*
+   * A duplicate record that attended, then was merged into the survivor. The
+   * attendance row stays on the tombstone — a merge is soft (merge.ts).
+   */
+  const survivor = await addMember('Survivor', '2019-01-01', 3)
+  const duplicate = await addMember('Duplicate', '2019-01-01', 3)
+
   for (const s of [s1, s2, s3, s4]) await mark(s, faithful)
   await mark(s1, quiet)
+  /* Present at first service on D1, and at nothing else, ever. */
+  await mark(s1, firstOnly)
+  /* The duplicate attended the UNCAPTURED second service, then was merged. */
+  await mark(s1b, duplicate)
+  await db.update(members).set({ mergedIntoId: survivor }).where(eq(members.id, duplicate))
   await mark(s4, newcomer)
   /* Nobody marked for sOpen, and GhostNewbie is never marked anywhere. */
 
@@ -355,9 +407,33 @@ async function main() {
     .where(
       and(
         isNotNull(services.rollClosedAt),
-        notInArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK]),
+        notInArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK, TYPE_SECOND]),
       ),
     )
+  /*
+   * Real dates that are half-marked are not occasions, so they must not be
+   * counted in the baseline either.
+   *
+   * This database is the developer's own, and somebody may well have a Sunday
+   * open right now. Its closed sibling would otherwise inflate every
+   * expectation below by one and fail the suite for a reason that has nothing
+   * to do with the code under test.
+   */
+  const foreignIncomplete = new Set(
+    (
+      await db
+        .select({ date: services.serviceDate })
+        .from(services)
+        .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+        .where(
+          and(
+            isNull(services.rollClosedAt),
+            eq(serviceTypes.countsTowardAbsenceStreak, true),
+            notInArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK, TYPE_SECOND]),
+          ),
+        )
+    ).map((row) => row.date),
+  )
 
   /*
    * THREE different baselines, because the reports count three different
@@ -371,8 +447,9 @@ async function main() {
    * They coincide whenever the church has closed exactly one service, which
    * is why a second closed service is what exposed the difference.
    */
-  const extra = new Set(foreign.filter((f) => f.counts).map((f) => f.date)).size
-  const extraCountingServices = foreign.filter((f) => f.counts).length
+  const foreignCounting = foreign.filter((f) => f.counts && !foreignIncomplete.has(f.date))
+  const extra = new Set(foreignCounting.map((f) => f.date)).size
+  const extraCountingServices = foreignCounting.length
   const extraClosedServices = foreign.length
   console.info(
     `  (baseline in this live database: ${extra} counting occasion(s), ${extraCountingServices} counting service(s), ${extraClosedServices} closed service(s) — folded into the expectations below)\n`,
@@ -386,8 +463,8 @@ async function main() {
   check('the service summary loads', sum1.ok, sum1.ok ? '' : sum1.error)
   if (sum1.ok) {
     check(
-      'present counts the two who were marked at D1',
-      decode<{ present: number }>(sum1.value).present === 2,
+      'present counts the three who were marked at first service on D1',
+      decode<{ present: number }>(sum1.value).present === 3,
       `got ${decode<{ present: number }>(sum1.value).present}`,
     )
     check(
@@ -420,15 +497,133 @@ async function main() {
     absOpen.ok ? '' : absOpen.error,
   )
 
-  const abs2 = await callGet('reports', 'fetchAbsentees', { serviceId: s2 })
-  check('the absentee list loads for a closed roll', abs2.ok, abs2.ok ? '' : abs2.error)
-  if (abs2.ok) {
-    check('Quiet is absent from D2', abs2.value.includes(`${NAME_PREFIX} Quiet`))
-    check('Faithful is NOT absent from D2', !abs2.value.includes(`${NAME_PREFIX} Faithful`))
+  /*
+   * D3, because D2 deliberately has a second service still open. Quiet missed
+   * D3, Faithful was there, and Newcomer had not joined yet.
+   */
+  const abs3 = await callGet('reports', 'fetchAbsentees', { serviceId: s3 })
+  check('the absentee list loads for a closed roll', abs3.ok, abs3.ok ? '' : abs3.error)
+  if (abs3.ok) {
+    check('Quiet is absent from D3', abs3.value.includes(`${NAME_PREFIX} Quiet`))
+    check('Faithful is NOT absent from D3', !abs3.value.includes(`${NAME_PREFIX} Faithful`))
     check(
-      'Newcomer is NOT absent from D2 (joined after it)',
-      !abs2.value.includes(`${NAME_PREFIX} Newcomer`),
+      'Newcomer is NOT absent from D3 (joined after it)',
+      !abs3.value.includes(`${NAME_PREFIX} Newcomer`),
       'the eligibility guard failed on the absentee list',
+    )
+  }
+
+  /*
+   * A day whose second service is still being marked has no absentee list at
+   * all — not a partial one drawn from the service that happens to be closed.
+   */
+  const absHalf = await callGet('reports', 'fetchAbsentees', { serviceId: s2 })
+  check('a half-marked day refuses to produce an absentee list', !absHalf.ok)
+  check(
+    'and names the service still to be closed',
+    !absHalf.ok && absHalf.error.includes(TYPE_SECOND),
+    absHalf.ok ? '' : absHalf.error,
+  )
+
+  /*
+   * Absence belongs to the DAY, not to one service.
+   *
+   * D1 runs two Sunday services. Somebody marked at the first one is in
+   * church that morning, so he must not appear on the absentee list for the
+   * second — the list that produces follow-up messages. This is the check
+   * that stops a faithful member being asked where he was.
+   */
+  type Absentees = {
+    absentees: { id: string; displayName: string }[]
+    combinesServices: boolean
+    countedServices: { typeName: string }[]
+    date: string
+  }
+  const absSecond = await callGet('reports', 'fetchAbsentees', { serviceId: s1b })
+  check(
+    'the absentee list loads for the second service',
+    absSecond.ok,
+    absSecond.ok ? '' : absSecond.error,
+  )
+  if (absSecond.ok) {
+    const payload = decode<Absentees>(absSecond.value)
+    const named = (name: string) =>
+      payload.absentees.some((row) => row.displayName === `${NAME_PREFIX} ${name}`)
+    check(
+      'somebody who came to FIRST service only is NOT absent from second service',
+      !named('FirstOnly'),
+      'a member who was in church that morning was put on the follow-up list',
+    )
+    check('Faithful is not absent either', !named('Faithful'))
+    check('nor is Quiet, who was also at first service', !named('Quiet'))
+    /*
+     * Nobody who joined after D1 may appear: the eligibility guard has to
+     * survive the day-level union, not just the single-service path.
+     */
+    check(
+      'and nobody who joined after that date is on the list',
+      !named('Newcomer') && !named('GhostNewbie'),
+      'a later joiner was charged for a service predating them',
+    )
+    check('the list says it covers the whole day', payload.combinesServices)
+    check(
+      'and names both Sunday services it counted',
+      payload.countedServices.length === 2,
+      `counted ${payload.countedServices.length}`,
+    )
+    check('and reports the date it covers', payload.date === D1, `got ${payload.date}`)
+  }
+  /*
+   * A MIXED day: one gathering with a reporting capture, one without.
+   *
+   * The capture stores presence against the surviving member id, while a raw
+   * attendance row still carries the tombstoned duplicate's. Combining them
+   * without following the merge would leave the survivor looking absent from
+   * a day they attended — a merged duplicate turning a present member into a
+   * follow-up call.
+   */
+  await db.insert(serviceReportingCaptures).values({ serviceId: s1, historyComplete: true })
+  await db.insert(serviceRosterSnapshots).values({
+    serviceId: s1,
+    memberId: survivor,
+    eligible: true,
+    present: false,
+    membershipStage: 'member',
+    status: 'active',
+    historyKnown: true,
+  })
+  const absMixed = await callGet('reports', 'fetchAbsentees', { serviceId: s1 })
+  check(
+    'the absentee list loads for a mixed captured/legacy day',
+    absMixed.ok,
+    absMixed.ok ? '' : absMixed.error,
+  )
+  if (absMixed.ok) {
+    check(
+      'a merge is followed before captured and legacy presence are combined',
+      !decode<Absentees>(absMixed.value).absentees.some((row) => row.id === survivor),
+      'the surviving member was reported absent from a day their duplicate attended',
+    )
+  }
+
+  /*
+   * D4 has a Sunday service and a midweek one on the same date. Midweek does
+   * not count toward absence, exactly as the watchlist excludes it, so the
+   * day group is the Sunday alone.
+   */
+  const absD4 = await callGet('reports', 'fetchAbsentees', { serviceId: s4 })
+  /*
+   * Asserted, not assumed. Guarding the assertion behind `if (absD4.ok)`
+   * meant a refusal turned the check into a silent skip — the failure mode
+   * this suite exists to catch.
+   */
+  check('the absentee list loads for D4', absD4.ok, absD4.ok ? '' : absD4.error)
+  if (absD4.ok) {
+    const payload = decode<Absentees>(absD4.value)
+    check(
+      'a non-counting midweek service on the same date is excluded',
+      payload.countedServices.length === 1 && !payload.combinesServices,
+      `counted ${payload.countedServices.length} services`,
     )
   }
 
@@ -447,8 +642,9 @@ async function main() {
         .join(', ')})`,
     )
     check(
-      `the four test occasions plus ${extra} real one(s) were considered`,
-      w.occasionsConsidered === 4 + extra,
+      /* D2 is half-marked, so it is not an occasion yet: D1, D3, D4. */
+      `the three readable test occasions plus ${extra} real one(s) were considered`,
+      w.occasionsConsidered === 3 + extra,
       `got ${w.occasionsConsidered}`,
     )
     /* Faithful attended every test occasion, so their only misses are real ones. */
@@ -458,8 +654,12 @@ async function main() {
       `got ${found('Faithful')?.missedCount}`,
     )
     check(
-      'Quiet missed D2, D3 and D4',
-      found('Quiet')?.missedCount === 3 + extra,
+      /*
+       * D3 and D4 only. D2 is skipped while its second service is open —
+       * nobody is charged a miss for a morning still being marked.
+       */
+      'Quiet missed D3 and D4, and is not charged for the half-marked D2',
+      found('Quiet')?.missedCount === 2 + extra,
       `got ${found('Quiet')?.missedCount}`,
     )
     check(
@@ -520,9 +720,13 @@ async function main() {
       `got ${decode<{ attendedCount: number }>(hist.value).attendedCount}`,
     )
     check(
-      `and the current missed streak is ${3} test misses plus the real ones`,
-      decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed ===
-        3 + extraCountingServices,
+      /*
+       * OCCASIONS, not services: the streak collapses two services on one
+       * date into one miss, like the watchlist. Quiet was at first service on
+       * D1, so D1 is not a miss however many services it held.
+       */
+      `and the current missed streak is ${2} readable test occasions plus the real ones`,
+      decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed === 2 + extra,
       `got ${decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed}`,
     )
   }
@@ -614,7 +818,7 @@ async function main() {
     writeSample('watchlist', bytes)
   }
 
-  const aPdf = await callPost('reports', 'downloadAbsenteesPdf', { serviceId: s2 })
+  const aPdf = await callPost('reports', 'downloadAbsenteesPdf', { serviceId: s3 })
   check('the absentee PDF builds', aPdf.ok, aPdf.ok ? '' : aPdf.error)
   if (aPdf.ok) {
     const out = decode<Pdf>(aPdf.value)
@@ -639,7 +843,7 @@ async function main() {
   const leftTypes = await db
     .select({ id: serviceTypes.id })
     .from(serviceTypes)
-    .where(inArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK]))
+    .where(inArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK, TYPE_SECOND]))
   check(
     'the harness cleaned up after itself',
     leftMembers.length === 0 && leftTypes.length === 0,

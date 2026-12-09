@@ -43,6 +43,7 @@ import { capturedServiceRoster } from './service-report-data'
 import { memberRegistrations } from '@/db/schema'
 import { recordAudit } from '@/lib/server/audit'
 import { requirePermission } from '@/lib/server/middleware'
+import { readSetting } from '@/lib/server/settings'
 import { notMerged, byName } from './roster-filters'
 
 /**
@@ -276,11 +277,42 @@ export type AbsenteeRow = {
  * Refuses on an open roll rather than returning the whole roster: an open roll
  * means "not marked yet", and handing someone a 900-name follow-up list would
  * be actively harmful.
+ *
+ * ## Absence belongs to the DAY, not to one service
+ *
+ * This list used to be per service, and that made it actively misleading. A
+ * man who comes to first service every week and goes home is not an absentee
+ * from second service — he was in church that morning. Calling him one puts
+ * him on a follow-up list and eventually gets him a message asking where he
+ * was, which is worse than sending nothing: it tells a faithful member that
+ * nobody noticed he was there.
+ *
+ * The watchlist already took this view — `absence.anySundayServiceCounts`
+ * collapses both Sunday services into one occasion precisely "so switching
+ * services never flags anyone". The two features now agree, which is the
+ * point: one rule, so the follow-up list and the streak cannot disagree about
+ * who went missing.
+ *
+ * So: present stays a property of a service (you need it for the door
+ * headcount and to see which service is growing), and absent is a property of
+ * the day. Someone is absent only if they were marked at NO qualifying
+ * gathering that date.
+ *
+ * Gatherings that do not count toward the absence streak — midweek, prayer
+ * meeting — are excluded for the same reason the watchlist excludes them:
+ * somebody who simply never attends prayer meeting has not gone missing. If
+ * the service being asked about is itself one of those, it is treated alone,
+ * because there is no "day" of such gatherings to speak of.
  */
 export type AbsenteePayload = {
   serviceLabel: string
   absentees: AbsenteeRow[]
   canSeeContacts: boolean
+  /** The date this covers, and every gathering counted toward it. */
+  date: string
+  countedServices: { id: string; typeName: string }[]
+  /** True when the day holds more than one counting gathering. */
+  combinesServices: boolean
 }
 
 /*
@@ -292,79 +324,250 @@ async function absenteeData(
   permissions: PermissionSet,
   data: { serviceId: string },
 ): Promise<AbsenteePayload> {
-  {
-    const [service] = await db
-      .select({
-        date: services.serviceDate,
-        typeName: serviceTypes.name,
-        closedAt: services.rollClosedAt,
-      })
-      .from(services)
-      .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-      .where(eq(services.id, data.serviceId))
-      .limit(1)
+  const [service] = await db
+    .select({
+      date: services.serviceDate,
+      typeName: serviceTypes.name,
+      closedAt: services.rollClosedAt,
+      counts: serviceTypes.countsTowardAbsenceStreak,
+    })
+    .from(services)
+    .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+    .where(eq(services.id, data.serviceId))
+    .limit(1)
 
-    if (!service) throw new Error('That service no longer exists.')
-    if (!service.closedAt) {
-      throw new Error(
-        'This attendance has not been closed yet, so nobody counts as absent. Close it first.',
-      )
-    }
+  if (!service) throw new Error('That service no longer exists.')
 
-    const canSeeContacts = can(permissions, 'members.read.phone')
-    const captured = await capturedServiceRoster(data.serviceId)
-    if (captured)
-      return {
-        serviceLabel: `${service.typeName} · ${service.date}`,
-        canSeeContacts,
-        absentees: captured.rows
-          .filter((r) => r.eligible && !r.present)
-          .map((r) => ({
-            id: r.memberId,
-            displayName: r.displayName,
-            cellName: r.cellName,
+  /*
+   * Every counting gathering on the same date, not just the one asked for.
+   * A non-counting gathering (midweek, prayer) has no "day" to belong to and
+   * is answered on its own, so asking about it still gives a usable list.
+   */
+  /*
+   * One policy, read from one setting.
+   *
+   * `absence.anySundayServiceCounts` is what the watchlist already consults
+   * to decide whether both Sunday services are one occasion. If an
+   * administrator turns it off — because the two services are genuinely
+   * different congregations rather than the same people choosing a time —
+   * then the absentee list must not keep collapsing them, or the follow-up
+   * list and the streak would disagree about the same Sunday. That
+   * disagreement is the whole reason this change exists.
+   */
+  const collapseByDate = await readSetting<boolean>('absence.anySundayServiceCounts', true)
+  const sameDay =
+    service.counts && collapseByDate
+      ? await db
+          .select({
+            id: services.id,
+            typeName: serviceTypes.name,
+            closedAt: services.rollClosedAt,
+          })
+          .from(services)
+          .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+          .where(
+            and(
+              eq(services.serviceDate, service.date),
+              eq(serviceTypes.countsTowardAbsenceStreak, true),
+            ),
+          )
+          .orderBy(asc(serviceTypes.sortOrder))
+      : [{ id: data.serviceId, typeName: service.typeName, closedAt: service.closedAt }]
+
+  /*
+   * One open roll on the day means the day is not marked yet. Naming it is
+   * the difference between a dead end and a next step.
+   */
+  const open = sameDay.filter((s) => !s.closedAt)
+  if (open.length > 0)
+    throw new Error(
+      sameDay.length === 1
+        ? 'This attendance has not been closed yet, so nobody counts as absent. Close it first.'
+        : `Absence is counted for the whole day, and ${open
+            .map((s) => s.typeName)
+            .join(' and ')} ${open.length === 1 ? 'is' : 'are'} not closed yet. Close ${
+            open.length === 1 ? 'it' : 'them'
+          } first.`,
+    )
+
+  const canSeeContacts = can(permissions, 'members.read.phone')
+  const serviceIds = sameDay.map((s) => s.id)
+  const shared = {
+    date: service.date,
+    countedServices: sameDay.map((s) => ({ id: s.id, typeName: s.typeName })),
+    combinesServices: sameDay.length > 1,
+    serviceLabel:
+      sameDay.length > 1
+        ? `${sameDay.map((s) => s.typeName).join(' and ')} · ${service.date}`
+        : `${service.typeName} · ${service.date}`,
+    canSeeContacts,
+  }
+
+  /*
+   * Eligibility is frozen where a capture exists, and presence is the UNION
+   * across the day: somebody eligible at either service and present at either
+   * is not absent.
+   *
+   * A day can be MIXED — one gathering closed before reporting capture
+   * existed and its same-date neighbour after. Falling back to the legacy
+   * query for the whole day in that case would throw away the capture we do
+   * have and reconstruct that service's roll from today's profiles, which is
+   * exactly the "never manufacture an absent list from current profiles" rule
+   * this file is built around. So captures are used wherever they exist, and
+   * the legacy reconstruction covers only the gatherings that have none.
+   */
+  const captures = await Promise.all(serviceIds.map((id) => capturedServiceRoster(id)))
+  const captured = captures.filter((capture) => capture !== null)
+  if (captured.length > 0) {
+    const present = new Set<string>()
+    const eligible = new Map<string, AbsenteeRow>()
+    for (const capture of captured)
+      for (const row of capture.rows) {
+        if (row.present) present.add(row.memberId)
+        if (row.eligible && !eligible.has(row.memberId))
+          eligible.set(row.memberId, {
+            id: row.memberId,
+            displayName: row.displayName,
+            cellName: row.cellName,
             leaderName: null,
-            phoneE164: canSeeContacts ? r.phoneE164 : null,
-            membershipStage: r.membershipStage,
-          }))
-          .sort((a, b) => a.displayName.localeCompare(b.displayName)),
+            phoneE164: canSeeContacts ? row.phoneE164 : null,
+            membershipStage: row.membershipStage,
+          })
       }
-
-    const rows = await db
-      .select({
-        id: members.id,
-        displayName: members.displayName,
-        cellName: groups.name,
-        leaderName: sql<string | null>`leader.display_name`,
-        phoneE164: members.phoneE164,
-        membershipStage: members.membershipStage,
-      })
-      .from(members)
-      .leftJoin(groups, eq(groups.id, members.primaryCellId))
-      .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
-      .where(
-        and(
-          notMerged,
-          eq(members.status, 'active'),
-          eligibleOn(sql`${service.date}::date`),
-          sql`not exists (
-              select 1 from ${attendance}
-              where ${attendance.memberId} = ${members.id}
-                and ${attendance.serviceId} = ${data.serviceId}
-            )`,
-        ),
+    if (captured.length < serviceIds.length) {
+      /*
+       * The uncaptured gatherings on this day, reconstructed the legacy way:
+       * who is on the roll today and was on it then, plus whoever is marked
+       * present at them. Presence always wins over a reconstructed roll —
+       * being marked present is a fact, eligibility here is an inference.
+       */
+      const [legacyRoll, markedPresent] = await Promise.all([
+        db
+          .select({
+            id: members.id,
+            displayName: members.displayName,
+            cellName: groups.name,
+            leaderName: sql<string | null>`leader.display_name`,
+            phoneE164: members.phoneE164,
+            membershipStage: members.membershipStage,
+          })
+          .from(members)
+          .leftJoin(groups, eq(groups.id, members.primaryCellId))
+          .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
+          .where(
+            and(notMerged, eq(members.status, 'active'), eligibleOn(sql`${service.date}::date`)),
+          ),
+        db
+          .select({ memberId: attendance.memberId, mergedIntoId: members.mergedIntoId })
+          .from(attendance)
+          .innerJoin(members, eq(members.id, attendance.memberId))
+          .where(inArray(attendance.serviceId, serviceIds)),
+      ])
+      /*
+       * Follow merges before combining with the captures.
+       *
+       * A capture stores presence against the SURVIVING member id
+       * (capturedServiceRoster canonicalises), while a raw attendance row
+       * still carries the tombstoned one. Adding the tombstone id to the same
+       * set would leave the survivor looking absent from a day they attended
+       * — a merged duplicate turning a present member into a follow-up call.
+       *
+       * The chain is walked rather than followed one hop, because a record
+       * merged twice points at a record that was itself merged. The seen-set
+       * stops a cycle that should not exist but must not hang if it does.
+       */
+      const mergedInto = new Map(
+        (
+          await db
+            .select({ id: members.id, mergedIntoId: members.mergedIntoId })
+            .from(members)
+            .where(isNotNull(members.mergedIntoId))
+        ).map((row) => [row.id, row.mergedIntoId]),
       )
-      .orderBy(asc(groups.name), asc(byName))
-
-    return {
-      serviceLabel: `${service.typeName} · ${service.date}`,
-      absentees: rows.map((r) => ({
-        ...r,
-        /* Redacted server-side, as everywhere else. */
-        phoneE164: canSeeContacts ? r.phoneE164 : null,
-      })),
-      canSeeContacts,
+      const canonical = (id: string) => {
+        const seen = new Set<string>()
+        let current = id
+        while (mergedInto.get(current) && !seen.has(current)) {
+          seen.add(current)
+          current = mergedInto.get(current) ?? current
+        }
+        return current
+      }
+      for (const row of markedPresent) present.add(canonical(row.memberId))
+      for (const row of legacyRoll)
+        if (!eligible.has(row.id))
+          eligible.set(row.id, {
+            ...row,
+            leaderName: row.leaderName,
+            phoneE164: canSeeContacts ? row.phoneE164 : null,
+          })
     }
+    return {
+      ...shared,
+      absentees: [...eligible.values()]
+        .filter((row) => !present.has(row.id))
+        .sort((a, b) =>
+          a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }),
+        ),
+    }
+  }
+
+  const rows = await db
+    .select({
+      id: members.id,
+      displayName: members.displayName,
+      cellName: groups.name,
+      leaderName: sql<string | null>`leader.display_name`,
+      phoneE164: members.phoneE164,
+      membershipStage: members.membershipStage,
+    })
+    .from(members)
+    .leftJoin(groups, eq(groups.id, members.primaryCellId))
+    .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
+    .where(
+      and(
+        notMerged,
+        eq(members.status, 'active'),
+        eligibleOn(sql`${service.date}::date`),
+        /*
+         * Absent from the whole day: no attendance row at ANY of the day's
+         * counting gatherings, AND none belonging to a record since merged
+         * into this one.
+         *
+         * The merge arm is not decoration. A merge is soft, so the duplicate
+         * keeps its attendance rows; without following them, a person whose
+         * duplicate was marked present appears on the follow-up list for a
+         * day they attended. The recursion walks the chain, because a record
+         * merged twice points at one that was itself merged.
+         *
+         * `sql.join` rather than interpolating the array, which would bind it
+         * as one value and silently match nothing.
+         */
+        sql`not exists (
+              with recursive merged_in(id) as (
+                select ${members.id}
+                union
+                select m.id from ${members} m
+                  join merged_in on m.merged_into_id = merged_in.id
+              )
+              select 1 from ${attendance}
+              where ${attendance.memberId} in (select id from merged_in)
+                and ${attendance.serviceId} in (${sql.join(
+                  serviceIds.map((id) => sql`${id}::uuid`),
+                  sql`, `,
+                )})
+            )`,
+      ),
+    )
+    .orderBy(asc(groups.name), asc(byName))
+
+  return {
+    ...shared,
+    absentees: rows.map((r) => ({
+      ...r,
+      /* Redacted server-side, as everywhere else. */
+      phoneE164: canSeeContacts ? r.phoneE164 : null,
+    })),
   }
 }
 
@@ -496,6 +699,9 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
           typeName: serviceTypes.name,
           counts: serviceTypes.countsTowardAbsenceStreak,
           presentId: attendance.id,
+          closedAt: services.rollClosedAt,
+          /* Orders the gatherings WITHIN a date: first service, then second. */
+          sortOrder: serviceTypes.sortOrder,
         })
         .from(services)
         .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
@@ -503,11 +709,49 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
           attendance,
           and(eq(attendance.serviceId, services.id), eq(attendance.memberId, data.memberId)),
         )
-        .where(and(closedServices, gte(services.serviceDate, onRollFrom)))
-        .orderBy(desc(services.serviceDate))
-        .limit(60)
+        /*
+         * Open rolls come back too, and are partitioned below rather than
+         * fetched separately: a second query is a second snapshot, and a roll
+         * closing between the two would be missing from both the open list
+         * and the closed one, so its date would quietly count as a complete
+         * occasion nobody attended.
+         */
+        .where(gte(services.serviceDate, onRollFrom))
+        /*
+         * Date, then the gathering's place within that date. Without the
+         * second key two same-date services tie, and Postgres may return them
+         * in either order — which decides, arbitrarily, where a streak stops
+         * when gatherings are counted separately.
+         */
+        .orderBy(desc(services.serviceDate), desc(serviceTypes.sortOrder))
+        /*
+         * Wide enough that open rolls cannot shorten the closed history.
+         * Both kinds of row share this budget, so a church carrying a backlog
+         * of unclosed gatherings would otherwise return fewer than the 60
+         * closed entries the profile shows — and compute its attendance rate
+         * from the shorter list. A few hundred rows of (id, date, flag) is
+         * cheap; a silently shorter history is not.
+         */
+        .limit(300)
 
-      const entries = rows.map((r) => ({
+      /*
+       * A date is only readable once every qualifying gathering on it is
+       * closed. With first service closed and second still being marked,
+       * somebody who came to second service looks absent for the whole day —
+       * and would be charged a miss for a morning the roll has not finished
+       * recording. An unmarked roll is "not recorded yet", never "absent", so
+       * an incomplete date is skipped: it neither counts as a miss nor ends
+       * the streak behind it.
+       */
+      const collapseByDate = await readSetting<boolean>('absence.anySundayServiceCounts', true)
+      const incomplete = new Set(
+        collapseByDate
+          ? rows.filter((r) => r.closedAt === null && r.counts).map((r) => r.date)
+          : [],
+      )
+      const closed = rows.filter((r) => r.closedAt !== null)
+      /* The displayed history: closed gatherings, newest first. */
+      const entries = closed.slice(0, 60).map((r) => ({
         serviceId: r.serviceId,
         date: r.date,
         typeName: r.typeName,
@@ -516,10 +760,53 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
       }))
 
       const attendedCount = entries.filter((e) => e.present).length
+      /*
+       * The streak is counted in DAYS, not services — the same rule the
+       * watchlist and the absentee list use.
+       *
+       * Counting services would charge somebody who comes to first service
+       * and goes home with a miss for second service, every single week: his
+       * profile would read "missed 4 in a row" for a month in which he was in
+       * church every Sunday. Two services on one date are one occasion, and a
+       * person who was at either of them was in church.
+       *
+       * It is built from every closed gathering fetched, NOT from the 60 the
+       * screen shows. The display window is a display decision; measuring the
+       * streak through it would cut a long absence short the moment somebody
+       * had enough recent services to fill the list.
+       *
+       * ...unless `absence.anySundayServiceCounts` is off, in which case each
+       * gathering is its own occasion and the profile must say so too. The
+       * key below is the service rather than the date, so the profile, the
+       * watchlist and the absentee list all answer the same question the same
+       * way — which is the entire point of this change.
+       */
+      /*
+       * `closed` already arrives newest-first, by date and then by the
+       * gathering's place within that date, so insertion order IS the order
+       * the streak walks. A Map preserves it.
+       *
+       * Deliberately not re-sorted here: sorting by the key would order uuids
+       * at random in per-gathering mode, and sorting by date alone leaves two
+       * same-date gatherings tied — either way the streak stops at whichever
+       * "attended" the comparator happened to reach first, which is a silent
+       * undercount and the failure this area keeps producing.
+       */
+      const occasions = new Map<string, { date: string; present: boolean }>()
+      for (const r of closed) {
+        if (!r.counts) continue
+        const key = collapseByDate ? r.date : r.serviceId
+        const before = occasions.get(key)
+        occasions.set(key, {
+          date: r.date,
+          present: (before?.present ?? false) || r.presentId !== null,
+        })
+      }
       let streak = 0
-      for (const e of entries) {
-        if (e.present) break
-        if (e.counts) streak += 1
+      for (const occasion of occasions.values()) {
+        if (incomplete.has(occasion.date)) continue
+        if (occasion.present) break
+        streak += 1
       }
 
       return {
@@ -803,7 +1090,14 @@ export const downloadAbsenteesPdf = createServerFn({ method: 'POST' })
       title: 'Absentee list',
       subtitle: payload.serviceLabel,
       notes: [
-        'Everyone active and on the roll who was not marked present at this gathering.',
+        payload.combinesServices
+          ? `Everyone active and on the roll who was not marked present at ANY gathering on ${formatServiceDate(payload.date)}: ${payload.countedServices.map((s) => s.typeName).join(', ')}.`
+          : 'Everyone active and on the roll who was not marked present at this gathering.',
+        ...(payload.combinesServices
+          ? [
+              'Somebody who attended only one of the day’s services is not an absentee — they were in church. Midweek and prayer meetings are not counted.',
+            ]
+          : []),
         'Grouped by cell, so follow-up can be handed to whoever leads it.',
       ],
       columns: [
