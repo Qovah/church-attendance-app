@@ -27,6 +27,8 @@ import {
   attendance,
   auditLog,
   members,
+  serviceReportingCaptures,
+  serviceRosterSnapshots,
   serviceTypes,
   services,
   user as userTable,
@@ -370,11 +372,20 @@ async function main() {
   }
 
   const firstOnly = await addMember('FirstOnly', '2019-01-01', 3)
+  /*
+   * A duplicate record that attended, then was merged into the survivor. The
+   * attendance row stays on the tombstone — a merge is soft (merge.ts).
+   */
+  const survivor = await addMember('Survivor', '2019-01-01', 3)
+  const duplicate = await addMember('Duplicate', '2019-01-01', 3)
 
   for (const s of [s1, s2, s3, s4]) await mark(s, faithful)
   await mark(s1, quiet)
   /* Present at first service on D1, and at nothing else, ever. */
   await mark(s1, firstOnly)
+  /* The duplicate attended the UNCAPTURED second service, then was merged. */
+  await mark(s1b, duplicate)
+  await db.update(members).set({ mergedIntoId: survivor }).where(eq(members.id, duplicate))
   await mark(s4, newcomer)
   /* Nobody marked for sOpen, and GhostNewbie is never marked anywhere. */
 
@@ -498,7 +509,7 @@ async function main() {
    * that stops a faithful member being asked where he was.
    */
   type Absentees = {
-    absentees: { displayName: string }[]
+    absentees: { id: string; displayName: string }[]
     combinesServices: boolean
     countedServices: { typeName: string }[]
     date: string
@@ -537,6 +548,39 @@ async function main() {
     )
     check('and reports the date it covers', payload.date === D1, `got ${payload.date}`)
   }
+  /*
+   * A MIXED day: one gathering with a reporting capture, one without.
+   *
+   * The capture stores presence against the surviving member id, while a raw
+   * attendance row still carries the tombstoned duplicate's. Combining them
+   * without following the merge would leave the survivor looking absent from
+   * a day they attended — a merged duplicate turning a present member into a
+   * follow-up call.
+   */
+  await db.insert(serviceReportingCaptures).values({ serviceId: s1, historyComplete: true })
+  await db.insert(serviceRosterSnapshots).values({
+    serviceId: s1,
+    memberId: survivor,
+    eligible: true,
+    present: false,
+    membershipStage: 'member',
+    status: 'active',
+    historyKnown: true,
+  })
+  const absMixed = await callGet('reports', 'fetchAbsentees', { serviceId: s1 })
+  check(
+    'the absentee list loads for a mixed captured/legacy day',
+    absMixed.ok,
+    absMixed.ok ? '' : absMixed.error,
+  )
+  if (absMixed.ok) {
+    check(
+      'a merge is followed before captured and legacy presence are combined',
+      !decode<Absentees>(absMixed.value).absentees.some((row) => row.id === survivor),
+      'the surviving member was reported absent from a day their duplicate attended',
+    )
+  }
+
   /*
    * D4 has a Sunday service and a midweek one on the same date. Midweek does
    * not count toward absence, exactly as the watchlist excludes it, so the

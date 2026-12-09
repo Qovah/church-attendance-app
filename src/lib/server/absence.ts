@@ -19,15 +19,20 @@
  * second implementation would eventually disagree with the screen a pastor
  * reads, and the disagreement would be invisible.
  */
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '@/db'
 import { attendance, groups, members, serviceTypes, services } from '@/db/schema'
 import { type PermissionSet, can } from '@/lib/permission-catalog'
 import { notMerged } from '@/lib/server/roster-filters'
 import { readSetting } from '@/lib/server/settings'
 
-/** Services that may contribute absences: closed, and of a counting type. */
-const closedServices = isNotNull(services.rollClosedAt)
+/*
+ * Closedness is no longer a WHERE clause here. The one query below fetches
+ * counting gatherings whether their roll is closed or not, and partitions
+ * them in TypeScript, so that "which dates are finished" and "who attended"
+ * can never come from two different snapshots of a database being written to
+ * on a Sunday morning.
+ */
 
 export type WatchlistRow = {
   id: string
@@ -75,17 +80,32 @@ export async function watchlistData(
      * as non-counting so that someone who simply never attends prayer
      * meetings is not mistaken for someone who has stopped coming.
      */
-    const counting = await db
+    /*
+     * Closed AND open gatherings in ONE query, then partitioned here.
+     *
+     * Two queries would be two snapshots of a database that is being written
+     * to on a Sunday morning: a roll closing between them would be absent
+     * from the "still open" list and absent from the closed list too, so its
+     * date would silently count as a complete occasion that nobody attended.
+     * One read, one truth.
+     *
+     * The window is widened to 80 rows because it now holds both, and is
+     * sliced back to 40 closed occasions after the incomplete dates are
+     * dropped.
+     */
+    const recent = await db
       .select({
         id: services.id,
         date: services.serviceDate,
         typeName: serviceTypes.name,
+        closedAt: services.rollClosedAt,
       })
       .from(services)
       .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-      .where(and(closedServices, eq(serviceTypes.countsTowardAbsenceStreak, true)))
+      .where(eq(serviceTypes.countsTowardAbsenceStreak, true))
       .orderBy(desc(services.serviceDate))
-      .limit(40)
+      .limit(80)
+    const counting = recent.filter((s) => s.closedAt !== null).slice(0, 40)
 
     if (counting.length === 0) {
       return {
@@ -106,17 +126,7 @@ export async function watchlistData(
      * The same rule the absentee list and the member profile use: an
      * unmarked roll is "not recorded yet", never "absent".
      */
-    const incomplete = new Set(
-      (
-        await db
-          .select({ date: services.serviceDate })
-          .from(services)
-          .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-          .where(
-            and(isNull(services.rollClosedAt), eq(serviceTypes.countsTowardAbsenceStreak, true)),
-          )
-      ).map((row) => row.date),
-    )
+    const incomplete = new Set(recent.filter((s) => s.closedAt === null).map((s) => s.date))
 
     /* Occasions, newest first. One per date if Sundays are interchangeable. */
     const occasions: { date: string; serviceIds: string[] }[] = []

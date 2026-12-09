@@ -444,11 +444,42 @@ async function absenteeData(
             and(notMerged, eq(members.status, 'active'), eligibleOn(sql`${service.date}::date`)),
           ),
         db
-          .select({ memberId: attendance.memberId })
+          .select({ memberId: attendance.memberId, mergedIntoId: members.mergedIntoId })
           .from(attendance)
+          .innerJoin(members, eq(members.id, attendance.memberId))
           .where(inArray(attendance.serviceId, serviceIds)),
       ])
-      for (const row of markedPresent) present.add(row.memberId)
+      /*
+       * Follow merges before combining with the captures.
+       *
+       * A capture stores presence against the SURVIVING member id
+       * (capturedServiceRoster canonicalises), while a raw attendance row
+       * still carries the tombstoned one. Adding the tombstone id to the same
+       * set would leave the survivor looking absent from a day they attended
+       * — a merged duplicate turning a present member into a follow-up call.
+       *
+       * The chain is walked rather than followed one hop, because a record
+       * merged twice points at a record that was itself merged. The seen-set
+       * stops a cycle that should not exist but must not hang if it does.
+       */
+      const mergedInto = new Map(
+        (
+          await db
+            .select({ id: members.id, mergedIntoId: members.mergedIntoId })
+            .from(members)
+            .where(isNotNull(members.mergedIntoId))
+        ).map((row) => [row.id, row.mergedIntoId]),
+      )
+      const canonical = (id: string) => {
+        const seen = new Set<string>()
+        let current = id
+        while (mergedInto.get(current) && !seen.has(current)) {
+          seen.add(current)
+          current = mergedInto.get(current) ?? current
+        }
+        return current
+      }
+      for (const row of markedPresent) present.add(canonical(row.memberId))
       for (const row of legacyRoll)
         if (!eligible.has(row.id))
           eligible.set(row.id, {
@@ -639,6 +670,7 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
           typeName: serviceTypes.name,
           counts: serviceTypes.countsTowardAbsenceStreak,
           presentId: attendance.id,
+          closedAt: services.rollClosedAt,
         })
         .from(services)
         .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
@@ -646,17 +678,27 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
           attendance,
           and(eq(attendance.serviceId, services.id), eq(attendance.memberId, data.memberId)),
         )
-        .where(and(closedServices, gte(services.serviceDate, onRollFrom)))
+        /*
+         * Open rolls come back too, and are partitioned below rather than
+         * fetched separately: a second query is a second snapshot, and a roll
+         * closing between the two would be missing from both the open list
+         * and the closed one, so its date would quietly count as a complete
+         * occasion nobody attended.
+         */
+        .where(gte(services.serviceDate, onRollFrom))
         .orderBy(desc(services.serviceDate))
-        .limit(60)
+        .limit(80)
 
-      const entries = rows.map((r) => ({
-        serviceId: r.serviceId,
-        date: r.date,
-        typeName: r.typeName,
-        present: r.presentId !== null,
-        counts: r.counts,
-      }))
+      const entries = rows
+        .filter((r) => r.closedAt !== null)
+        .slice(0, 60)
+        .map((r) => ({
+          serviceId: r.serviceId,
+          date: r.date,
+          typeName: r.typeName,
+          present: r.presentId !== null,
+          counts: r.counts,
+        }))
 
       const attendedCount = entries.filter((e) => e.present).length
       /*
@@ -684,19 +726,7 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
        * the streak behind it.
        */
       const incomplete = new Set(
-        (
-          await db
-            .select({ date: services.serviceDate })
-            .from(services)
-            .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
-            .where(
-              and(
-                isNull(services.rollClosedAt),
-                eq(serviceTypes.countsTowardAbsenceStreak, true),
-                gte(services.serviceDate, onRollFrom),
-              ),
-            )
-        ).map((row) => row.date),
+        rows.filter((r) => r.closedAt === null && r.counts).map((r) => r.date),
       )
       let streak = 0
       for (const [date, present] of [...byDate].toSorted((a, b) => b[0].localeCompare(a[0]))) {
