@@ -105,7 +105,25 @@ export async function watchlistData(
       .where(eq(serviceTypes.countsTowardAbsenceStreak, true))
       .orderBy(desc(services.serviceDate))
       .limit(80)
-    const counting = recent.filter((s) => s.closedAt !== null).slice(0, 40)
+    /*
+     * A date whose roll is not finished is not an occasion yet.
+     *
+     * With first service closed and second still being marked, somebody who
+     * came to second service reads as absent for the whole date — and the
+     * watchlist would flag them for follow-up on a morning they attended.
+     * The same rule the absentee list and the member profile use: an
+     * unmarked roll is "not recorded yet", never "absent".
+     */
+    const incomplete = new Set(recent.filter((s) => s.closedAt === null).map((s) => s.date))
+    /*
+     * Incomplete dates are dropped BEFORE the window is taken, or a half-
+     * marked Sunday would eat slots and silently shorten the history the
+     * streak is measured over — fewer occasions considered, shorter streaks,
+     * people quietly falling off the follow-up list.
+     */
+    const counting = recent
+      .filter((s) => s.closedAt !== null && !incomplete.has(s.date))
+      .slice(0, 40)
 
     if (counting.length === 0) {
       return {
@@ -117,21 +135,9 @@ export async function watchlistData(
       }
     }
 
-    /*
-     * A date whose roll is not finished is not an occasion yet.
-     *
-     * With first service closed and second still being marked, somebody who
-     * came to second service reads as absent for the whole date — and the
-     * watchlist would flag them for follow-up on a morning they attended.
-     * The same rule the absentee list and the member profile use: an
-     * unmarked roll is "not recorded yet", never "absent".
-     */
-    const incomplete = new Set(recent.filter((s) => s.closedAt === null).map((s) => s.date))
-
     /* Occasions, newest first. One per date if Sundays are interchangeable. */
     const occasions: { date: string; serviceIds: string[] }[] = []
     for (const s of counting) {
-      if (incomplete.has(s.date)) continue
       const last = occasions.at(-1)
       if (anySundayCounts && last?.date === s.date) {
         last.serviceIds.push(s.id)

@@ -19,7 +19,7 @@
  */
 import 'dotenv/config'
 import fs from 'node:fs'
-import { and, eq, inArray, isNotNull, like, notInArray } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, like, notInArray } from 'drizzle-orm'
 import { fromCrossJSON, toJSON } from 'seroval'
 import { db, pool } from '../src/db'
 import { assignRoleBySlug } from './harness-roles'
@@ -410,6 +410,30 @@ async function main() {
         notInArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK, TYPE_SECOND]),
       ),
     )
+  /*
+   * Real dates that are half-marked are not occasions, so they must not be
+   * counted in the baseline either.
+   *
+   * This database is the developer's own, and somebody may well have a Sunday
+   * open right now. Its closed sibling would otherwise inflate every
+   * expectation below by one and fail the suite for a reason that has nothing
+   * to do with the code under test.
+   */
+  const foreignIncomplete = new Set(
+    (
+      await db
+        .select({ date: services.serviceDate })
+        .from(services)
+        .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+        .where(
+          and(
+            isNull(services.rollClosedAt),
+            eq(serviceTypes.countsTowardAbsenceStreak, true),
+            notInArray(serviceTypes.name, [TYPE_SUNDAY, TYPE_MIDWEEK, TYPE_SECOND]),
+          ),
+        )
+    ).map((row) => row.date),
+  )
 
   /*
    * THREE different baselines, because the reports count three different
@@ -423,8 +447,9 @@ async function main() {
    * They coincide whenever the church has closed exactly one service, which
    * is why a second closed service is what exposed the difference.
    */
-  const extra = new Set(foreign.filter((f) => f.counts).map((f) => f.date)).size
-  const extraCountingServices = foreign.filter((f) => f.counts).length
+  const foreignCounting = foreign.filter((f) => f.counts && !foreignIncomplete.has(f.date))
+  const extra = new Set(foreignCounting.map((f) => f.date)).size
+  const extraCountingServices = foreignCounting.length
   const extraClosedServices = foreign.length
   console.info(
     `  (baseline in this live database: ${extra} counting occasion(s), ${extraCountingServices} counting service(s), ${extraClosedServices} closed service(s) — folded into the expectations below)\n`,
