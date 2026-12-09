@@ -324,6 +324,13 @@ async function main() {
   await mk(D4, midweekType.id, true)
   /* An OPEN service after everything, which must contribute no absences. */
   const sOpen = await mk('2019-03-31', sundayType.id, false)
+  /*
+   * D2 now runs two counting services and only the first is closed — the
+   * Sunday morning where somebody is still marking second service. The date
+   * is not readable yet, so it is neither an occasion nor a miss for anyone
+   * until that roll is closed.
+   */
+  await mk(D2, secondType.id, false)
 
   const addMember = async (name: string, joinedAt: string, birthMonth: number) => {
     const [row] = await db
@@ -454,17 +461,33 @@ async function main() {
     absOpen.ok ? '' : absOpen.error,
   )
 
-  const abs2 = await callGet('reports', 'fetchAbsentees', { serviceId: s2 })
-  check('the absentee list loads for a closed roll', abs2.ok, abs2.ok ? '' : abs2.error)
-  if (abs2.ok) {
-    check('Quiet is absent from D2', abs2.value.includes(`${NAME_PREFIX} Quiet`))
-    check('Faithful is NOT absent from D2', !abs2.value.includes(`${NAME_PREFIX} Faithful`))
+  /*
+   * D3, because D2 deliberately has a second service still open. Quiet missed
+   * D3, Faithful was there, and Newcomer had not joined yet.
+   */
+  const abs3 = await callGet('reports', 'fetchAbsentees', { serviceId: s3 })
+  check('the absentee list loads for a closed roll', abs3.ok, abs3.ok ? '' : abs3.error)
+  if (abs3.ok) {
+    check('Quiet is absent from D3', abs3.value.includes(`${NAME_PREFIX} Quiet`))
+    check('Faithful is NOT absent from D3', !abs3.value.includes(`${NAME_PREFIX} Faithful`))
     check(
-      'Newcomer is NOT absent from D2 (joined after it)',
-      !abs2.value.includes(`${NAME_PREFIX} Newcomer`),
+      'Newcomer is NOT absent from D3 (joined after it)',
+      !abs3.value.includes(`${NAME_PREFIX} Newcomer`),
       'the eligibility guard failed on the absentee list',
     )
   }
+
+  /*
+   * A day whose second service is still being marked has no absentee list at
+   * all — not a partial one drawn from the service that happens to be closed.
+   */
+  const absHalf = await callGet('reports', 'fetchAbsentees', { serviceId: s2 })
+  check('a half-marked day refuses to produce an absentee list', !absHalf.ok)
+  check(
+    'and names the service still to be closed',
+    !absHalf.ok && absHalf.error.includes(TYPE_SECOND),
+    absHalf.ok ? '' : absHalf.error,
+  )
 
   /*
    * Absence belongs to the DAY, not to one service.
@@ -520,6 +543,12 @@ async function main() {
    * day group is the Sunday alone.
    */
   const absD4 = await callGet('reports', 'fetchAbsentees', { serviceId: s4 })
+  /*
+   * Asserted, not assumed. Guarding the assertion behind `if (absD4.ok)`
+   * meant a refusal turned the check into a silent skip — the failure mode
+   * this suite exists to catch.
+   */
+  check('the absentee list loads for D4', absD4.ok, absD4.ok ? '' : absD4.error)
   if (absD4.ok) {
     const payload = decode<Absentees>(absD4.value)
     check(
@@ -544,8 +573,9 @@ async function main() {
         .join(', ')})`,
     )
     check(
-      `the four test occasions plus ${extra} real one(s) were considered`,
-      w.occasionsConsidered === 4 + extra,
+      /* D2 is half-marked, so it is not an occasion yet: D1, D3, D4. */
+      `the three readable test occasions plus ${extra} real one(s) were considered`,
+      w.occasionsConsidered === 3 + extra,
       `got ${w.occasionsConsidered}`,
     )
     /* Faithful attended every test occasion, so their only misses are real ones. */
@@ -555,8 +585,12 @@ async function main() {
       `got ${found('Faithful')?.missedCount}`,
     )
     check(
-      'Quiet missed D2, D3 and D4',
-      found('Quiet')?.missedCount === 3 + extra,
+      /*
+       * D3 and D4 only. D2 is skipped while its second service is open —
+       * nobody is charged a miss for a morning still being marked.
+       */
+      'Quiet missed D3 and D4, and is not charged for the half-marked D2',
+      found('Quiet')?.missedCount === 2 + extra,
       `got ${found('Quiet')?.missedCount}`,
     )
     check(
@@ -622,8 +656,8 @@ async function main() {
        * date into one miss, like the watchlist. Quiet was at first service on
        * D1, so D1 is not a miss however many services it held.
        */
-      `and the current missed streak is ${3} test occasions plus the real ones`,
-      decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed === 3 + extra,
+      `and the current missed streak is ${2} readable test occasions plus the real ones`,
+      decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed === 2 + extra,
       `got ${decode<{ currentStreakMissed: number }>(hist.value).currentStreakMissed}`,
     )
   }
@@ -715,7 +749,7 @@ async function main() {
     writeSample('watchlist', bytes)
   }
 
-  const aPdf = await callPost('reports', 'downloadAbsenteesPdf', { serviceId: s2 })
+  const aPdf = await callPost('reports', 'downloadAbsenteesPdf', { serviceId: s3 })
   check('the absentee PDF builds', aPdf.ok, aPdf.ok ? '' : aPdf.error)
   if (aPdf.ok) {
     const out = decode<Pdf>(aPdf.value)

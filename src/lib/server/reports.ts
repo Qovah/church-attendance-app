@@ -390,16 +390,25 @@ async function absenteeData(
   }
 
   /*
-   * Snapshots where every gathering on the day has one: eligibility is frozen
-   * as it was, and presence is the UNION across the day. Someone eligible at
-   * either service and present at either is not absent.
+   * Eligibility is frozen where a capture exists, and presence is the UNION
+   * across the day: somebody eligible at either service and present at either
+   * is not absent.
+   *
+   * A day can be MIXED — one gathering closed before reporting capture
+   * existed and its same-date neighbour after. Falling back to the legacy
+   * query for the whole day in that case would throw away the capture we do
+   * have and reconstruct that service's roll from today's profiles, which is
+   * exactly the "never manufacture an absent list from current profiles" rule
+   * this file is built around. So captures are used wherever they exist, and
+   * the legacy reconstruction covers only the gatherings that have none.
    */
   const captures = await Promise.all(serviceIds.map((id) => capturedServiceRoster(id)))
-  if (captures.every((capture) => capture !== null)) {
+  const captured = captures.filter((capture) => capture !== null)
+  if (captured.length > 0) {
     const present = new Set<string>()
     const eligible = new Map<string, AbsenteeRow>()
-    for (const capture of captures)
-      for (const row of capture!.rows) {
+    for (const capture of captured)
+      for (const row of capture.rows) {
         if (row.present) present.add(row.memberId)
         if (row.eligible && !eligible.has(row.memberId))
           eligible.set(row.memberId, {
@@ -411,6 +420,43 @@ async function absenteeData(
             membershipStage: row.membershipStage,
           })
       }
+    if (captured.length < serviceIds.length) {
+      /*
+       * The uncaptured gatherings on this day, reconstructed the legacy way:
+       * who is on the roll today and was on it then, plus whoever is marked
+       * present at them. Presence always wins over a reconstructed roll —
+       * being marked present is a fact, eligibility here is an inference.
+       */
+      const [legacyRoll, markedPresent] = await Promise.all([
+        db
+          .select({
+            id: members.id,
+            displayName: members.displayName,
+            cellName: groups.name,
+            leaderName: sql<string | null>`leader.display_name`,
+            phoneE164: members.phoneE164,
+            membershipStage: members.membershipStage,
+          })
+          .from(members)
+          .leftJoin(groups, eq(groups.id, members.primaryCellId))
+          .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
+          .where(
+            and(notMerged, eq(members.status, 'active'), eligibleOn(sql`${service.date}::date`)),
+          ),
+        db
+          .select({ memberId: attendance.memberId })
+          .from(attendance)
+          .where(inArray(attendance.serviceId, serviceIds)),
+      ])
+      for (const row of markedPresent) present.add(row.memberId)
+      for (const row of legacyRoll)
+        if (!eligible.has(row.id))
+          eligible.set(row.id, {
+            ...row,
+            leaderName: row.leaderName,
+            phoneE164: canSeeContacts ? row.phoneE164 : null,
+          })
+    }
     return {
       ...shared,
       absentees: [...eligible.values()]
@@ -628,8 +674,33 @@ export const fetchMemberHistory = createServerFn({ method: 'GET' })
         if (!e.counts) continue
         byDate.set(e.date, (byDate.get(e.date) ?? false) || e.present)
       }
+      /*
+       * A date is only readable once every qualifying gathering on it is
+       * closed. With first service closed and second still being marked,
+       * somebody who came to second service looks absent for the whole day —
+       * and would be charged a miss for a morning the roll has not finished
+       * recording. An unmarked roll is "not recorded yet", never "absent", so
+       * an incomplete date is skipped: it neither counts as a miss nor ends
+       * the streak behind it.
+       */
+      const incomplete = new Set(
+        (
+          await db
+            .select({ date: services.serviceDate })
+            .from(services)
+            .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+            .where(
+              and(
+                isNull(services.rollClosedAt),
+                eq(serviceTypes.countsTowardAbsenceStreak, true),
+                gte(services.serviceDate, onRollFrom),
+              ),
+            )
+        ).map((row) => row.date),
+      )
       let streak = 0
-      for (const [, present] of [...byDate].toSorted((a, b) => b[0].localeCompare(a[0]))) {
+      for (const [date, present] of [...byDate].toSorted((a, b) => b[0].localeCompare(a[0]))) {
+        if (incomplete.has(date)) continue
         if (present) break
         streak += 1
       }

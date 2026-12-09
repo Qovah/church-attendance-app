@@ -19,7 +19,7 @@
  * second implementation would eventually disagree with the screen a pastor
  * reads, and the disagreement would be invisible.
  */
-import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { db } from '@/db'
 import { attendance, groups, members, serviceTypes, services } from '@/db/schema'
 import { type PermissionSet, can } from '@/lib/permission-catalog'
@@ -97,9 +97,31 @@ export async function watchlistData(
       }
     }
 
+    /*
+     * A date whose roll is not finished is not an occasion yet.
+     *
+     * With first service closed and second still being marked, somebody who
+     * came to second service reads as absent for the whole date — and the
+     * watchlist would flag them for follow-up on a morning they attended.
+     * The same rule the absentee list and the member profile use: an
+     * unmarked roll is "not recorded yet", never "absent".
+     */
+    const incomplete = new Set(
+      (
+        await db
+          .select({ date: services.serviceDate })
+          .from(services)
+          .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
+          .where(
+            and(isNull(services.rollClosedAt), eq(serviceTypes.countsTowardAbsenceStreak, true)),
+          )
+      ).map((row) => row.date),
+    )
+
     /* Occasions, newest first. One per date if Sundays are interchangeable. */
     const occasions: { date: string; serviceIds: string[] }[] = []
     for (const s of counting) {
+      if (incomplete.has(s.date)) continue
       const last = occasions.at(-1)
       if (anySundayCounts && last?.date === s.date) {
         last.serviceIds.push(s.id)
