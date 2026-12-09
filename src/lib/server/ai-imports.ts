@@ -277,7 +277,7 @@ function toView(row: typeof aiImportDrafts.$inferSelect, permissions: Permission
  * not a decision-maker.
  */
 export const ingestMemberList = createServerFn({ method: 'POST' })
-  .middleware([requirePermission('members.import_ai')])
+  .middleware([requirePermission('ai.members_import')])
   .validator((data: unknown) => ingestInput.parse(data))
   .handler(async ({ data, context }): Promise<DraftView> => {
     const files = data.files.map((f) => ({
@@ -450,7 +450,7 @@ export const ingestMemberList = createServerFn({ method: 'POST' })
  * each other with no warning — the rows are saved wholesale.
  */
 export const fetchMemberDrafts = createServerFn({ method: 'GET' })
-  .middleware([requirePermission('members.import_ai')])
+  .middleware([requirePermission('ai.members_import')])
   .handler(async ({ context }) => {
     const rows = await db
       .select({
@@ -477,7 +477,7 @@ export const fetchMemberDrafts = createServerFn({ method: 'GET' })
 const draftIdInput = z.object({ draftId: z.string().uuid() })
 
 export const fetchMemberDraft = createServerFn({ method: 'GET' })
-  .middleware([requirePermission('members.import_ai')])
+  .middleware([requirePermission('ai.members_import')])
   .validator((data: unknown) => draftIdInput.parse(data))
   .handler(async ({ data, context }): Promise<DraftView> => {
     const draft = await db.query.aiImportDrafts.findFirst({
@@ -540,7 +540,7 @@ const saveDraftInput = z.object({
 })
 
 export const saveMemberDraft = createServerFn({ method: 'POST' })
-  .middleware([requirePermission('members.import_ai')])
+  .middleware([requirePermission('ai.members_import')])
   .validator((data: unknown) => saveDraftInput.parse(data))
   .handler(async ({ data, context }): Promise<DraftView> => {
     const draft = await db.query.aiImportDrafts.findFirst({
@@ -623,7 +623,7 @@ export const saveMemberDraft = createServerFn({ method: 'POST' })
   })
 
 export const discardMemberDraft = createServerFn({ method: 'POST' })
-  .middleware([requirePermission('members.import_ai')])
+  .middleware([requirePermission('ai.members_import')])
   .validator((data: unknown) => draftIdInput.parse(data))
   .handler(async ({ data, context }) => {
     const draft = await db.query.aiImportDrafts.findFirst({
@@ -708,7 +708,7 @@ export type CommitOutcome = {
  * fix.
  */
 export const commitMemberDraft = createServerFn({ method: 'POST' })
-  .middleware([requirePermission('members.import_ai')])
+  .middleware([requirePermission('ai.members_import')])
   .validator((data: unknown) => commitInput.parse(data))
   .handler(async ({ data, context }): Promise<CommitOutcome> => {
     const draft = await db.query.aiImportDrafts.findFirst({

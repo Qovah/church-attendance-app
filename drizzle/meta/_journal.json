@@ -232,6 +232,13 @@
       "when": 1795530985627,
       "tag": "0032_breezy_nick_fury",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795530986627,
+      "tag": "0033_ai_permissions",
+      "breakpoints": true
     }
   ]
 }

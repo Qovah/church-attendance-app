@@ -43,7 +43,7 @@ const input = z
 
 /** Ephemeral review: uploads and extracted drafts are not stored. The roster never goes to the AI. */
 export const ingestAttendanceList = createServerFn({ method: 'POST' })
-  .middleware([requirePermission('members.import_ai')])
+  .middleware([requirePermission('ai.attendance')])
   .validator((data: unknown) => input.parse(data))
   .handler(async ({ data, context }) => {
     if (!can(context.permissions, 'attendance.create'))

@@ -38,7 +38,7 @@
  *    roster the model never sees. A thousand members' names and numbers do
  *    not leave the database because somebody pasted four.
  *  - The uploaded bytes are not stored (see `src/db/schema/ai-imports.ts`).
- *  - The permission is its own (`members.import_ai`), so granting it is a
+ *  - The permission is its own (`ai.members_import`), so granting it is a
  *    deliberate act and not a side effect of being allowed to add a member.
  */
 import { createAnthropic } from '@ai-sdk/anthropic'
