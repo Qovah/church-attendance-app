@@ -19,7 +19,13 @@ import {
   user,
 } from '@/db/schema'
 import { can } from '@/lib/permission-catalog'
-import { comparisonRange, reportAreas, reportFilterSchema, shiftDay } from '@/lib/reporting'
+import {
+  comparisonRange,
+  reportAreas,
+  reportFilterSchema,
+  reportStageLabels,
+  shiftDay,
+} from '@/lib/reporting'
 import { buildChurchReport, type ReportingFacts } from '@/lib/reporting/model'
 import { recordAudit } from './audit'
 import { requirePermission } from './middleware'
@@ -304,13 +310,45 @@ export const exportChurchReport = createServerFn({ method: 'POST' })
   .handler(async ({ data, context }) => {
     const report = selectReportExport(await reportData(data, context), data.tableKey)
     const selectedTable = data.tableKey ? report.tables[0] : undefined
-    const filename = `church-${data.area}${data.tableKey ? `-${data.tableKey}` : ''}-${report.filters.from}-${report.filters.to}.${data.format}`
+    /*
+     * Name the file after what is in it, starting with the gathering.
+     *
+     * Two reports generated for the same Sunday — Morning Glory and Hope
+     * Secrets — used to differ only by the date in the name, so they collided
+     * in the downloads folder and arrived as "report" and "report (1)". A
+     * report that cannot be identified without opening it gets sent to the
+     * wrong person eventually. The service name now leads, which is also what
+     * sorts them usefully in a folder.
+     */
+    const selectedService = report.options.services?.find(
+      (service) => service.id === report.filters.serviceId,
+    )
+    const serviceLabel =
+      report.filters.mode === 'service' && selectedService
+        ? selectedService.name
+        : (report.options.serviceTypes.find((type) => type.id === data.serviceTypeId)?.name ?? null)
+    const dateLabel =
+      report.filters.from === report.filters.to
+        ? report.filters.from
+        : `${report.filters.from}-to-${report.filters.to}`
+    const slug = (value: string) =>
+      value
+        .toLowerCase()
+        .replaceAll(/[^a-z0-9]+/g, '-')
+        .replaceAll(/^-|-$/g, '')
+    const filename = `${[
+      serviceLabel ? slug(serviceLabel) : `church-${data.area}`,
+      data.tableKey ? slug(data.tableKey) : null,
+      dateLabel,
+    ]
+      .filter(Boolean)
+      .join('-')}.${data.format}`
     let buffer: Buffer
     const filterNotes = [
       `Period: ${report.filters.from} to ${report.filters.to}`,
       `Comparison: ${report.comparison ? `${report.comparison.from} to ${report.comparison.to}` : 'None'}`,
       `Service type: ${report.options.serviceTypes.find((t) => t.id === data.serviceTypeId)?.name ?? 'All'}`,
-      `Group: ${report.options.groups.find((g) => g.id === data.groupId)?.name ?? 'All'}; stage: ${data.stage ?? 'All'}; return window: ${data.returnWeeks} weeks`,
+      `Group: ${report.options.groups.find((g) => g.id === data.groupId)?.name ?? 'All'}; stage: ${data.stage ? (reportStageLabels[data.stage] ?? data.stage) : 'All'}; return window: ${data.returnWeeks} weeks`,
       ...(report.filters.mode === 'service'
         ? [
             `Service: ${report.options.services?.find((service) => service.id === report.filters.serviceId)?.name ?? 'Selected service'}`,
@@ -321,7 +359,15 @@ export const exportChurchReport = createServerFn({ method: 'POST' })
       const { renderTablePdf } = await import('./pdf')
       buffer = await renderTablePdf({
         title: report.title,
-        subtitle: `${report.filters.from} to ${report.filters.to}`,
+        /* The gathering, then the date — the two things that identify it. */
+        subtitle: [
+          serviceLabel,
+          report.filters.from === report.filters.to
+            ? report.filters.from
+            : `${report.filters.from} to ${report.filters.to}`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
         notes: [
           ...filterNotes,
           ...report.breakdowns

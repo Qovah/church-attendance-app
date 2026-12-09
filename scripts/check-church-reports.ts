@@ -218,6 +218,164 @@ await assert.rejects(
   }),
 )
 assertions += 5
+/*
+ * The figures a pastor checks by subtraction.
+ *
+ * These exist because the reports shipped numbers that could not be reconciled
+ * by hand: attendance counted once per person across a day, absence counted
+ * per service against a roll snapshot, so "present + absent = the list" was
+ * false whenever a Sunday held more than one service. The guarantee below is
+ * the whole point of that work, so it is asserted over HTTP rather than
+ * trusted.
+ */
+const reconciliation = z
+  .object({
+    metrics: z.array(z.object({ key: z.string(), value: z.number().nullable() })),
+    tables: z.array(
+      z.object({
+        key: z.string(),
+        columns: z.array(z.string()),
+        rows: z.array(
+          z.object({
+            id: z.string(),
+            cells: z.array(z.union([z.string(), z.number(), z.null()])),
+          }),
+        ),
+      }),
+    ),
+    notes: z.array(z.string()),
+  })
+  .parse(await call('church-reports', 'fetchChurchReport', serviceScope))
+const value = (key: string) => reconciliation.metrics.find((m) => m.key === key)?.value
+const rowsOf = (key: string) => reconciliation.tables.find((table) => table.key === key)?.rows ?? []
+const idsOf = (key: string) => new Set(rowsOf(key).map((row) => row.id))
+const onTheList = idsOf('population')
+const attended = idsOf('participants')
+const absent = idsOf('absentees')
+/*
+ * The absentee list is exactly the list minus whoever attended.
+ *
+ * Stated over ids rather than over the headline counts because the two can
+ * legitimately differ by the people marked present who are NOT on the list for
+ * this selection — someone whose profile was created after the service date,
+ * which this fixture contains and a backfilled Sunday produces in real life.
+ * The report says so in a note instead of hiding it; what must never drift is
+ * the set arithmetic below.
+ */
+assert.equal(absent.size, value('absent'), 'the absentee list matches its count')
+assert.equal(rowsOf('participants').length, value('participants'), 'the list matches its count')
+assert.equal(onTheList.size, value('registered'), 'the people list matches its count')
+assert.ok(
+  [...absent].every((id) => onTheList.has(id) && !attended.has(id)),
+  'every absentee is on the list and did not attend',
+)
+assert.equal(
+  [...onTheList].filter((id) => attended.has(id)).length + absent.size,
+  value('registered'),
+  'present + absent must equal the names on the list',
+)
+assert.ok(
+  [...onTheList].every((id) => attended.has(id) || absent.has(id)),
+  'everyone on the list is either present or absent',
+)
+/* One service: the per-person service tally would read 1 for everyone. */
+assert.deepEqual(
+  reconciliation.tables.find((table) => table.key === 'participants')?.columns,
+  ['Name'],
+  'a single-service report carries no services-attended column',
+)
+/* Alphabetical, so a reader can find a name in a printed list. */
+for (const key of ['participants', 'absentees', 'population']) {
+  const names = rowsOf(key).map((row) => String(row.cells[0]))
+  assert.deepEqual(
+    names,
+    names.toSorted((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
+    `${key} is in alphabetical order`,
+  )
+}
+assertions += 7
+/*
+ * "All stages except visitors" — a stage filter that names what to leave out.
+ * Asserted against the unfiltered report so a filter that silently matched
+ * nothing, or everything, cannot pass.
+ */
+const everyStage = z
+  .object({
+    tables: z.array(
+      z.object({
+        key: z.string(),
+        columns: z.array(z.string()),
+        rows: z.array(z.object({ cells: z.array(z.union([z.string(), z.number(), z.null()])) })),
+      }),
+    ),
+  })
+  .parse(await call('church-reports', 'fetchChurchReport', { ...serviceScope, stage: null }))
+const withoutVisitors = z
+  .object({
+    tables: z.array(
+      z.object({
+        key: z.string(),
+        columns: z.array(z.string()),
+        rows: z.array(z.object({ cells: z.array(z.union([z.string(), z.number(), z.null()])) })),
+      }),
+    ),
+  })
+  .parse(
+    await call('church-reports', 'fetchChurchReport', { ...serviceScope, stage: 'not_visitor' }),
+  )
+const stageColumn = (report: typeof everyStage, key: string) => {
+  const found = report.tables.find((table) => table.key === key)
+  const index = found?.columns.indexOf('Membership stage') ?? -1
+  return index < 0 ? [] : (found?.rows.map((row) => String(row.cells[index])) ?? [])
+}
+assert.ok(
+  stageColumn(everyStage, 'population').includes('visitor'),
+  'the fixture must contain visitors for this check to mean anything',
+)
+assert.ok(
+  !stageColumn(withoutVisitors, 'population').includes('visitor'),
+  'the except-visitors filter leaves no visitor on the list',
+)
+assert.ok(
+  stageColumn(withoutVisitors, 'population').length > 0 &&
+    stageColumn(withoutVisitors, 'population').length <
+      stageColumn(everyStage, 'population').length,
+  'the except-visitors filter removes some people, not all and not none',
+)
+assertions += 3
+/* Several services in scope: the tally returns, and says what it is out of. */
+const multi = z
+  .object({
+    tables: z.array(z.object({ key: z.string(), columns: z.array(z.string()) })),
+    metrics: z.array(z.object({ key: z.string(), value: z.number().nullable() })),
+  })
+  .parse(await call('church-reports', 'fetchChurchReport', { ...filters, area: 'overview' }))
+const multiColumns = multi.tables.find((table) => table.key === 'participants')?.columns ?? []
+const servicesInScope = multi.tables.find((table) => table.key === 'services')
+assert.ok(servicesInScope, 'the period report lists its services')
+if ((multi.metrics.find((m) => m.key === 'participants')?.value ?? 0) > 0)
+  assert.ok(
+    multiColumns.length === 1 || /^Services attended \(of \d+\)$/.test(multiColumns[1] ?? ''),
+    `unexpected attendance columns: ${multiColumns.join(', ')}`,
+  )
+assertions += 2
+/* An export names the gathering it covers, so two on one Sunday cannot collide. */
+const namedExport = z
+  .object({ filename: z.string() })
+  .parse(
+    await call(
+      'church-reports',
+      'exportChurchReport',
+      { ...serviceScope, format: 'csv', tableKey: 'participants' },
+      true,
+    ),
+  )
+assert.ok(
+  namedExport.filename.includes('preview-sunday-service'),
+  `export filename must name the service: ${namedExport.filename}`,
+)
+assert.ok(namedExport.filename.includes(chosenService.date))
+assertions += 2
 const denied = await call(
   'church-reports',
   'fetchChurchReport',

@@ -51,6 +51,30 @@ import { byName } from '@/lib/server/roster-filters'
 const markable = and(isNull(members.mergedIntoId), ne(members.status, 'deceased'))
 
 /**
+ * How many people a service has present — counted as PEOPLE, not as rows.
+ *
+ * `count(*) from attendance` is the wrong number and was being shown in three
+ * places beside a different, correct one. A merge is soft: the tombstoned
+ * record keeps its attendance rows (see merge.ts), so a duplicate who was
+ * marked present under both names leaves two rows for one human being. The
+ * marking screen counts its own roster, which excludes merged and deceased
+ * records, so the list said "455 present" over a screen that said 453.
+ *
+ * Every present count now goes through this one predicate, so the service
+ * list, the approval queue, the figure frozen at close and the marking screen
+ * can no longer disagree. It also matches the reports, which canonicalise
+ * merged ids before counting.
+ */
+const presentCountSql = (serviceIdRef: ReturnType<typeof sql>) =>
+  sql<number>`(
+  select count(*) from ${attendance}
+  inner join ${members} on ${members.id} = ${attendance.memberId}
+  where ${attendance.serviceId} = ${serviceIdRef}
+    and ${members.mergedIntoId} is null
+    and ${members.status} <> 'deceased'
+)`.mapWith(Number)
+
+/**
  * A second join onto `user` for the person who submitted the roll for
  * approval, since `rollClosedBy` already occupies the first one. They are
  * usually different people — that is the whole point of approval.
@@ -151,9 +175,7 @@ export const fetchServices = createServerFn({ method: 'GET' })
             typeName: serviceTypes.name,
             title: services.title,
             closedAt: services.rollClosedAt,
-            presentCount: sql<number>`(
-            select count(*) from ${attendance} where ${attendance.serviceId} = ${services.id}
-          )`.mapWith(Number),
+            presentCount: presentCountSql(sql`${services.id}`),
           })
           .from(services)
           .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))
@@ -503,7 +525,8 @@ export const markAttendance = createServerFn({ method: 'POST' })
       const [total] = await db
         .select({ value: count() })
         .from(attendance)
-        .where(eq(attendance.serviceId, data.serviceId))
+        .innerJoin(members, eq(members.id, attendance.memberId))
+        .where(and(eq(attendance.serviceId, data.serviceId), markable))
 
       const presentRows = await db
         .select({ memberId: attendance.memberId })
@@ -559,7 +582,12 @@ async function closingCounts(
   rosterSize: number
 }> {
   const [[present], [roster]] = await Promise.all([
-    reader.select({ value: count() }).from(attendance).where(eq(attendance.serviceId, serviceId)),
+    /* People, not rows — a merged duplicate must not be frozen in as two. */
+    reader
+      .select({ value: count() })
+      .from(attendance)
+      .innerJoin(members, eq(members.id, attendance.memberId))
+      .where(and(eq(attendance.serviceId, serviceId), markable)),
     /*
      * Snapshot only *active* members: the denominator for "how many came"
      * should not include people recorded as relocated or inactive, or the
@@ -1023,7 +1051,7 @@ export const fetchPendingApprovals = createServerFn({ method: 'GET' })
         requestedBy: services.closureRequestedBy,
         requestedByName: submitter.name,
         doorHeadcount: services.closureRequestedHeadcount,
-        presentCount: db.$count(attendance, eq(attendance.serviceId, services.id)),
+        presentCount: presentCountSql(sql`${services.id}`),
       })
       .from(services)
       .innerJoin(serviceTypes, eq(serviceTypes.id, services.serviceTypeId))

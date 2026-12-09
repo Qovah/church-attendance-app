@@ -129,11 +129,34 @@ export function buildChurchReport(
     const h = historyByMember
       .get(member.id)
       ?.findLast((entry) => entry.effectiveAt.slice(0, 10) <= at)
-    return { ...member, ...h, historyKnown: Boolean(h) }
+    /*
+     * `id` is restored last, deliberately.
+     *
+     * A history row is selected with `select()`, so at runtime it carries its
+     * OWN primary key as `id` — which the spread then writes over the member's
+     * id. `HistoryFact` does not declare an `id`, so the compiler never saw
+     * it. The result was a person record whose id was a history-row id:
+     * every "People on the list" row linked to /members/<a row that is not a
+     * member>, and matching a person against that list silently never
+     * matched. It stayed invisible for as long as both sides were wrong in
+     * the same way; it surfaced the moment absence was computed by comparing
+     * the list against who attended.
+     */
+    return { ...member, ...h, id: member.id, historyKnown: Boolean(h) }
   }
   const matches = (state: { primaryCellId: string | null; membershipStage: string }) =>
     (!filters.groupId || state.primaryCellId === filters.groupId) &&
-    (!filters.stage || state.membershipStage === filters.stage)
+    /*
+     * `not_visitor` is a stage filter that names what to leave out rather than
+     * what to keep: everybody who is not a visitor. It applies through the same
+     * historical state as the other stage filters, so somebody who was a
+     * visitor at the time of an old service is excluded from that service even
+     * if they are a member today.
+     */
+    (!filters.stage ||
+      (filters.stage === 'not_visitor'
+        ? state.membershipStage !== 'visitor'
+        : state.membershipStage === filters.stage))
   const knownServices = new Map(facts.services.map((s) => [s.id, s]))
   const serviceMatches = (s: ServiceFact) =>
     (filters.mode !== 'service' || s.id === filters.serviceId) &&
@@ -323,14 +346,40 @@ export function buildChurchReport(
     }
     const completedWindows = (counts.first ?? 0) - (counts.pending ?? 0)
     counts.returnRate = completedWindows > 0 ? ((counts.returned ?? 0) / completedWindows) * 100 : 0
+    /*
+     * Absence, defined so that it can be checked by subtraction.
+     *
+     * The complaint this answers: "present plus absent should equal the number
+     * registered". It did not, because the two figures came from different
+     * populations — attendance was counted per service while absence was
+     * counted against a roll snapshot, so on a Sunday with two services the
+     * absences were counted twice over and no subtraction ever worked.
+     *
+     * Here absent is, by construction, the people on this list who were not
+     * marked present anywhere in the selection. present + absent = registered,
+     * always, whatever the filters and however many services are involved.
+     *
+     * It is null unless every service in the selection is closed. An open roll
+     * is not "everybody absent", it is "not marked yet" — the oldest rule in
+     * this codebase (see the header of lib/server/reports.ts), and the reason
+     * a still-open Sunday shows no absence figure rather than a false one.
+     */
+    const absentees =
+      services.length > 0 && services.every((s) => s.closed)
+        ? population.filter((m) => !participants.has(canonical(m.id)))
+        : null
+    counts.present = absentees ? population.length - absentees.length : participants.size
+    if (absentees) counts.absent = absentees.length
     return {
       services,
+      attendanceServices,
       closed,
       selectedRows,
       participants,
       population,
       registrations,
       newcomers,
+      absentees,
       tasks,
       openTasks,
       counts,
@@ -340,20 +389,42 @@ export function buildChurchReport(
   const comparison = comparisonRange(filters)
   const previous = comparison ? analyze(comparison) : null
   const { population, participants, closed, registrations, newcomers, selectedRows } = current
+  /*
+   * How many services the attendance figures cover. One service means "were
+   * you here?", which is a yes or no and needs no number beside every name;
+   * several means "how many of these did you make?", which does.
+   */
+  const serviceCount = current.attendanceServices.length
+  const sortedByName = (rows: ReportRow[]) =>
+    rows.toSorted((a, b) =>
+      /*
+       * `sensitivity: 'base'` because the imported roster mixes SHOUTED names
+       * with ordinary ones and the casing says nothing about the person. Without
+       * it every capitalised name sorts into its own block and somebody
+       * scanning the list for a name gives up where the alphabet said it should
+       * be. Matches the roster ordering in lib/server/roster-filters.ts.
+       */
+      String(a.cells[0] ?? '').localeCompare(String(b.cells[0] ?? ''), undefined, {
+        sensitivity: 'base',
+      }),
+    )
   const tables: ReportTable[] = []
   const metric = (key: string, label: string, tableKey: string): ReportMetric => ({
     key,
     label,
     value:
-      key === 'registrations' &&
-      filters.mode === 'service' &&
-      !registrations.length &&
-      (!facts.registrationTrackingStartedAt ||
-        filters.to < facts.registrationTrackingStartedAt.slice(0, 10))
+      /* Absence is unknowable until every roll in the selection is closed. */
+      key === 'absent' && current.absentees === null
         ? null
-        : key === 'returnRate' && current.counts.first === current.counts.pending
+        : key === 'registrations' &&
+            filters.mode === 'service' &&
+            !registrations.length &&
+            (!facts.registrationTrackingStartedAt ||
+              filters.to < facts.registrationTrackingStartedAt.slice(0, 10))
           ? null
-          : (current.counts[key] ?? 0),
+          : key === 'returnRate' && current.counts.first === current.counts.pending
+            ? null
+            : (current.counts[key] ?? 0),
     previous:
       key === 'returnRate' && previous?.counts.first === previous?.counts.pending
         ? null
@@ -368,70 +439,88 @@ export function buildChurchReport(
           'People ticked present at one or more services during these dates. Each person counts once. Only completed attendance lists count.',
         first:
           'People whose earliest saved attendance is in these dates. This may not be their first visit to church.',
+        absent:
+          'People on the list who were not marked present at any service in this selection. Present and absent always add up to the names on the list. Shown only once every roll in the selection is closed.',
       } as Record<string, string>
     )[key],
   })
+  const personCells = (m: (typeof population)[number]) => [
+    m.displayName,
+    pretty(m.membershipStage),
+    pretty(m.status),
+    ('cellName' in m ? m.cellName : null) ?? groupName(m.primaryCellId),
+  ]
   const populationTable = table(
     'population',
     'People on the list at the end of this period',
     ['Name', 'Membership stage', 'Status', 'Group'],
-    population.map((m) =>
-      personRow(m.id, [
-        m.displayName,
-        pretty(m.membershipStage),
-        pretty(m.status),
-        ('cellName' in m ? m.cellName : null) ?? groupName(m.primaryCellId),
-      ]),
-    ),
+    sortedByName(population.map((m) => personRow(m.id, personCells(m)))),
   )
   const participantsTable = table(
     'participants',
     'People who attended',
-    ['Name', 'Services attended'],
-    [...participants].map((id) =>
-      personRow(id, [
-        memberById.get(id)?.displayName ?? 'Unknown member',
-        new Set(
-          selectedRows
-            .filter((r) => r.present && canonical(r.memberId) === id)
-            .map((r) => r.serviceId),
-        ).size,
-      ]),
+    /* The count is dropped for a single service: it would read 1 for everyone. */
+    serviceCount > 1 ? ['Name', `Services attended (of ${serviceCount})`] : ['Name'],
+    sortedByName(
+      [...participants].map((id) =>
+        personRow(id, [
+          memberById.get(id)?.displayName ?? 'Unknown member',
+          ...(serviceCount > 1
+            ? [
+                new Set(
+                  selectedRows
+                    .filter((r) => r.present && canonical(r.memberId) === id)
+                    .map((r) => r.serviceId),
+                ).size,
+              ]
+            : []),
+        ]),
+      ),
     ),
+  )
+  const absenteesTable = table(
+    'absentees',
+    'People not marked present',
+    ['Name', 'Membership stage', 'Status', 'Group'],
+    sortedByName((current.absentees ?? []).map((m) => personRow(m.id, personCells(m)))),
   )
   const registrationTable = table(
     'registrations',
     'People added to the list',
     ['Name', 'Added on', 'Membership stage', 'Service', 'Date source'],
-    registrations.map((r) =>
-      personRow(r.memberId, [
-        memberById.get(canonical(r.memberId))?.displayName ?? 'Unknown member',
-        r.registeredAt.slice(0, 10),
-        pretty(
-          memberState(memberById.get(canonical(r.memberId))!, r.registeredAt.slice(0, 10))
-            .membershipStage,
-        ),
-        r.serviceId
-          ? `${knownServices.get(r.serviceId)?.typeName ?? 'Service'} · ${knownServices.get(r.serviceId)?.date ?? ''}`
-          : 'Not linked to a service',
-        r.inferredFromProfile ? 'Profile creation date' : 'Registration record',
-      ]),
+    sortedByName(
+      registrations.map((r) =>
+        personRow(r.memberId, [
+          memberById.get(canonical(r.memberId))?.displayName ?? 'Unknown member',
+          r.registeredAt.slice(0, 10),
+          pretty(
+            memberState(memberById.get(canonical(r.memberId))!, r.registeredAt.slice(0, 10))
+              .membershipStage,
+          ),
+          r.serviceId
+            ? `${knownServices.get(r.serviceId)?.typeName ?? 'Service'} · ${knownServices.get(r.serviceId)?.date ?? ''}`
+            : 'Not linked to a service',
+          r.inferredFromProfile ? 'Profile creation date' : 'Registration record',
+        ]),
+      ),
     ),
   )
   const newcomerTable = table(
     'newcomers',
     'First recorded attendees and returns',
     ['Name', 'First attendance', 'Return outcome', 'Current stage', 'Current group'],
-    newcomers.map((n) => {
-      const m = memberById.get(n.id)
-      return personRow(n.id, [
-        m?.displayName ?? 'Unknown member',
-        n.first,
-        pretty(n.outcome),
-        pretty(m?.membershipStage ?? null),
-        groupName(m?.primaryCellId ?? null),
-      ])
-    }),
+    sortedByName(
+      newcomers.map((n) => {
+        const m = memberById.get(n.id)
+        return personRow(n.id, [
+          m?.displayName ?? 'Unknown member',
+          n.first,
+          pretty(n.outcome),
+          pretty(m?.membershipStage ?? null),
+          groupName(m?.primaryCellId ?? null),
+        ])
+      }),
+    ),
   )
   const servicesTable = table(
     'services',
@@ -498,6 +587,7 @@ export function buildChurchReport(
       metrics = [
         metric('registered', `Names on the list by ${reportDateLabel(filters.to)}`, 'population'),
         metric('participants', 'People marked present during these dates', 'participants'),
+        metric('absent', 'People not marked present', 'absentees'),
         metric(
           'registrations',
           filters.mode === 'service'
@@ -510,6 +600,7 @@ export function buildChurchReport(
       tables.push(
         populationTable,
         participantsTable,
+        absenteesTable,
         registrationTable,
         newcomerTable,
         servicesTable,
@@ -600,6 +691,7 @@ export function buildChurchReport(
       metrics = [
         metric('visits', 'Total attendances', 'attendances'),
         metric('participants', 'Unique people', 'participants'),
+        metric('absent', 'People not marked present', 'absentees'),
         metric(
           'average',
           filters.mode === 'day' || filters.mode === 'service'
@@ -618,22 +710,25 @@ export function buildChurchReport(
       tables.push(
         servicesTable,
         participantsTable,
+        absenteesTable,
         registrationTable,
         table(
           'attendances',
           'Recorded attendances',
           ['Name', 'Service date', 'Service type', 'Group at service'],
-          selectedRows
-            .filter((r) => r.present)
-            .map((r) => ({
-              ...personRow(r.memberId, [
-                memberById.get(canonical(r.memberId))?.displayName ?? 'Unknown member',
-                knownServices.get(r.serviceId)?.date ?? '',
-                knownServices.get(r.serviceId)?.typeName ?? '',
-                r.cellName ?? 'No group assigned',
-              ]),
-              id: `${r.serviceId}:${r.memberId}`,
-            })),
+          sortedByName(
+            selectedRows
+              .filter((r) => r.present)
+              .map((r) => ({
+                ...personRow(r.memberId, [
+                  memberById.get(canonical(r.memberId))?.displayName ?? 'Unknown member',
+                  knownServices.get(r.serviceId)?.date ?? '',
+                  knownServices.get(r.serviceId)?.typeName ?? '',
+                  r.cellName ?? 'No group assigned',
+                ]),
+                id: `${r.serviceId}:${r.memberId}`,
+              })),
+          ),
         ),
       )
       tally(
@@ -887,9 +982,22 @@ export function buildChurchReport(
   }
   const notes = [
     'People marked present counts each person once, using completed attendance lists. Open lists and lists waiting for approval are not counted yet.',
+    current.absentees
+      ? 'People marked present and people not marked present add up to the names on the list. Somebody who attended more than one service in this selection still counts once.'
+      : 'No absence figure is shown because at least one attendance list in this selection is still open or waiting for approval. An unmarked list means "not recorded yet", never "everybody was absent" — close it and the absence figures appear.',
     'Names on the list is the total by the end date, including names added before these dates and people of any active/inactive status. Service filters do not change this total.',
     'People added to the list counts profiles added during these dates, including imported profiles. It does not mean they first joined the church then.',
   ]
+  /*
+   * Only fires if somebody was marked present who is not on the list for this
+   * selection — a profile added after the end date, or one the group or stage
+   * filter excludes. Rare, but it is the one case where the subtraction above
+   * would not tally, so it is said out loud rather than quietly absorbed.
+   */
+  if (current.absentees && current.counts.present !== participants.size)
+    notes.push(
+      `${participants.size - (current.counts.present ?? 0)} people marked present are not counted in the names on the list for this selection, so present and absent do not add up to it here.`,
+    )
   if (
     filters.serviceTypeId &&
     facts.members.some(

@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { defaultReportFilters, reportAreas, reportFilterSchema } from '@/lib/reporting'
+import {
+  defaultReportFilters,
+  reportAreas,
+  reportFilterSchema,
+  reportStages,
+} from '@/lib/reporting'
 
 export const reportSearchSchema = z.object({
   area: z.enum(reportAreas).optional(),
@@ -12,7 +17,7 @@ export const reportSearchSchema = z.object({
   compare: z.boolean().optional(),
   serviceTypeId: z.string().uuid().nullable().optional(),
   groupId: z.string().uuid().nullable().optional(),
-  stage: z.enum(['first_timer', 'visitor', 'regular', 'member']).nullable().optional(),
+  stage: reportStages.nullable().optional(),
   returnWeeks: z.coerce.number().int().min(1).max(52).optional(),
 })
 
