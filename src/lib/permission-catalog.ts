@@ -146,10 +146,11 @@ export const PERMISSIONS = [
    * by different people. The secretary who imports a sign-up sheet is not
    * usually the person reading a cell leader's attendance list.
    *
-   * Each still requires the ordinary permission for the underlying act (see
-   * PERMISSION_REQUIRES): the AI only ever proposes, and a human reviews
-   * before anything is written. Granting `ai.attendance` to somebody who
-   * cannot mark attendance would be a button that fails at the last step.
+   * Neither id is authority to act on what the AI proposes. The AI only ever
+   * proposes; writing is still gated by the ordinary permission, checked at
+   * the point of writing. `ai.attendance` in particular does NOT imply
+   * `attendance.create` — see the note in PERMISSION_REQUIRES for why
+   * declaring it there would turn a role rename into a grant of authority.
    */
   'ai.members_import',
   'ai.attendance',
@@ -308,7 +309,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
         id: 'ai.attendance',
         label: 'Read an attendance list',
         description:
-          'Paste or photograph a list of names from a cell leader and let an AI match it against the roll. Every match is confirmed before anybody is marked present.',
+          'Paste or photograph a list of names from a cell leader and let an AI match it against the roll. Every match is confirmed before anybody is marked present. Grant “Take attendance” as well, or the review will have nothing to save to.',
       },
     ],
   },
@@ -731,13 +732,24 @@ export const PERMISSION_REQUIRES: Partial<Record<Permission, Permission[]>> = {
    */
   'ai.members_import': ['members.read', 'members.create'],
   /*
-   * Reading an attendance list is only ever a proposal: the matches are
-   * confirmed and then marked through the ordinary attendance path. Without
-   * the roster it has nothing to match against, and without `attendance.create`
-   * the review ends in a button that cannot save — a grant that fails at the
-   * last step is worse than no grant at all.
+   * Only the roster, deliberately — NOT `attendance.create`.
+   *
+   * It is tempting to declare the whole chain here, since reading a list ends
+   * in marking people present. But prerequisites are expanded and persisted
+   * on every save of a role (`updateRole` → `withPrerequisites`), so declaring
+   * `attendance.create` would mean that merely RENAMING a role that holds
+   * `ai.attendance` silently grants it the authority to mark attendance. A
+   * role migrated from the old `members.import_ai` would acquire, through a
+   * rename, a power nobody chose to give it.
+   *
+   * So the AI id carries only what it needs to read: the roster it matches
+   * names against. Marking remains a separate, deliberate grant, enforced at
+   * the point it matters — `ingestAttendanceList` checks `attendance.create`
+   * in its handler and refuses without it. The label on the Roles screen says
+   * so, so an administrator granting this alone is told what else is needed
+   * rather than discovering it at the end of a review.
    */
-  'ai.attendance': ['members.read', 'attendance.read', 'attendance.create'],
+  'ai.attendance': ['members.read'],
   /*
    * Recording a meeting means picking the cell and its members, so the cell
    * list and the roster are both load-bearing. Without them the screen opens
