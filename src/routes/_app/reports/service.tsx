@@ -81,8 +81,7 @@ function ServiceReportPage() {
         </Button>
         <h1 className="mt-4 font-display text-3xl font-light">Service summary</h1>
         <p className="mt-6 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
-          No gathering has been closed yet, so there is nothing to summarise. Take attendance and
-          press &ldquo;Done — close attendance&rdquo; first.
+          No gathering has been closed yet.
         </p>
       </div>
     )

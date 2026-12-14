@@ -117,12 +117,7 @@ function RolesPage() {
     <div className="mx-auto w-full max-w-4xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">Access</p>
-          <h1 className="hidden lg:block mt-2 font-display text-3xl font-light">Roles</h1>
-          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
-            A role is a set of permissions. Someone can hold several, and what they can do is
-            everything their roles allow put together.
-          </p>
+          <h1 className="hidden lg:block font-display text-3xl font-light">Roles</h1>
         </div>
         {mayCreate ? (
           <Button className="h-11" onClick={() => setDraft(EMPTY_DRAFT)}>
@@ -351,8 +346,7 @@ function RoleDialog({
         <DialogHeader>
           <DialogTitle>{draft.id ? `Edit ${draft.name || 'role'}` : 'New role'}</DialogTitle>
           <DialogDescription>
-            Tick what this role may do. Someone holding several roles gets everything all of them
-            allow.
+            Someone holding several roles gets everything all of them allow.
           </DialogDescription>
         </DialogHeader>
 

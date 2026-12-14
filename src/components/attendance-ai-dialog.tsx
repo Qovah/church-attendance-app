@@ -280,11 +280,11 @@ export function AttendanceAiDialog({
               'Attendance assist'
             )}
           </DialogTitle>
-          <DialogDescription>
-            {review
-              ? `${review.rows.length} ${review.rows.length === 1 ? 'person' : 'people'}`
-              : 'Bring a list, message or photo. We’ll help match the names to your members.'}
-          </DialogDescription>
+          {review ? (
+            <DialogDescription>
+              {review.rows.length} {review.rows.length === 1 ? 'person' : 'people'}
+            </DialogDescription>
+          ) : null}
           {review?.notes.length ? (
             <details className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
               <summary className="cursor-pointer">Worth knowing ({review.notes.length})</summary>

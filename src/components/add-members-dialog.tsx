@@ -365,10 +365,6 @@ function ComposeStep({ onDraft }: { onDraft: (draft: Draft) => void }) {
     <>
       <DialogHeader>
         <DialogTitle className="font-display text-2xl font-light">Add members</DialogTitle>
-        <DialogDescription>
-          Paste a list, attach a photo of a sign-up sheet, or upload a spreadsheet. Everything is
-          shown to you for checking before a single member is added.
-        </DialogDescription>
       </DialogHeader>
 
       {saved && saved.length > 0 ? (
@@ -404,9 +400,6 @@ function ComposeStep({ onDraft }: { onDraft: (draft: Draft) => void }) {
             }
             className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
-          <p className="text-xs text-muted-foreground">
-            A WhatsApp message or a text is fine. It does not need tidying up.
-          </p>
         </div>
 
         <div className="space-y-2">
@@ -2035,7 +2028,6 @@ function DoneStep({ outcome, onClose }: { outcome: Outcome; onClose: () => void 
           {outcome.inserted.toLocaleString()}{' '}
           {outcome.inserted === 1 ? 'member added' : 'members added'}
         </DialogTitle>
-        <DialogDescription>They are on the roll now and can be marked present.</DialogDescription>
       </DialogHeader>
 
       <div className="mt-4 space-y-3 rounded-xl border bg-card p-4 text-sm">

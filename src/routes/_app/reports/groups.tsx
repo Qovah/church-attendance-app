@@ -69,9 +69,6 @@ function GroupComparisonPage() {
       <header className="mt-4 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-light">Cell comparison</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            Average attendance rate, lowest first.
-          </p>
         </div>
 
         <Select

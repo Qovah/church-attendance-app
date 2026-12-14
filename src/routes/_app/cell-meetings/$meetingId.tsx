@@ -285,8 +285,7 @@ function VisitorDialog({
           <DialogHeader>
             <DialogTitle>Name a visitor</DialogTitle>
             <DialogDescription>
-              Somebody who came who is not on the roll. This does not add them as a member — that
-              stays a separate step, so nobody lands on the roll unreviewed.
+              This does not add them as a member — that stays a separate step.
             </DialogDescription>
           </DialogHeader>
 

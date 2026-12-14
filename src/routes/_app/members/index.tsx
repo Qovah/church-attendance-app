@@ -555,8 +555,7 @@ function MembersPage() {
             <DialogHeader>
               <DialogTitle>Move {selectedCount.toLocaleString()} into a cell</DialogTitle>
               <DialogDescription>
-                They will be grouped under that cell in reports and follow-up. It does not change
-                who checks them in — that is whoever is on registration.
+                They will be grouped under that cell in reports and follow-up.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-2 py-4">

@@ -147,14 +147,9 @@ function DuplicatesPage() {
       <div className="mx-auto max-w-lg text-center">
         <PartyPopper className="mx-auto size-10 text-accent" />
         <h1 className="mt-5 font-display text-3xl font-light">No duplicates left to review</h1>
-        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-          Every suspected pair has been decided. New ones appear here when an import or a
-          registration creates another possible match — or you can check the whole roll again now,
-          which also looks for names that were simply spelt two different ways.
-        </p>
         <Button
           variant="outline"
-          className="mt-5"
+          className="mt-6"
           disabled={rescan.isPending}
           onClick={() => rescan.mutate()}
         >
@@ -501,10 +496,7 @@ function ReviewDialog({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Keep {keep.displayName}, and fix the details</DialogTitle>
-          <DialogDescription>
-            The other record is merged into this one. Anything you change here is saved on the
-            surviving record — you are not limited to what either row says.
-          </DialogDescription>
+          <DialogDescription>The other record is merged into this one.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">

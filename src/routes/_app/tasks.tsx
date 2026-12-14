@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -40,10 +39,7 @@ function TasksPage() {
     <div className="mx-auto w-full max-w-4xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-light">Follow-up tasks</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            Work assigned to you or created by you, including tasks from automations.
-          </p>
+          <h1 className="font-display text-3xl font-light">Your follow-up tasks</h1>
         </div>
         {data.canCreate ? <CreateTaskDialog /> : null}
       </header>
@@ -214,9 +210,6 @@ function CreateTaskDialog() {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New follow-up task</DialogTitle>
-          <DialogDescription>
-            Choose an active staff account to take responsibility for this follow-up.
-          </DialogDescription>
         </DialogHeader>
         <form
           ref={form}

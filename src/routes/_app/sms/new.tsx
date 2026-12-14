@@ -152,9 +152,6 @@ function ComposePage() {
 
       <header className="mt-4">
         <h1 className="font-display text-3xl font-light">New campaign</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          Choose who it goes to, write it, then check the count and the cost before sending.
-        </p>
       </header>
 
       {blocked ? (

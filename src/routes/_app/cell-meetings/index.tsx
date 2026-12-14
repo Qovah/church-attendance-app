@@ -29,7 +29,6 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -76,8 +75,7 @@ function CellMeetingsPage() {
         <div>
           <h1 className="font-display text-2xl font-light lg:text-3xl">Cell meetings</h1>
           <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
-            A cell&rsquo;s own gathering, usually in a home. Kept separate from Sunday services:
-            missing one shows in these reports but never counts toward the absence follow-up.
+            Missing one shows in these reports but never counts toward the absence follow-up.
           </p>
         </div>
         {data.canCreate ? (
@@ -224,9 +222,6 @@ function RecordDialog({
         >
           <DialogHeader>
             <DialogTitle>Record a cell meeting</DialogTitle>
-            <DialogDescription>
-              Record it after it has happened, then mark who came on the next screen.
-            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4">

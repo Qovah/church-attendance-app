@@ -26,10 +26,6 @@ export function AuthLayout({ children }: { children: ReactNode }) {
             <br />
             <span className="text-sidebar-primary italic">accounted for.</span>
           </h1>
-          <p className="mt-6 text-[15px] leading-relaxed text-sidebar-foreground/70">
-            Attendance, absentees and follow-up for the whole congregation — taken in a few taps on
-            a Sunday morning.
-          </p>
         </div>
 
         <div className="relative flex items-end gap-10 border-t border-sidebar-border pt-6">

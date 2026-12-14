@@ -534,59 +534,25 @@ export function ReportView({
         <summary className="cursor-pointer font-medium">More reports and tools</summary>
         <div className="mt-3 grid gap-3 pb-1 sm:grid-cols-2">
           {[
-            {
-              to: '/reports/service',
-              icon: ClipboardList,
-              title: 'Service summary',
-              description: 'Attendance and registration details for one service.',
-            },
-            {
-              to: '/reports/watchlist',
-              icon: UserMinus,
-              title: 'Absence watchlist',
-              description: 'People who have missed consecutive gatherings.',
-            },
-            {
-              to: '/reports/trend',
-              icon: BarChart3,
-              title: 'Attendance trend',
-              description: 'Attendance across recent closed gatherings.',
-            },
-            {
-              to: '/reports/groups',
-              icon: Network,
-              title: 'Cell comparison',
-              description: 'Which cells need pastoral help.',
-            },
-            {
-              to: '/reports/regions',
-              icon: MapPin,
-              title: 'Regions and reporting',
-              description: 'Whether each cell was walked through, by region.',
-            },
-            {
-              to: '/reports/birthdays',
-              icon: Cake,
-              title: 'Birthdays by month',
-              description: 'People celebrating a birthday in each month.',
-            },
+            { to: '/reports/service', icon: ClipboardList, title: 'Service summary' },
+            { to: '/reports/watchlist', icon: UserMinus, title: 'Absence watchlist' },
+            { to: '/reports/trend', icon: BarChart3, title: 'Attendance trend' },
+            { to: '/reports/groups', icon: Network, title: 'Cell comparison' },
+            { to: '/reports/regions', icon: MapPin, title: 'Regions and reporting' },
+            { to: '/reports/birthdays', icon: Cake, title: 'Birthdays by month' },
             {
               to: '/reports/missing-birthdays',
               icon: CalendarPlus,
               title: 'Birthdays still to collect',
-              description: 'People whose birthday details are incomplete.',
             },
-          ].map(({ to, icon: Icon, title, description }) => (
+          ].map(({ to, icon: Icon, title }) => (
             <Link
               key={to}
               to={to}
               className="group flex items-center gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-accent/5"
             >
               <Icon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">{title}</span>
-                <span className="mt-0.5 block text-sm text-muted-foreground">{description}</span>
-              </span>
+              <span className="min-w-0 flex-1 font-medium">{title}</span>
               <ChevronRight
                 aria-hidden="true"
                 className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"

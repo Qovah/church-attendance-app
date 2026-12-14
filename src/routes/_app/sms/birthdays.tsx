@@ -85,8 +85,7 @@ function BirthdayAutomationPage() {
       <header className="mt-4">
         <h1 className="font-display text-3xl font-light">Birthday messages</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          One text, on the day, to anybody whose birthday we know the day of. A month on its own is
-          not enough. Nobody is ever texted twice for the same year, even if the job runs twice.
+          Nobody is ever texted twice for the same year, even if the job runs twice.
         </p>
       </header>
 

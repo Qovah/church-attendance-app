@@ -33,9 +33,6 @@ function CampaignsPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="hidden lg:block font-display text-3xl font-light">SMS</h1>
-          <p className="lg:mt-1.5 text-sm text-muted-foreground">
-            Text a segment of the roll — absentees, a ministry, this month's birthdays.
-          </p>
         </div>
         <Button asChild className="h-11">
           <Link to="/sms/new">
@@ -55,12 +52,7 @@ function CampaignsPage() {
         className="mt-5 flex items-center gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-accent/10"
       >
         <CakeSlice className="size-5 shrink-0 text-accent" />
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-medium">Birthday messages</span>
-          <span className="mt-0.5 block text-sm text-muted-foreground">
-            One text on the day, sent automatically or by hand.
-          </span>
-        </span>
+        <span className="min-w-0 flex-1 text-sm font-medium">Birthday messages</span>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
       </Link>
 
@@ -74,12 +66,7 @@ function CampaignsPage() {
       {campaigns.length === 0 ? (
         <div className="mt-6 flex items-start gap-3 rounded-xl border border-dashed p-6">
           <MessageSquare className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-          <div>
-            <p className="font-medium">No campaigns yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Every send is recorded here with who asked for it, who received it and what it cost.
-            </p>
-          </div>
+          <p className="font-medium">No campaigns yet</p>
         </div>
       ) : (
         <ul className="mt-6 space-y-2">
