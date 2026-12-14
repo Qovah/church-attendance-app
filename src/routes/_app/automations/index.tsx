@@ -34,10 +34,10 @@ function AutomationsPage() {
       ) : workflows.data.length === 0 ? (
         <div className="flex flex-col items-start gap-4 rounded-2xl border border-dashed bg-card p-8">
           <GitBranch className="size-8 text-muted-foreground" />
-          <h2 className="font-display text-2xl">Start with a blank canvas</h2>
-          <p className="max-w-lg text-sm leading-relaxed text-muted-foreground">
-            Combine events, conditions, waits, and actions to create the follow-up your people need.
-            Each workflow stays a draft until you activate it.
+          <h2 className="font-display text-2xl font-light">No workflows yet</h2>
+          <p className="max-w-lg text-sm text-muted-foreground">
+            Combine triggers, conditions, waits, and actions. Workflows stay in draft until
+            activated.
           </p>
           <Button asChild variant="outline">
             <Link to="/automations/new">

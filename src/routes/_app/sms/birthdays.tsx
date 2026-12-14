@@ -121,9 +121,8 @@ function BirthdayAutomationPage() {
         {!data.smsConfigured ? (
           <p className="mt-4 flex items-start gap-2 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-            SMS is not configured{data.smsReason ? ` (${data.smsReason})` : ''}, so no message can
-            leave — a run will report that it sent nothing rather than pretend. Turning this on now
-            is harmless, and it will start working when SMS does.
+            SMS is not configured{data.smsReason ? ` (${data.smsReason})` : ''}. Messages will not
+            send until SMS is enabled.
           </p>
         ) : null}
       </section>
@@ -156,10 +155,7 @@ function BirthdayAutomationPage() {
               </option>
             ))}
           </select>
-          <p className="text-xs text-muted-foreground">
-            Accra time. The job checks every hour and sends only on this one, so changing it here
-            takes effect the same day — no deploy needed.
-          </p>
+          <p className="text-xs text-muted-foreground">Accra time.</p>
         </div>
 
         <div className="mt-5 max-w-xs space-y-2">
@@ -174,9 +170,7 @@ function BirthdayAutomationPage() {
             className="h-11"
           />
           <p className="text-xs text-muted-foreground">
-            A safety limit, not a target. A normal day here is one or two birthdays, so a run that
-            hits this number means something is wrong with the dates — anybody over it is reported,
-            never dropped quietly.
+            Daily safety limit. Anyone over the cap is reported rather than silently skipped.
           </p>
         </div>
 

@@ -289,8 +289,7 @@ function AppAccess({
         <div className="mt-3 flex items-start gap-3 rounded-xl border bg-card px-4 py-3.5 text-sm">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
           <p>
-            {name} can sign in to the app. Change their role, deactivate the account or reset the
-            password from{' '}
+            {name} has an app login. Manage roles or password in{' '}
             <Link to="/users" className="underline underline-offset-4">
               Users
             </Link>
@@ -299,15 +298,11 @@ function AppAccess({
         </div>
       ) : (
         <div className="mt-3 rounded-xl border bg-card px-4 py-3.5">
-          <p className="text-sm text-muted-foreground">
-            {name} has no login and cannot open the app. Leading a cell does not need one — give
-            access only if they should see member records themselves.
-          </p>
+          <p className="text-sm text-muted-foreground">{name} does not have an app login.</p>
           {!hasPhone && !hasEmail ? (
             <p className="mt-2 flex items-start gap-2 text-sm text-destructive">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-              No phone number and no email address on record, and one of those is what they would
-              sign in with. Add one first.
+              Add a phone number or email address first.
             </p>
           ) : null}
           <Button
@@ -525,12 +520,11 @@ function DangerZone({ memberId, name }: { memberId: string; name: string }) {
       <h2 className="font-display text-2xl font-light">Delete</h2>
       <div className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3.5">
         <p className="text-sm text-muted-foreground">
-          Removes {name} from the database for good, along with their attendance history. If this is
-          the same person as another record, use{' '}
+          Permanently deletes {name} and their attendance history. To combine duplicate records, use{' '}
           <Link to="/duplicates" className="underline underline-offset-4">
             Duplicates
           </Link>{' '}
-          to merge them instead — that keeps both records&rsquo; history.
+          instead.
         </p>
         <Button className="mt-3" variant="destructive" onClick={() => setConfirming(true)}>
           <Trash2 className="size-4" />

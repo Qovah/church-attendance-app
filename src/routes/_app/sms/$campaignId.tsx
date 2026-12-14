@@ -161,31 +161,18 @@ function CampaignDetailPage() {
         <Stat label="Failed" value={anyReported ? failed : null} />
       </div>
 
-      {/*
-       * Stated rather than assumed. A zero in "Delivered" before any report
-       * has come back means "we have not been told yet", not "nobody got it",
-       * and those two readings lead to very different actions.
-       */}
       {!anyReported && data.batches.length > 0 ? (
         <p className="mt-3 text-sm text-muted-foreground">
-          No delivery reports yet. SimplySend sends a webhook when it has them, and anything still
-          unresolved after an hour is polled — use “Check delivery” to poll now.
+          No delivery reports yet. Use “Check delivery” to poll now.
         </p>
       ) : null}
       {anyReported && pending > 0 ? (
-        <p className="mt-3 text-sm text-muted-foreground">
-          {pending} still in flight. Delivery to a Ghanaian handset is not instant, so these are not
-          failures yet.
-        </p>
+        <p className="mt-3 text-sm text-muted-foreground">{pending} still pending delivery.</p>
       ) : null}
 
       {data.batches.length > 0 ? (
         <section className="mt-7">
           <h2 className="font-display text-xl font-light">Batches</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Sent in small groups, one cell at a time, so a failure narrows to people somebody knows
-            rather than a number.
-          </p>
           <div className="mt-3 overflow-hidden rounded-xl border bg-card">
             <Table>
               <TableHeader>
@@ -225,13 +212,7 @@ function CampaignDetailPage() {
       {total > 0 ? (
         <section className="mt-7">
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="font-display text-xl font-light">Recipients</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Our own roster — the provider gives no per-message IDs, so this is the record of who
-                it was aimed at.
-              </p>
-            </div>
+            <h2 className="font-display text-xl font-light">Recipients</h2>
             {pageCount > 1 ? (
               <div className="flex items-center gap-2">
                 <Button

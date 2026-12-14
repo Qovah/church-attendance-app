@@ -1,7 +1,7 @@
 import { ReviewFilterChip } from './review-filter-chip'
 import { Badge } from '@/components/ui/badge'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Check, ChevronLeft, Loader2, Sparkles } from 'lucide-react'
+import { Check, ChevronLeft, Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { analyseAttendanceNames } from '@/lib/attendance-intake'
 import { toast } from 'sonner'
@@ -247,7 +247,6 @@ export function AttendanceAiDialog({
     >
       <DialogTrigger asChild>
         <Button variant="outline" size="sm">
-          <Sparkles className="size-4" />
           Attendance assist
         </Button>
       </DialogTrigger>
@@ -517,11 +516,7 @@ export function AttendanceAiDialog({
                   disabled={busy || (!text.trim() && files.length === 0)}
                   onClick={() => ingest.mutate()}
                 >
-                  {ingest.isPending ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="size-4" />
-                  )}
+                  {ingest.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
                   Review attendance
                 </Button>
               </>
@@ -593,7 +588,7 @@ export function AttendanceAiDialog({
                                 key={candidate.id}
                                 aria-pressed={active}
                                 disabled={busy || match.kind === 'already_present'}
-                                className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring ${active ? 'border-primary bg-accent' : 'bg-background hover:bg-muted'}`}
+                                className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring ${active ? 'border-primary bg-muted' : 'bg-background hover:bg-muted/60'}`}
                                 onClick={() => pickMember(index, candidate.id)}
                               >
                                 <span className="min-w-0">

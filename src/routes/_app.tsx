@@ -120,6 +120,7 @@ const MOBILE_NAV_ORDER = [
   '/members',
   '/reports',
   '/groups',
+  '/cell-meetings',
   '/sms',
   '/duplicates',
   '/services',
@@ -234,10 +235,8 @@ function AppShell() {
             <div className="flex min-w-0 items-center gap-3 px-1.5 group-data-[collapsible=icon]:px-0">
               <Mark className="size-8 shrink-0" />
               <div className="min-w-0 group-data-[collapsible=icon]:hidden">
-                <p className="text-[10px] tracking-[0.2em] uppercase text-sidebar-foreground/65">
-                  Glory Hope
-                </p>
-                <p className="truncate font-display text-lg font-light">Attendance</p>
+                <p className="truncate font-display text-lg font-light">Glory Hope</p>
+                <p className="truncate text-xs text-sidebar-foreground/65">Attendance</p>
               </div>
               <SidebarTrigger
                 className="ml-auto shrink-0 lg:hidden"
@@ -308,11 +307,8 @@ function AppShell() {
               className="size-9"
               aria-label={expanded ? 'Collapse navigation' : 'Expand navigation'}
               aria-expanded={expanded}
-              title="Toggle navigation (Ctrl+B or ⌘B)"
+              title="Toggle navigation"
             />
-            <span className="hidden text-xs text-muted-foreground lg:inline" aria-hidden="true">
-              Ctrl/⌘ B
-            </span>
             <span className="h-4 border-l" aria-hidden="true" />
           </div>
           <p className="min-w-0 flex-1 truncate text-sm font-medium">{pageTitle}</p>

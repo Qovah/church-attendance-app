@@ -401,9 +401,7 @@ function WorkflowWorkspace({
         className={`absolute bottom-20 left-3 top-36 z-10 w-48 flex-col overflow-hidden rounded-2xl border bg-card shadow-sm sm:left-5 sm:top-28 ${showPalette ? 'flex' : 'hidden lg:flex'}`}
       >
         <div className="flex items-center justify-between border-b px-4 py-3">
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
-            Workflow blocks
-          </p>
+          <p className="text-xs font-medium text-muted-foreground">Workflow blocks</p>
           <Button
             variant="ghost"
             size="icon-sm"

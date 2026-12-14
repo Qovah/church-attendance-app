@@ -104,7 +104,7 @@ function LoginPage() {
         className="space-y-6"
       >
         <header>
-          <h2 className="font-display text-3xl font-light">Sign in</h2>
+          <h1 className="font-display text-3xl font-light">Sign in</h1>
         </header>
 
         <div className="space-y-2">

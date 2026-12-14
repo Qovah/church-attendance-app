@@ -85,9 +85,6 @@ function DetailTable({
                 {format === 'xlsx' ? 'Spreadsheet' : format.toUpperCase()}
               </Button>
             ))}
-            <p className="w-full text-xs text-muted-foreground">
-              Downloads include all records in this section using the report filters.
-            </p>
           </div>
         ) : null}
         {table.rows.length > 0 ? (
@@ -329,24 +326,26 @@ export function ReportView({
   }
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
-      <header className="flex flex-wrap items-center gap-2">
-        <h1 className="sr-only">Reports</h1>
-        <div className="min-w-32 flex-1">
-          <label htmlFor="report-area" className="sr-only">
-            Report
-          </label>
-          <select
-            id="report-area"
-            value={report.area}
-            className="h-11 w-full rounded-lg border bg-background px-3 text-sm"
-            onChange={(event) => changeArea(event.target.value)}
-          >
-            {reportAreas.map((area) => (
-              <option value={area} key={area}>
-                {reportTitles[area]}
-              </option>
-            ))}
-          </select>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+          <h1 className="hidden font-display text-3xl font-light lg:block">Reports</h1>
+          <div className="min-w-44 flex-1 sm:max-w-xs">
+            <label htmlFor="report-area" className="sr-only">
+              Report
+            </label>
+            <select
+              id="report-area"
+              value={report.area}
+              className="h-11 w-full rounded-lg border bg-background px-3 text-sm"
+              onChange={(event) => changeArea(event.target.value)}
+            >
+              {reportAreas.map((area) => (
+                <option value={area} key={area}>
+                  {reportTitles[area]}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -427,7 +426,7 @@ export function ReportView({
                 {labels[metric.key] ?? metric.label}
               </dt>
               <dd
-                className="mt-1 text-3xl font-semibold tabular-nums"
+                className="mt-1 font-display text-3xl font-light tabular-nums"
                 title={
                   metric.value === null
                     ? 'No registration records linked to this service.'
@@ -451,7 +450,9 @@ export function ReportView({
                 className="flex items-center justify-between gap-3 border-b pb-3 text-sm"
               >
                 <span className="text-muted-foreground">{row.label}</span>
-                <strong className="text-lg tabular-nums">{row.value}</strong>
+                <strong className="font-display text-xl font-light tabular-nums">
+                  {row.value}
+                </strong>
               </div>
             ))}
           </div>

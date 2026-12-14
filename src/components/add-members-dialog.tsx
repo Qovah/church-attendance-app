@@ -61,9 +61,9 @@ import {
   Info,
   Loader2,
   Paperclip,
-  Sparkles,
   Trash2,
   Undo2,
+  UserPlus,
   X,
 } from 'lucide-react'
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -227,7 +227,7 @@ export function AddMembersDialog({
     >
       <DialogTrigger asChild>
         <Button variant="outline">
-          <Sparkles className="size-4" />
+          <UserPlus className="size-4" />
           Add members
         </Button>
       </DialogTrigger>
@@ -368,22 +368,24 @@ function ComposeStep({ onDraft }: { onDraft: (draft: Draft) => void }) {
       </DialogHeader>
 
       {saved && saved.length > 0 ? (
-        <div className="mt-4 space-y-2 rounded-xl border bg-muted/40 p-3">
+        <div className="mt-4 space-y-2 rounded-lg bg-muted/40 p-3">
           <p className="text-xs font-medium text-muted-foreground">Waiting for you to finish</p>
-          {saved.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              disabled={resume.isPending}
-              onClick={() => resume.mutate(s.id)}
-              className="flex w-full items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2 text-left text-sm transition-colors hover:bg-muted disabled:opacity-60"
-            >
-              <span>{resume.isPending ? 'Opening…' : `${s.pending} to review`}</span>
-              <span className="text-xs text-muted-foreground">
-                {new Date(s.updatedAt).toLocaleDateString()}
-              </span>
-            </button>
-          ))}
+          <div className="divide-y rounded-md border bg-background">
+            {saved.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                disabled={resume.isPending}
+                onClick={() => resume.mutate(s.id)}
+                className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm transition-colors hover:bg-muted disabled:opacity-60"
+              >
+                <span>{resume.isPending ? 'Opening…' : `${s.pending} to review`}</span>
+                <span className="text-xs text-muted-foreground">
+                  {new Date(s.updatedAt).toLocaleDateString()}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
 
@@ -489,10 +491,7 @@ function ComposeStep({ onDraft }: { onDraft: (draft: Draft) => void }) {
                 Reading…
               </>
             ) : (
-              <>
-                <Sparkles className="size-4" />
-                Read the list
-              </>
+              'Read the list'
             )}
           </Button>
         </div>
@@ -1568,7 +1567,7 @@ function RowDetail({
       </div>
 
       {/* This person's stage and attendance, independent of everyone else's. */}
-      <div className="grid grid-cols-2 gap-3 rounded-xl border bg-background p-3">
+      <div className="grid grid-cols-2 gap-3 border-b pb-4">
         <Field label="Stage">
           <Select value={row.stage} onValueChange={(v) => onPatch({ stage: v as MembershipStage })}>
             <SelectTrigger className="w-full">

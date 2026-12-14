@@ -247,7 +247,7 @@ export function MemberCombobox({
                 onClick={() => pick(option)}
                 onMouseEnter={() => setActiveIndex(index)}
                 className={`flex cursor-pointer items-center gap-3 px-3 py-2 text-sm ${
-                  index === activeIndex ? 'bg-accent' : ''
+                  index === activeIndex ? 'bg-muted' : ''
                 }`}
               >
                 <span className="min-w-0 flex-1">

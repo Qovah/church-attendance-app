@@ -75,7 +75,7 @@ function AuditPage() {
     <div className="mx-auto w-full max-w-4xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="hidden lg:block font-display text-3xl font-light">Activity log</h1>
+          <h1 className="hidden font-display text-3xl font-light lg:block">Activity log</h1>
           <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-muted-foreground">
             Nothing here can be edited or removed — it is the record you check when a figure is
             disputed.
@@ -295,7 +295,7 @@ function AuditEntry({ entry }: { entry: AuditLogRow }) {
 function RawBlock({ label, value }: { label: string; value: unknown }) {
   return (
     <div>
-      <p className="text-[11px] tracking-[0.18em] text-muted-foreground uppercase">{label}</p>
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <pre className="mt-1 overflow-x-auto rounded-lg bg-secondary/50 p-3 text-xs leading-relaxed">
         {JSON.stringify(value, null, 2)}
       </pre>

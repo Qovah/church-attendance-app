@@ -65,8 +65,10 @@ function WatchlistPage() {
       <header className="mt-4 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="font-display text-3xl font-light">Absence watchlist</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            People who have missed {data.threshold} or more qualifying gatherings in a row.
+          <p className="mt-1 text-sm text-muted-foreground">
+            Missed {data.threshold}+ consecutive qualifying gatherings across the last{' '}
+            {data.occasionsConsidered} closed{' '}
+            {data.occasionsConsidered === 1 ? 'occasion' : 'occasions'}.
           </p>
         </div>
 
@@ -98,21 +100,6 @@ function WatchlistPage() {
           </Select>
         </div>
       </header>
-
-      {/*
-       * Provenance, not decoration. A watchlist that does not say what it
-       * measured invites someone to read a short streak as a long absence.
-       */}
-      <p className="mt-5 rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground">
-        Measured over the last{' '}
-        <strong className="text-foreground">{data.occasionsConsidered}</strong> closed{' '}
-        {data.occasionsConsidered === 1 ? 'occasion' : 'occasions'} that count toward the streak.{' '}
-        {data.anySundayCounts
-          ? 'Both Sunday services on the same date count as one occasion, so switching services never flags anyone.'
-          : 'Each service counts separately.'}{' '}
-        Midweek and prayer meetings are excluded. Nobody is counted absent from a gathering held
-        before they joined.
-      </p>
 
       {data.occasionsConsidered === 0 ? (
         <div className="mt-6 flex items-start gap-3 rounded-xl border border-dashed p-6">
@@ -171,10 +158,6 @@ function WatchlistPage() {
               </li>
             ))}
           </ul>
-
-          <p className="mt-4 text-xs text-muted-foreground">
-            Sending these people a message is phase 3. For now this is a call list.
-          </p>
         </>
       )}
     </div>

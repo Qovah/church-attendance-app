@@ -8,7 +8,6 @@ import { ChevronLeft } from 'lucide-react'
 import { MemberCombobox } from '@/components/member-combobox'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { BarRows } from '@/components/charts'
 import { defaultReportFilters, reportFilterSchema, reportPeriodRange } from '@/lib/reporting'
 import { saveBase64File } from '@/lib/download'
 import {
@@ -224,19 +223,19 @@ function EventsPage() {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[
           ['Events', data.rows.length],
-          ['Registrations · non-cancelled events', registrations],
-          ['Attended · completed events', attended],
-          ['Cancelled registrations · all events', cancelled],
+          ['Registrations', registrations],
+          ['Attended', attended],
+          ['Cancelled', cancelled],
         ].map(([label, value]) => (
           <div key={label} className="rounded-xl border bg-card p-4">
-            <p className="text-sm text-muted-foreground">{label}</p>
-            <p className="mt-2 text-3xl font-semibold tabular-nums">{value}</p>
+            <p className="text-xs text-muted-foreground">{label}</p>
+            <p className="mt-1 font-display text-3xl font-light tabular-nums">{value}</p>
           </div>
         ))}
       </div>
       {data.comparison && (
         <p className="text-sm text-muted-foreground">
-          Comparison: {data.comparison.from} to {data.comparison.to} — {data.previousRows.length}{' '}
+          Comparison ({data.comparison.from} to {data.comparison.to}): {data.previousRows.length}{' '}
           events,{' '}
           {data.previousRows
             .filter((row) => row.status !== 'cancelled')
@@ -245,14 +244,9 @@ function EventsPage() {
           {data.previousRows
             .filter((row) => row.status === 'completed')
             .reduce((sum, row) => sum + row.attended, 0)}{' '}
-          attendances. Leave comparison dates blank to use the preceding period of equal length.
+          attended.
         </p>
       )}
-      <p className="text-sm text-muted-foreground">
-        Registrations include people who subsequently cancelled. Attendance is provisional until an
-        event is marked completed. Attendance totals exclude cancelled and planned events. Each
-        person counts once per event.
-      </p>
       {data.rows.length === 0 ? (
         <div className="rounded-xl border border-dashed p-8">
           <h2 className="font-medium">No events in this period</h2>
@@ -262,63 +256,48 @@ function EventsPage() {
           </p>
         </div>
       ) : (
-        <>
-          <section className="rounded-xl border bg-card p-4">
-            <h2 className="mb-4 font-medium">Attendance by completed event</h2>
-            <BarRows
-              data={completed.map((row) => ({
-                key: row.id,
-                label: row.title,
-                sublabel: row.eventDate,
-                value: row.attended,
-                detail: `${row.attended} attended · ${row.registrations} registered`,
-              }))}
-              format={(value) => String(value)}
-            />
-          </section>
-          <div className="overflow-x-auto rounded-xl border">
-            <table className="w-full text-left text-sm">
-              <caption className="sr-only">Events in the selected date range</caption>
-              <thead className="bg-muted/40">
-                <tr>
-                  {['Event', 'Date', 'Status', 'Registrations', 'Attended', 'Cancelled'].map(
-                    (header) => (
-                      <th
-                        key={header}
-                        scope="col"
-                        className="whitespace-nowrap px-4 py-3 font-medium"
-                      >
-                        {header}
-                      </th>
-                    ),
-                  )}
+        <div className="overflow-x-auto rounded-xl border">
+          <table className="w-full text-left text-sm">
+            <caption className="sr-only">Events in the selected date range</caption>
+            <thead className="bg-muted/40">
+              <tr>
+                {['Event', 'Date', 'Status', 'Registrations', 'Attended', 'Cancelled'].map(
+                  (header) => (
+                    <th
+                      key={header}
+                      scope="col"
+                      className="whitespace-nowrap px-4 py-3 font-medium"
+                    >
+                      {header}
+                    </th>
+                  ),
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row) => (
+                <tr key={row.id} className="border-t">
+                  <td className="px-4 py-3">
+                    <button
+                      className="text-left font-medium text-primary underline-offset-4 hover:underline"
+                      onClick={() => setSelectedId(row.id)}
+                      aria-pressed={selectedId === row.id}
+                    >
+                      {row.title}
+                    </button>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3">{row.eventDate}</td>
+                  <td className="px-4 py-3 capitalize">{row.status}</td>
+                  <td className="px-4 py-3 tabular-nums">{row.registrations}</td>
+                  <td className="px-4 py-3 tabular-nums">
+                    {row.status === 'cancelled' ? '—' : row.attended}
+                  </td>
+                  <td className="px-4 py-3 tabular-nums">{row.cancelled}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {data.rows.map((row) => (
-                  <tr key={row.id} className="border-t">
-                    <td className="px-4 py-3">
-                      <button
-                        className="text-left font-medium text-primary underline-offset-4 hover:underline"
-                        onClick={() => setSelectedId(row.id)}
-                        aria-pressed={selectedId === row.id}
-                      >
-                        {row.title}
-                      </button>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">{row.eventDate}</td>
-                    <td className="px-4 py-3 capitalize">{row.status}</td>
-                    <td className="px-4 py-3 tabular-nums">{row.registrations}</td>
-                    <td className="px-4 py-3 tabular-nums">
-                      {row.status === 'cancelled' ? '—' : row.attended}
-                    </td>
-                    <td className="px-4 py-3 tabular-nums">{row.cancelled}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {selectedEvent && (
         <EventDetail
@@ -337,6 +316,7 @@ function EventsPage() {
 function EventForm({
   event,
   defaultDate,
+  embedded = false,
   onSaved,
   onCancel,
 }: {
@@ -347,6 +327,7 @@ function EventForm({
     status: 'planned' | 'completed' | 'cancelled'
   }
   defaultDate: string
+  embedded?: boolean
   onSaved: (id: string) => void | Promise<void>
   onCancel: () => void
 }) {
@@ -361,7 +342,7 @@ function EventForm({
   })
   return (
     <form
-      className="space-y-4 rounded-xl border bg-card p-5"
+      className={embedded ? 'space-y-4 border-y py-4' : 'space-y-4 rounded-xl border bg-card p-5'}
       onSubmit={(submit) => {
         submit.preventDefault()
         const form = new FormData(submit.currentTarget)
@@ -495,6 +476,7 @@ function EventDetail({
         <EventForm
           event={event}
           defaultDate={event.eventDate}
+          embedded
           onSaved={async () => {
             setEditing(false)
             await onChanged()

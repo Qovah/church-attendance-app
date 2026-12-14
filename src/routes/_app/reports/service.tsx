@@ -129,7 +129,7 @@ function Summary({ serviceId }: { serviceId: string }) {
 
   return (
     <section className="mt-6">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <Stat label="New registrations" value={String(data.newRegistrations)} />
         <Stat label="Present" value={String(data.present)} />
         {/*
@@ -216,7 +216,7 @@ function Breakdown({
 }) {
   return (
     <div className="rounded-xl border bg-card p-4">
-      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{title}</p>
+      <p className="text-sm font-medium">{title}</p>
       {rows.length === 0 ? (
         <p className="mt-3 text-sm text-muted-foreground">Nobody was marked present.</p>
       ) : (

@@ -68,9 +68,9 @@ function ChangePasswordPage() {
   return (
     <AuthLayout>
       <header>
-        <h2 className="font-display text-3xl font-light">
+        <h1 className="font-display text-3xl font-light">
           {forced ? 'Choose your password' : 'Change your password'}
-        </h2>
+        </h1>
         {forced ? (
           <p className="mt-2 text-sm text-muted-foreground">
             Your current password was set by an administrator, so somebody else knows it. Pick one

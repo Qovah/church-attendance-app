@@ -66,7 +66,13 @@ export function ConditionEditor({
                 label: item.replaceAll('_', ' '),
               }))
   return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-background p-3">
+    <div
+      className={
+        depth === 0
+          ? 'flex flex-col gap-3 rounded-lg border bg-background p-3'
+          : 'flex flex-col gap-3 border-l-2 border-border/80 pl-3 py-1'
+      }
+    >
       <Choice
         ariaLabel="Condition group type"
         value={value.kind}

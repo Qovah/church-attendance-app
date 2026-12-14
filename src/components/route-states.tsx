@@ -70,9 +70,11 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
 
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col items-start gap-4 py-10">
-      <div className="flex size-11 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
-        {offline ? <WifiOff className="size-5" /> : <AlertTriangle className="size-5" />}
-      </div>
+      {offline ? (
+        <WifiOff className="size-6 text-destructive" />
+      ) : (
+        <AlertTriangle className="size-6 text-destructive" />
+      )}
 
       <div className="space-y-1.5">
         <h1 className="font-display text-2xl font-light">
@@ -135,9 +137,7 @@ export function RouteNotFound({ what }: { what?: string }) {
 
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col items-start gap-4 py-10">
-      <div className="flex size-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-        <SearchX className="size-5" />
-      </div>
+      <SearchX className="size-6 text-muted-foreground" />
 
       <div className="space-y-1.5">
         <h1 className="font-display text-2xl font-light">{subject} does not exist</h1>
