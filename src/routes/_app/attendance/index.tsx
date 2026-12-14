@@ -95,9 +95,6 @@ function AttendanceIndexPage() {
     <div className="mx-auto w-full max-w-2xl">
       <header>
         <h1 className="hidden lg:block font-display text-3xl font-light">Attendance</h1>
-        <p className="lg:mt-1.5 text-sm text-muted-foreground">
-          Pick a gathering, then tap everyone who came.
-        </p>
       </header>
 
       {todaysServices.length > 0 ? (
@@ -308,8 +305,8 @@ function BackdateDialog({
         <DialogHeader>
           <DialogTitle>Mark another date</DialogTitle>
           <DialogDescription>
-            For catching up on a gathering nobody marked at the time. If attendance for that date
-            already exists, this opens it rather than starting a second one.
+            If attendance for that date already exists, this opens it rather than starting a second
+            one.
           </DialogDescription>
         </DialogHeader>
 

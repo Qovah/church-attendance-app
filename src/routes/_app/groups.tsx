@@ -272,18 +272,6 @@ function GroupsPage() {
           <h1 className="hidden font-display text-2xl font-light tracking-tight lg:block">
             Regions, cells &amp; ministries
           </h1>
-          {/*
-           * None of these is about who may take attendance. Anybody on staff
-           * can mark anybody present, whatever cell they are in and whether
-           * they are in one at all. This hierarchy is pastoral care: who
-           * notices, and who notices that *they* did not notice.
-           */}
-          <p className="max-w-[78ch] text-sm text-muted-foreground lg:mt-1.5">
-            A <span className="font-medium text-foreground">cell</span> is who shepherds a member —
-            each person belongs to one. A{' '}
-            <span className="font-medium text-foreground">region</span> groups cells, and its leader
-            is who follows up with cell leaders. Ministries are how people serve, and can overlap.
-          </p>
         </div>
         <Button onClick={() => setCreating({ type: 'region' })} className="shrink-0 self-start">
           <Plus className="size-4" />
@@ -973,12 +961,6 @@ function CreateDialog({
   })
 
   const label = GROUP_TYPE_LABELS[type].toLowerCase()
-  const blurb =
-    type === 'region'
-      ? 'A region holds cells. Its leader follows up with the cell leaders under them.'
-      : type === 'cell'
-        ? 'A cell is a group of members with a leader who looks after them.'
-        : 'A ministry groups people who serve together, for reports and messaging.'
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -991,7 +973,6 @@ function CreateDialog({
         >
           <DialogHeader>
             <DialogTitle>New {label}</DialogTitle>
-            <DialogDescription>{blurb}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4">
@@ -1118,8 +1099,8 @@ function EditDialog({
             <DialogTitle>Edit {GROUP_TYPE_LABELS[group.type].toLowerCase()}</DialogTitle>
             <DialogDescription>
               {group.type === 'region'
-                ? `${group.cellCount.toLocaleString()} ${group.cellCount === 1 ? 'cell' : 'cells'}, ${group.memberCount.toLocaleString()} ${group.memberCount === 1 ? 'member' : 'members'}. The leader here is who follows up with the cell leaders.`
-                : `${group.memberCount.toLocaleString()} ${group.memberCount === 1 ? 'member' : 'members'}. The leader here is who notices when one of them stops coming.`}
+                ? `${group.cellCount.toLocaleString()} ${group.cellCount === 1 ? 'cell' : 'cells'}, ${group.memberCount.toLocaleString()} ${group.memberCount === 1 ? 'member' : 'members'}`
+                : `${group.memberCount.toLocaleString()} ${group.memberCount === 1 ? 'member' : 'members'}`}
             </DialogDescription>
           </DialogHeader>
 

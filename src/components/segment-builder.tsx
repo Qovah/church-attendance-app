@@ -95,10 +95,6 @@ export function SegmentBuilder({
           selected={value.birthMonths ?? []}
           onChange={(birthMonths) => patch({ birthMonths })}
         />
-        <p className="mt-2 text-xs text-muted-foreground">
-          This is what replaces the twelve birthday tabs — March is a filter, not a list somebody
-          retypes each year.
-        </p>
       </div>
 
       {options.cells.length > 0 ? (

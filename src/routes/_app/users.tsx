@@ -336,16 +336,9 @@ function UsersPage() {
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 flex-1">
             {/* The top bar already names the page on a phone. */}
-            <p className="hidden text-[11px] tracking-[0.24em] text-muted-foreground uppercase lg:block">
-              Access
-            </p>
-            <h1 className="hidden font-display text-2xl font-light tracking-tight lg:mt-1 lg:block">
+            <h1 className="hidden font-display text-2xl font-light tracking-tight lg:block">
               Who can use this
             </h1>
-            <p className="max-w-[78ch] text-sm leading-relaxed text-muted-foreground lg:mt-1.5">
-              People sign in with their phone number or email and a password. You set the first one
-              and they must replace it immediately. Nobody can create their own account.
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
             {/*
@@ -843,12 +836,8 @@ function DeliverySettingDialog() {
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl font-light">
-            How new passwords are sent
+            How new passwords are sent by default
           </DialogTitle>
-          <DialogDescription>
-            The default when you give a member access. You can still choose a different one for an
-            individual person at the time.
-          </DialogDescription>
         </DialogHeader>
 
         <div className="mt-4 space-y-2">
@@ -987,11 +976,9 @@ function NewUserDialog({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl font-light">Add a person</DialogTitle>
-          <DialogDescription>
-            {tab === 'member'
-              ? 'Find them on the roll. Their login is linked to that record, so you are never typing a name the app already knows.'
-              : 'For somebody who is not on the roll at all. This creates an account only — no member record.'}
-          </DialogDescription>
+          {tab === 'manual' ? (
+            <DialogDescription>Creates an account only — no member record.</DialogDescription>
+          ) : null}
         </DialogHeader>
 
         {/* Two operations, not one form with a switch. */}

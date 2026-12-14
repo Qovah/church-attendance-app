@@ -334,7 +334,6 @@ export function AutomationEditor({
         <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>Execution history</DialogTitle>
-            <DialogDescription>The latest executions and their recorded steps.</DialogDescription>
           </DialogHeader>
           {history}
           {initial.id && !active && initial.status !== 'archived' ? (
@@ -355,10 +354,6 @@ export function AutomationEditor({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Leave without saving?</DialogTitle>
-            <DialogDescription>
-              Your workflow has unsaved changes. Stay here to save them, or discard these edits and
-              leave.
-            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button

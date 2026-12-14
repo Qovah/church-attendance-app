@@ -75,11 +75,10 @@ function AuditPage() {
     <div className="mx-auto w-full max-w-4xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">Access</p>
-          <h1 className="hidden lg:block mt-2 font-display text-3xl font-light">Activity log</h1>
+          <h1 className="hidden lg:block font-display text-3xl font-light">Activity log</h1>
           <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-muted-foreground">
-            Every change to a member, a cell, a roll or a login, newest first. Nothing here can be
-            edited or removed — it is the record you check when a figure is disputed.
+            Nothing here can be edited or removed — it is the record you check when a figure is
+            disputed.
           </p>
         </div>
       </header>
@@ -152,11 +151,11 @@ function AuditPage() {
           <ScrollText className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
           <div>
             <p className="font-medium">Nothing recorded here</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {search.entity || search.actor || data.offset > 0
-                ? 'No activity matches those filters. Try clearing them.'
-                : 'As soon as somebody edits a member, closes a roll or changes a role, it will appear here.'}
-            </p>
+            {search.entity || search.actor || data.offset > 0 ? (
+              <p className="mt-1 text-sm text-muted-foreground">
+                No activity matches those filters. Try clearing them.
+              </p>
+            ) : null}
           </div>
         </div>
       ) : (

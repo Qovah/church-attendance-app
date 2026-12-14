@@ -212,11 +212,7 @@ export function MemberForm({
       />
 
       {registrationServices ? (
-        <Field
-          label="Registered at service"
-          htmlFor="registrationServiceId"
-          hint="Optional. Records where this person registered; attendance is marked separately."
-        >
+        <Field label="Registered at service" htmlFor="registrationServiceId">
           <Picker
             id="registrationServiceId"
             value={values.registrationServiceId ?? NONE}
@@ -415,11 +411,7 @@ export function MemberForm({
       {canSeeContacts || canSeeAddress ? (
         <div className="grid gap-5 sm:grid-cols-2">
           {canSeeContacts ? (
-            <Field
-              label="Phone"
-              htmlFor="phone"
-              hint="For foreign numbers, include the country code, e.g. +44. Leave blank if they have none."
-            >
+            <Field label="Phone" htmlFor="phone">
               <Input
                 id="phone"
                 type="tel"
@@ -433,11 +425,7 @@ export function MemberForm({
           ) : null}
 
           {canSeeContacts ? (
-            <Field
-              label="Email"
-              htmlFor="email"
-              hint="Only needed if they should get their sign-in details by email."
-            >
+            <Field label="Email" htmlFor="email">
               <Input
                 id="email"
                 type="email"
@@ -471,11 +459,7 @@ export function MemberForm({
        * agree on what each status asks for.
        */}
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field
-          label="Employment or academic status"
-          htmlFor="employmentStatus"
-          hint="What they do — this decides which follow-up question is asked."
-        >
+        <Field label="Employment or academic status" htmlFor="employmentStatus">
           <Picker
             id="employmentStatus"
             value={values.employmentStatus ?? NONE}
@@ -532,11 +516,7 @@ export function MemberForm({
                 placeholder="e.g. Nurse"
               />
             </Field>
-            <Field
-              label="Industry"
-              htmlFor="industry"
-              hint="Education, healthcare, banking, manufacturing, agriculture, construction…"
-            >
+            <Field label="Industry" htmlFor="industry">
               <Input
                 id="industry"
                 value={values.industry ?? ''}
@@ -561,11 +541,7 @@ export function MemberForm({
         ) : null}
 
         {followUpFor(values.employmentStatus).skills ? (
-          <Field
-            label="Skills they could work with"
-            htmlFor="skills"
-            hint="Construction, car repairs, sewing, fashion, civil engineering, banking…"
-          >
+          <Field label="Skills they could work with" htmlFor="skills">
             <Input
               id="skills"
               value={values.skills ?? ''}
@@ -580,7 +556,7 @@ export function MemberForm({
           <Field
             label="What they do"
             htmlFor="otherStatus"
-            hint="In their own words. Saving “Other” on its own records nothing."
+            hint="Saving “Other” on its own records nothing."
           >
             <Input
               id="otherStatus"
@@ -721,11 +697,6 @@ function PossibleMatches({
           </li>
         ))}
       </ul>
-
-      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-        Opens in a new tab, so nothing typed here is lost. If none of them is the same person, carry
-        on — two people really can share a name.
-      </p>
     </output>
   )
 }

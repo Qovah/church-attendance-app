@@ -126,10 +126,7 @@ function Dashboard() {
     <div className="mx-auto max-w-5xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">
-            Roster overview
-          </p>
-          <h1 className="mt-2 font-display text-4xl leading-tight font-light sm:text-5xl">
+          <h1 className="font-display text-4xl leading-tight font-light sm:text-5xl">
             {data.active.toLocaleString()} active members
           </h1>
         </div>

@@ -43,28 +43,13 @@ function BirthdaysPage() {
       </Button>
 
       <header className="mt-4">
-        <h1 className="font-display text-3xl font-light">Birthdays</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          {/*
-           * Says what is missing, not just what is shown. Most records hold a
-           * month and no day, so "whose birthday is today?" has no answer for
-           * them — and somebody will look for one. The worklist is where that
-           * gets fixed.
-           */}
-          Grouped by month, because most records have no exact day. Days are collected one person at
-          a time on the{' '}
-          <Link to="/reports/missing-birthdays" className="underline underline-offset-4">
-            birthdays still to collect
-          </Link>{' '}
-          list.
-        </p>
+        <h1 className="font-display text-3xl font-light">Birthdays by month</h1>
       </header>
 
       <div className="mt-6 rounded-xl border bg-card p-4 sm:p-5">
         <h2 className="text-sm font-medium">Birthdays across the year</h2>
         <p className="mb-4 text-xs text-muted-foreground">
-          Tap a month to list it. {known} of {known + data.missingBirthMonth} active members have a
-          birth month recorded
+          {known} of {known + data.missingBirthMonth} active members have a birth month recorded
           {data.missingBirthMonth > 0
             ? `; ${data.missingBirthMonth} ${data.missingBirthMonth === 1 ? 'does' : 'do'} not`
             : ''}

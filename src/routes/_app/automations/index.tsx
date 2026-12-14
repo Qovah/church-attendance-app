@@ -13,14 +13,7 @@ function AutomationsPage() {
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-            Care, consistently
-          </p>
           <h1 className="font-display text-3xl font-light">Automations</h1>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-            Turn the way your church follows up into a workflow. Choose what starts it, connect the
-            steps, and see what happened.
-          </p>
         </div>
         <Button asChild className="h-11">
           <Link to="/automations/new">
