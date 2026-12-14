@@ -84,8 +84,8 @@ function BirthdayAutomationPage() {
 
       <header className="mt-4">
         <h1 className="font-display text-3xl font-light">Birthday messages</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          One automated SMS on each member&rsquo;s birthday when day and month are recorded.
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          Nobody is ever texted twice for the same year, even if the job runs twice.
         </p>
       </header>
 

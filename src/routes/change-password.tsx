@@ -71,11 +71,12 @@ function ChangePasswordPage() {
         <h1 className="font-display text-3xl font-light">
           {forced ? 'Choose your password' : 'Change your password'}
         </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {forced
-            ? 'Your current password was set by an administrator, so somebody else knows it. Pick one only you know to carry on.'
-            : 'You will stay signed in on this device.'}
-        </p>
+        {forced ? (
+          <p className="mt-2 text-sm text-muted-foreground">
+            Your current password was set by an administrator, so somebody else knows it. Pick one
+            only you know to carry on.
+          </p>
+        ) : null}
       </header>
 
       <form
@@ -105,11 +106,12 @@ function ChangePasswordPage() {
             id="next"
             type="password"
             autoComplete="new-password"
+            minLength={MIN_LENGTH}
+            placeholder={`at least ${MIN_LENGTH} characters`}
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             className="h-14 text-base"
           />
-          <p className="text-xs text-muted-foreground">At least {MIN_LENGTH} characters.</p>
         </div>
 
         <div className="space-y-2">

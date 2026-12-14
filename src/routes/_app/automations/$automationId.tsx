@@ -47,10 +47,7 @@ function AutomationDetailPage() {
       initial={data}
       history={
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">
-              Showing up to 50 recent executions. Select one to inspect its steps.
-            </p>
+          <div className="flex justify-end">
             <Button
               variant="outline"
               size="sm"
@@ -61,9 +58,7 @@ function AutomationDetailPage() {
             </Button>
           </div>
           {data.runs.length === 0 ? (
-            <p className="py-6 text-sm text-muted-foreground">
-              No executions yet. Published workflows start when their trigger matches.
-            </p>
+            <p className="py-6 text-sm text-muted-foreground">No executions yet.</p>
           ) : (
             <ul className="divide-y rounded-lg border">
               {data.runs.map((run) => (

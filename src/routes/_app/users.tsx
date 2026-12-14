@@ -337,9 +337,6 @@ function UsersPage() {
             <h1 className="hidden font-display text-2xl font-light tracking-tight lg:block">
               Users
             </h1>
-            <p className="text-sm text-muted-foreground lg:mt-1">
-              Staff accounts and role assignments.
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
             <DeliverySettingDialog />
@@ -796,12 +793,8 @@ function DeliverySettingDialog() {
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl font-light">
-            How new passwords are sent
+            How new passwords are sent by default
           </DialogTitle>
-          <DialogDescription>
-            The default when you give a member access. You can still choose a different one for an
-            individual person at the time.
-          </DialogDescription>
         </DialogHeader>
 
         <div className="mt-4 space-y-2">
@@ -940,11 +933,9 @@ function NewUserDialog({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl font-light">Add a person</DialogTitle>
-          <DialogDescription>
-            {tab === 'member'
-              ? 'Find them on the roll. Their login is linked to that record, so you are never typing a name the app already knows.'
-              : 'For somebody who is not on the roll at all. This creates an account only — no member record.'}
-          </DialogDescription>
+          {tab === 'manual' ? (
+            <DialogDescription>Creates an account only — no member record.</DialogDescription>
+          ) : null}
         </DialogHeader>
 
         {/* Two operations, not one form with a switch. */}

@@ -14,9 +14,6 @@ function AutomationsPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-light">Automations</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Follow-up workflows triggered by church events or run on demand.
-          </p>
         </div>
         <Button asChild className="h-11">
           <Link to="/automations/new">

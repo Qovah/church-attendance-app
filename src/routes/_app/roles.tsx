@@ -118,9 +118,6 @@ function RolesPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="hidden font-display text-3xl font-light lg:block">Roles</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Permission sets assigned to staff accounts.
-          </p>
         </div>
         {mayCreate ? (
           <Button className="h-11" onClick={() => setDraft(EMPTY_DRAFT)}>
@@ -318,8 +315,7 @@ function RoleDialog({
         <DialogHeader>
           <DialogTitle>{draft.id ? `Edit ${draft.name || 'role'}` : 'New role'}</DialogTitle>
           <DialogDescription>
-            Tick what this role may do. Someone holding several roles gets everything all of them
-            allow.
+            Someone holding several roles gets everything all of them allow.
           </DialogDescription>
         </DialogHeader>
 

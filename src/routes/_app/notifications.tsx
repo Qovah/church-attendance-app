@@ -27,9 +27,6 @@ function NotificationsPage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl font-light">Staff inbox</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            Notifications addressed to your account.
-          </p>
         </div>
         <Badge variant="secondary" aria-live="polite">
           {data.unread} unread
@@ -38,12 +35,7 @@ function NotificationsPage() {
       {data.rows.length === 0 ? (
         <div className="mt-6 flex gap-3 rounded-xl border border-dashed p-6">
           <Bell className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-          <div>
-            <p className="font-medium">Your inbox is clear</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Staff notifications from automations will appear here.
-            </p>
-          </div>
+          <p className="font-medium">Your inbox is clear</p>
         </div>
       ) : (
         <ul className="mt-6 space-y-3">

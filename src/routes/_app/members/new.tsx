@@ -66,9 +66,6 @@ function NewMemberPage() {
       </Button>
 
       <h1 className="mt-4 font-display text-3xl font-light">Add a member</h1>
-      <p className="mt-1.5 text-sm text-muted-foreground">
-        Only the name is required. Everything else can be filled in later.
-      </p>
 
       <div className="mt-8">
         <MemberForm

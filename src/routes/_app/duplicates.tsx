@@ -147,12 +147,9 @@ function DuplicatesPage() {
       <div className="mx-auto max-w-lg py-10 text-center">
         <Check className="mx-auto size-8 text-muted-foreground" />
         <h1 className="mt-4 font-display text-3xl font-light">No duplicates left to review</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          All suspected pairs have been decided. Run a check again to scan the full roll.
-        </p>
         <Button
           variant="outline"
-          className="mt-5"
+          className="mt-6"
           disabled={rescan.isPending}
           onClick={() => rescan.mutate()}
         >
@@ -493,10 +490,7 @@ function ReviewDialog({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Keep {keep.displayName}, and fix the details</DialogTitle>
-          <DialogDescription>
-            The other record is merged into this one. Anything you change here is saved on the
-            surviving record — you are not limited to what either row says.
-          </DialogDescription>
+          <DialogDescription>The other record is merged into this one.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">

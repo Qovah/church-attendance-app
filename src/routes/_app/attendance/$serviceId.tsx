@@ -880,10 +880,6 @@ function CloseDialog({
             className="h-11"
             placeholder="e.g. 480"
           />
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            The usher&rsquo;s total, if there was one. The gap between this and {presentCount} is a
-            direct measure of how much of the congregation we have names for.
-          </p>
         </div>
 
         <DialogFooter>

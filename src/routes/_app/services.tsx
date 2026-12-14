@@ -125,9 +125,6 @@ function ServicesPage() {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="hidden font-display text-3xl font-light lg:block">Services</h1>
-          <p className="text-sm text-muted-foreground lg:mt-1">
-            Gatherings tracked on the attendance screen, in display order.
-          </p>
         </div>
         <Button onClick={() => setCreating(true)} className="shrink-0">
           <Plus className="size-4" />
@@ -145,8 +142,7 @@ function ServicesPage() {
 
       {data.types.length === 0 ? (
         <p className="mt-8 rounded-xl border border-dashed px-5 py-10 text-center text-sm text-muted-foreground">
-          No kinds of service yet. Add your first one — most churches start with the Sunday
-          services, then add midweek and prayer meetings.
+          No kinds of service yet.
         </p>
       ) : null}
 
@@ -173,8 +169,7 @@ function ServicesPage() {
         <section className="mt-10">
           <h2 className="font-display text-xl font-light">Archived</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Not offered on the attendance screen any more. Their past figures are untouched and
-            still appear in reports.
+            Their past figures are untouched and still appear in reports.
           </p>
           <ul className="mt-4 divide-y rounded-xl border bg-card">
             {archived.map((t) => (
@@ -531,9 +526,6 @@ function CreateDialog({
         >
           <DialogHeader>
             <DialogTitle>Add a kind of service</DialogTitle>
-            <DialogDescription>
-              It will appear on the attendance screen straight away, at the bottom of the list.
-            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4">
