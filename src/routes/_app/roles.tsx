@@ -17,7 +17,7 @@
  */
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { KeyRound, Lock, Pencil, Plus, ShieldCheck, Trash2, Users } from 'lucide-react'
+import { KeyRound, Lock, Pencil, Plus, Trash2, Users } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -117,11 +117,9 @@ function RolesPage() {
     <div className="mx-auto w-full max-w-4xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">Access</p>
-          <h1 className="hidden lg:block mt-2 font-display text-3xl font-light">Roles</h1>
-          <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
-            A role is a set of permissions. Someone can hold several, and what they can do is
-            everything their roles allow put together.
+          <h1 className="hidden font-display text-3xl font-light lg:block">Roles</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Permission sets assigned to staff accounts.
           </p>
         </div>
         {mayCreate ? (
@@ -131,23 +129,6 @@ function RolesPage() {
           </Button>
         ) : null}
       </header>
-
-      {/*
-       * Said once, at the top. The reassurance matters as much as the warning
-       * did: somebody looking at a screen full of deletable roles needs to
-       * know the floor exists before they start editing.
-       */}
-      {mayEdit ? (
-        <div className="mt-6 flex items-start gap-3 rounded-xl border bg-card p-4">
-          <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" />
-          <p className="text-sm">
-            Every other role here can be changed or deleted, including your own. The one exception
-            is <span className="font-medium">System Administrator</span>: it always has every
-            permission, cannot be edited, and somebody must always hold it — so there is always an
-            account that can put things right.
-          </p>
-        </div>
-      ) : null}
 
       <ul className="mt-6 space-y-3">
         {roles.map((role) => (
@@ -160,10 +141,6 @@ function RolesPage() {
                     <Badge variant="outline" className="gap-1 text-[10px]">
                       <Lock className="size-3" />
                       Protected
-                    </Badge>
-                  ) : role.isSeeded ? (
-                    <Badge variant="outline" className="text-[10px]">
-                      Came with the app
                     </Badge>
                   ) : null}
                 </div>
@@ -184,16 +161,6 @@ function RolesPage() {
               </div>
 
               <div className="flex shrink-0 gap-2">
-                {/*
-                 * No Edit or Delete at all on the protected role, rather than
-                 * buttons that explain themselves only after being pressed.
-                 * The server refuses either way.
-                 */}
-                {role.isProtected ? (
-                  <p className="max-w-[16rem] text-xs text-muted-foreground">
-                    Locked so there is always a way back in.
-                  </p>
-                ) : null}
                 {mayEdit && !role.isProtected ? (
                   <Button
                     variant="outline"

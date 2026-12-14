@@ -124,10 +124,9 @@ function ServicesPage() {
     <div className="mx-auto w-full max-w-3xl">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="hidden lg:block font-display text-3xl font-light">Services</h1>
-          <p className="lg:mt-1.5 max-w-xl text-sm text-muted-foreground">
-            The kinds of gathering you take attendance for. These are the buttons your team sees on
-            a Sunday morning, in this order.
+          <h1 className="hidden font-display text-3xl font-light lg:block">Services</h1>
+          <p className="text-sm text-muted-foreground lg:mt-1">
+            Gatherings tracked on the attendance screen, in display order.
           </p>
         </div>
         <Button onClick={() => setCreating(true)} className="shrink-0">
@@ -136,29 +135,11 @@ function ServicesPage() {
         </Button>
       </header>
 
-      {/*
-       * The absence rule is the consequence of this screen that nobody would
-       * think to look for, so it is stated up front rather than left to be
-       * discovered one switch at a time.
-       */}
-      {active.length > 0 ? (
-        <p className="mt-6 rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">
-          {counted.length === 0 ? (
-            <>
-              <TriangleAlert className="mr-1.5 inline size-4 align-text-bottom text-destructive" />
-              None of these count toward pastoral follow-up, so the watchlist will stay empty. Turn
-              on “Counts toward follow-up” for your main service.
-            </>
-          ) : (
-            <>
-              Missing{' '}
-              <span className="font-medium text-foreground">
-                {counted.map((t) => t.name).join(' or ')}
-              </span>{' '}
-              is what puts a member on the follow-up list. The others are tracked but never counted
-              against anyone.
-            </>
-          )}
+      {active.length > 0 && counted.length === 0 ? (
+        <p className="mt-6 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          <TriangleAlert className="mr-1.5 inline size-4 align-text-bottom" />
+          None of these count toward pastoral follow-up. Turn on “Counts toward follow-up” for your
+          main service.
         </p>
       ) : null}
 

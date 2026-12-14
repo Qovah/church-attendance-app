@@ -104,7 +104,7 @@ function LoginPage() {
         className="space-y-6"
       >
         <header>
-          <h2 className="font-display text-3xl font-light">Sign in</h2>
+          <h1 className="font-display text-3xl font-light">Sign in</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Use your phone number or email, and your password.
           </p>

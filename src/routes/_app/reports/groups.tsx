@@ -97,13 +97,11 @@ function GroupComparisonPage() {
           shown below for reference only.
         </p>
       ) : (
-        <p className="mt-5 rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground">
+        <p className="mt-4 text-sm text-muted-foreground">
           Averaged over the last{' '}
-          <strong className="text-foreground">{data.servicesConsidered}</strong> closed{' '}
-          {data.servicesConsidered === 1 ? 'gathering' : 'gatherings'} that count toward the streak.{' '}
-          <strong className="text-foreground">Read a low rate as a question, not a verdict:</strong>{' '}
-          a cell whose leader never marks anyone looks exactly like a cell nobody attends. Check the
-          service summary for how complete each roll was before drawing a conclusion.
+          <strong className="font-medium text-foreground">{data.servicesConsidered}</strong> closed
+          qualifying {data.servicesConsidered === 1 ? 'gathering' : 'gatherings'}. Low rates can
+          reflect unreported rolls.
         </p>
       )}
 

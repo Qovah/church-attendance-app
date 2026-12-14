@@ -46,16 +46,14 @@ function AutomationDetailPage() {
       key={`${data.id}-${data.version}-${data.status}`}
       initial={data}
       history={
-        <section className="rounded-xl border bg-card p-5">
+        <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-xl">Execution history</h2>
-              <p className="mt-1 text-xs text-muted-foreground">
-                The latest 50 executions. Select one to inspect its steps.
-              </p>
-            </div>
+            <p className="text-xs text-muted-foreground">
+              Showing up to 50 recent executions. Select one to inspect its steps.
+            </p>
             <Button
               variant="outline"
+              size="sm"
               onClick={() => void workflow.refetch()}
               disabled={workflow.isFetching}
             >
@@ -67,9 +65,9 @@ function AutomationDetailPage() {
               No executions yet. Published workflows start when their trigger matches.
             </p>
           ) : (
-            <ul className="mt-4 flex flex-col gap-2">
+            <ul className="divide-y rounded-lg border">
               {data.runs.map((run) => (
-                <li key={run.id} className="rounded-lg border p-3">
+                <li key={run.id} className="p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Button
                       variant="ghost"
@@ -105,16 +103,16 @@ function AutomationDetailPage() {
             </ul>
           )}
           {selectedRun ? (
-            <div className="mt-5 border-t pt-4">
+            <div className="border-t pt-4">
               <h3 className="text-sm font-medium">Steps in this execution</h3>
               {trace.length === 0 ? (
                 <p className="mt-2 text-sm text-muted-foreground">
                   No recorded steps in the loaded history.
                 </p>
               ) : (
-                <ol className="mt-3 flex flex-col gap-2">
+                <ol className="mt-3 divide-y rounded-lg border">
                   {trace.map((node) => (
-                    <li key={node.id} className="rounded-lg border p-3">
+                    <li key={node.id} className="p-3">
                       <div className="flex justify-between gap-2 text-sm">
                         <span>
                           {data.graph.nodes.find((definition) => definition.id === node.nodeId)
@@ -132,7 +130,7 @@ function AutomationDetailPage() {
               )}
             </div>
           ) : null}
-        </section>
+        </div>
       }
     />
   )

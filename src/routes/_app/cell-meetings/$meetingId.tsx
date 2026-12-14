@@ -133,7 +133,7 @@ function CellMeetingPage() {
         {meeting.notes ? <p className="mt-3 text-sm">{meeting.notes}</p> : null}
       </header>
 
-      <div className="sticky top-0 z-10 mt-6 flex flex-wrap items-center justify-between gap-3 border-y bg-background/95 py-3 backdrop-blur">
+      <div className="sticky top-0 z-10 mt-6 flex flex-wrap items-center justify-between gap-3 border-y bg-background py-3">
         <p className="text-sm font-medium" aria-live="polite">
           {meeting.presentCount} of {meeting.rosterSize} present
           {meeting.visitorCount > 0 ? ` · ${meeting.visitorCount} visiting` : ''}

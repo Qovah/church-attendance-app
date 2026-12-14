@@ -173,7 +173,7 @@ export const NAV_CATEGORIES = [
     id: 'gatherings',
     label: 'Gatherings',
     icon: CalendarDays,
-    paths: ['/attendance', '/services'],
+    paths: ['/attendance', '/cell-meetings', '/services'],
   },
   {
     id: 'care',

@@ -38,7 +38,6 @@ import {
   Plus,
   Search,
   Trash2,
-  UserRound,
 } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
 import { toast } from 'sonner'
@@ -272,17 +271,8 @@ function GroupsPage() {
           <h1 className="hidden font-display text-2xl font-light tracking-tight lg:block">
             Regions, cells &amp; ministries
           </h1>
-          {/*
-           * None of these is about who may take attendance. Anybody on staff
-           * can mark anybody present, whatever cell they are in and whether
-           * they are in one at all. This hierarchy is pastoral care: who
-           * notices, and who notices that *they* did not notice.
-           */}
-          <p className="max-w-[78ch] text-sm text-muted-foreground lg:mt-1.5">
-            A <span className="font-medium text-foreground">cell</span> is who shepherds a member —
-            each person belongs to one. A{' '}
-            <span className="font-medium text-foreground">region</span> groups cells, and its leader
-            is who follows up with cell leaders. Ministries are how people serve, and can overlap.
+          <p className="text-sm text-muted-foreground lg:mt-1">
+            Regions, cells for pastoral care, and ministries.
           </p>
         </div>
         <Button onClick={() => setCreating({ type: 'region' })} className="shrink-0 self-start">
@@ -570,7 +560,7 @@ function SectionHeading({
   onAdd?: () => void
 }) {
   return (
-    <div className="sticky top-0 z-[2] flex items-center gap-2 border-y bg-muted/60 px-3.5 py-2 text-[10.5px] font-semibold tracking-[0.12em] text-muted-foreground uppercase backdrop-blur">
+    <div className="sticky top-0 z-[2] flex items-center gap-2 border-y bg-muted px-3.5 py-2 text-[10.5px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">
       <span>{title}</span>
       <span className="opacity-60">{count}</span>
       <span className="ml-auto flex items-center gap-3 normal-case">{action}</span>
@@ -643,19 +633,6 @@ const Archived = () => (
   </Badge>
 )
 
-function Stat({ n, label, alert = false }: { n: string; label: string; alert?: boolean }) {
-  return (
-    <div className="rounded-lg border bg-muted/30 px-3 py-2.5">
-      <div
-        className={`font-display text-xl font-normal tabular-nums ${alert ? 'text-destructive' : ''}`}
-      >
-        {n}
-      </div>
-      <div className="mt-0.5 text-[11px] text-muted-foreground">{label}</div>
-    </div>
-  )
-}
-
 function DetailSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="mt-6">
@@ -717,11 +694,23 @@ function Detail({
           <ChevronLeft className="size-4.5" />
         </button>
         <div className="min-w-0 flex-1">
-          <h2 className="font-display text-2xl font-light tracking-tight">{group.name}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-2xl font-light tracking-tight">{group.name}</h2>
+            {!group.isActive ? <Archived /> : null}
+          </div>
           <p className="mt-1.5 text-xs text-muted-foreground">
             {group.type === 'region' ? (
               <>
-                Region ·{' '}
+                Region · {group.cellCount.toLocaleString()}{' '}
+                {group.cellCount === 1 ? 'cell' : 'cells'} · {group.memberCount.toLocaleString()}{' '}
+                {group.memberCount === 1 ? 'member' : 'members'}
+                {unled > 0 ? (
+                  <>
+                    {' '}
+                    · <span className="text-destructive">{unled} without a leader</span>
+                  </>
+                ) : null}{' '}
+                ·{' '}
                 {group.leaderName ? (
                   <>led by {group.leaderName}</>
                 ) : (
@@ -734,15 +723,19 @@ function Detail({
                 <span className="font-medium text-foreground">
                   {group.regionName ?? 'no region'}
                 </span>{' '}
-                ·{' '}
+                · {group.memberCount.toLocaleString()}{' '}
+                {group.memberCount === 1 ? 'member' : 'members'} ·{' '}
                 {group.leaderName ? (
                   <>led by {group.leaderName}</>
                 ) : (
-                  <span className="text-destructive">no leader — nobody marks this roll</span>
+                  <span className="text-destructive">no leader named</span>
                 )}
               </>
             ) : (
-              <>Ministry · church-wide, so it spans every region</>
+              <>
+                Ministry · {group.memberCount.toLocaleString()} serving
+                {group.leaderName ? ` · led by ${group.leaderName}` : ''}
+              </>
             )}
           </p>
         </div>
@@ -751,27 +744,6 @@ function Detail({
             <Pencil className="size-4" />
             Edit
           </Button>
-        )}
-      </div>
-
-      <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        {group.type === 'region' ? (
-          <>
-            <Stat n={group.cellCount.toLocaleString()} label="Cells" />
-            <Stat n={group.memberCount.toLocaleString()} label="Members" />
-            <Stat n={unled.toLocaleString()} label="Without a leader" alert={unled > 0} />
-            <Stat n={group.isActive ? 'Active' : 'Archived'} label="Status" />
-          </>
-        ) : (
-          <>
-            <Stat
-              n={group.memberCount.toLocaleString()}
-              label={group.type === 'cell' ? 'Members' : 'Serving'}
-            />
-            <Stat n={group.leaderName ? '1' : '0'} label="Leader" alert={!group.leaderName} />
-            <Stat n={group.isActive ? 'Active' : 'Archived'} label="Status" />
-            <Stat n={group.type === 'cell' ? (group.regionName ?? '—') : 'All'} label="Region" />
-          </>
         )}
       </div>
 
@@ -852,12 +824,11 @@ function Detail({
 
       {group.isUnassignedBucket ? (
         <p className="mt-6 text-xs leading-relaxed text-muted-foreground">
-          Built in.{' '}
+          Built-in unassigned bucket for{' '}
           {group.type === 'region'
-            ? 'Cells nobody has filed yet'
-            : 'Everyone in this region with no real cell'}{' '}
-          sits here, so the gap stays visible instead of making them quietly absent every week. The
-          app looks it up by flag, so it cannot be renamed, archived or deleted.
+            ? 'cells not yet assigned to a region'
+            : 'members in this region not yet placed in a cell'}
+          . Cannot be renamed, archived, or deleted.
         </p>
       ) : (
         <div className="mt-6 flex flex-wrap gap-2">
@@ -873,10 +844,6 @@ function Detail({
               Move everyone out
             </Button>
           ) : null}
-          <Button variant="outline" size="sm" onClick={() => onEdit(group)}>
-            <UserRound className="size-4" />
-            {group.leaderName ? 'Change leader' : 'Name a leader'}
-          </Button>
           <Button variant="outline" size="sm" onClick={() => onToggleActive(group)}>
             {group.isActive ? (
               <Archive className="size-4" />
@@ -1244,7 +1211,7 @@ function ReassignDialog({
                       and three identical rows is how a member ends up in the
                       wrong region. */}
                   {qualifiedCellName(c.name, c.regionName)}
-                  {c.isUnassignedBucket ? ' (no leader — nobody will be looking after them)' : ''}
+                  {c.isUnassignedBucket ? ' (unassigned)' : ''}
                 </SelectItem>
               ))}
             </SelectContent>

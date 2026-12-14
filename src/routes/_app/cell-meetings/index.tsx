@@ -75,9 +75,8 @@ function CellMeetingsPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-light lg:text-3xl">Cell meetings</h1>
-          <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
-            A cell&rsquo;s own gathering, usually in a home. Kept separate from Sunday services:
-            missing one shows in these reports but never counts toward the absence follow-up.
+          <p className="mt-1 text-sm text-muted-foreground">
+            Cell gatherings, tracked separately from church services.
           </p>
         </div>
         {data.canCreate ? (

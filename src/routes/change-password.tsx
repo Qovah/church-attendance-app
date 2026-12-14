@@ -68,9 +68,9 @@ function ChangePasswordPage() {
   return (
     <AuthLayout>
       <header>
-        <h2 className="font-display text-3xl font-light">
+        <h1 className="font-display text-3xl font-light">
           {forced ? 'Choose your password' : 'Change your password'}
-        </h2>
+        </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {forced
             ? 'Your current password was set by an administrator, so somebody else knows it. Pick one only you know to carry on.'
@@ -109,10 +109,7 @@ function ChangePasswordPage() {
             onChange={(e) => setNewPassword(e.target.value)}
             className="h-14 text-base"
           />
-          <p className="text-xs text-muted-foreground">
-            At least {MIN_LENGTH} characters. A short phrase you will remember beats a clever word
-            you will not.
-          </p>
+          <p className="text-xs text-muted-foreground">At least {MIN_LENGTH} characters.</p>
         </div>
 
         <div className="space-y-2">

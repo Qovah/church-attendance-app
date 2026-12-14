@@ -87,19 +87,13 @@ export function SegmentBuilder({
         onChange={(maritalStatuses) => patch({ maritalStatuses })}
       />
 
-      <div>
-        <ToggleChips
-          label="Month of Birth"
-          anyLabel="Any month"
-          options={MONTHS}
-          selected={value.birthMonths ?? []}
-          onChange={(birthMonths) => patch({ birthMonths })}
-        />
-        <p className="mt-2 text-xs text-muted-foreground">
-          This is what replaces the twelve birthday tabs — March is a filter, not a list somebody
-          retypes each year.
-        </p>
-      </div>
+      <ToggleChips
+        label="Month of Birth"
+        anyLabel="Any month"
+        options={MONTHS}
+        selected={value.birthMonths ?? []}
+        onChange={(birthMonths) => patch({ birthMonths })}
+      />
 
       {options.cells.length > 0 ? (
         <ToggleChips
@@ -134,16 +128,8 @@ export function SegmentBuilder({
             selected={value.ageGroupsReported ?? []}
             onChange={(ageGroupsReported) => patch({ ageGroupsReported })}
           />
-          {/*
-           * Said plainly, because the overlap is real: this roster holds both
-           * "13 to 19" and "16 to 21" from different versions of the form, so
-           * a 17-year-old may be filed under either. Selecting one bracket can
-           * miss people the other bracket holds.
-           */}
           <p className="mt-2 text-xs text-muted-foreground">
-            Brackets are exactly as each person reported them at signup, and older forms used
-            different ranges that overlap — so these are approximate and do not update as people get
-            older.
+            Self-reported at signup; older forms used overlapping ranges.
           </p>
         </div>
       ) : null}
@@ -172,8 +158,7 @@ export function SegmentBuilder({
           ))}
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          Uses the same rule as the absence watchlist: consecutive closed gatherings that count
-          toward the streak, never counting a service held before someone joined.
+          Consecutive missed qualifying services since joining.
         </p>
       </div>
     </div>

@@ -84,19 +84,21 @@ function NotificationsPage() {
           ))}
         </ul>
       )}
-      <div className="mt-5 flex items-center justify-between gap-3">
-        <Button
-          variant="outline"
-          disabled={offset === 0}
-          onClick={() => setOffset(Math.max(0, offset - 50))}
-        >
-          Previous
-        </Button>
-        <span className="text-sm text-muted-foreground">Page {Math.floor(offset / 50) + 1}</span>
-        <Button variant="outline" disabled={!data.hasMore} onClick={() => setOffset(offset + 50)}>
-          Next
-        </Button>
-      </div>
+      {offset > 0 || data.hasMore ? (
+        <div className="mt-5 flex items-center justify-between gap-3">
+          <Button
+            variant="outline"
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(0, offset - 50))}
+          >
+            Previous
+          </Button>
+          <span className="text-sm text-muted-foreground">Page {Math.floor(offset / 50) + 1}</span>
+          <Button variant="outline" disabled={!data.hasMore} onClick={() => setOffset(offset + 50)}>
+            Next
+          </Button>
+        </div>
+      ) : null}
     </div>
   )
 }

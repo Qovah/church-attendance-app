@@ -404,11 +404,6 @@ export function RegionCellPicker({
           searchPlaceholder="Type a region"
           emptyText="No region by that name."
         />
-        {showHints ? (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            Pick the region first — the cells follow.
-          </p>
-        ) : null}
       </div>
 
       <div className="space-y-2">
@@ -429,12 +424,8 @@ export function RegionCellPicker({
           searchPlaceholder="Type a cell or its leader"
           emptyText="No cell in this region matches."
         />
-        {showHints ? (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {region === null
-              ? 'Enabled once a region is chosen.'
-              : 'Whoever leads this cell looks after them. A red dot means nobody does yet.'}
-          </p>
+        {showHints && region !== null ? (
+          <p className="text-xs text-muted-foreground">Red dot indicates no leader assigned.</p>
         ) : null}
       </div>
     </div>

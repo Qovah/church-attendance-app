@@ -70,11 +70,8 @@ function RegionAccountabilityPage() {
       <header className="mt-4 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-light lg:text-3xl">Regions and reporting</h1>
-          <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
-            Whether each cell was actually walked through, by region. A cell that{' '}
-            <span className="font-medium text-foreground">reported nobody present</span> is a real
-            zero; a cell that <span className="font-medium text-foreground">never reported</span> is
-            a question for its leader. Only gatherings whose roll has been closed are counted.
+          <p className="mt-1 text-sm text-muted-foreground">
+            Cell roll completion by region across closed gatherings.
           </p>
         </div>
 
@@ -162,8 +159,7 @@ function RegionAccountabilityPage() {
           <section className="mt-9">
             <h2 className="font-display text-xl font-light">Who reported, when</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              A tick means the cell was reported; the number under it is how many of its members
-              were marked present.
+              Tick indicates reported; number below shows members marked present.
             </p>
 
             <div className="mt-4 overflow-x-auto rounded-xl border bg-card">

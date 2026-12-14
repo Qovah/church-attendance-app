@@ -13,13 +13,9 @@ function AutomationsPage() {
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-            Care, consistently
-          </p>
           <h1 className="font-display text-3xl font-light">Automations</h1>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-            Turn the way your church follows up into a workflow. Choose what starts it, connect the
-            steps, and see what happened.
+          <p className="mt-1 text-sm text-muted-foreground">
+            Follow-up workflows triggered by church events or run on demand.
           </p>
         </div>
         <Button asChild className="h-11">
@@ -41,10 +37,10 @@ function AutomationsPage() {
       ) : workflows.data.length === 0 ? (
         <div className="flex flex-col items-start gap-4 rounded-2xl border border-dashed bg-card p-8">
           <GitBranch className="size-8 text-muted-foreground" />
-          <h2 className="font-display text-2xl">Start with a blank canvas</h2>
-          <p className="max-w-lg text-sm leading-relaxed text-muted-foreground">
-            Combine events, conditions, waits, and actions to create the follow-up your people need.
-            Each workflow stays a draft until you activate it.
+          <h2 className="font-display text-2xl font-light">No workflows yet</h2>
+          <p className="max-w-lg text-sm text-muted-foreground">
+            Combine triggers, conditions, waits, and actions. Workflows stay in draft until
+            activated.
           </p>
           <Button asChild variant="outline">
             <Link to="/automations/new">

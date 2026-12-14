@@ -26,8 +26,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  ShieldCheck,
-  TriangleAlert,
   UserPlus,
   X,
 } from 'lucide-react'
@@ -336,28 +334,14 @@ function UsersPage() {
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 flex-1">
             {/* The top bar already names the page on a phone. */}
-            <p className="hidden text-[11px] tracking-[0.24em] text-muted-foreground uppercase lg:block">
-              Access
-            </p>
-            <h1 className="hidden font-display text-2xl font-light tracking-tight lg:mt-1 lg:block">
-              Who can use this
+            <h1 className="hidden font-display text-2xl font-light tracking-tight lg:block">
+              Users
             </h1>
-            <p className="max-w-[78ch] text-sm leading-relaxed text-muted-foreground lg:mt-1.5">
-              People sign in with their phone number or email and a password. You set the first one
-              and they must replace it immediately. Nobody can create their own account.
+            <p className="text-sm text-muted-foreground lg:mt-1">
+              Staff accounts and role assignments.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
-            {/*
-             * What each role can do is editable data, so this is a link to
-             * where it is edited rather than a copy that would go stale.
-             */}
-            <Button asChild variant="outline" className="h-11">
-              <Link to="/roles">
-                <ShieldCheck className="size-4" />
-                Roles
-              </Link>
-            </Button>
             <DeliverySettingDialog />
             <NewUserDialog onCreated={refresh} roles={roles} />
           </div>
@@ -675,47 +659,22 @@ function UserDetail({
               </Badge>
             ) : null}
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground tabular-nums">
-            {phone || realEmail || 'No way to sign in'}
-          </p>
-          {/*
-           * `fetchUsers` does not return a last-sign-in time, so this says the
-           * one thing that is actually known. Claiming "last seen" from
-           * `createdAt` would be a confident wrong answer.
-           */}
-          <p className="mt-0.5 text-xs text-muted-foreground">Added {formatDate(user.createdAt)}</p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            {user.banned ? (
-              <Badge variant="outline">Deactivated</Badge>
-            ) : (
-              <Badge variant="secondary">Active</Badge>
-            )}
-            {user.mustChangePassword && !user.banned ? (
-              <Badge variant="outline" className="border-primary/40 text-primary">
-                Temporary password
-              </Badge>
-            ) : null}
-          </div>
+          {user.banned || user.mustChangePassword ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {user.banned ? <Badge variant="outline">Deactivated</Badge> : null}
+              {user.mustChangePassword && !user.banned ? (
+                <Badge variant="outline" className="border-primary/40 text-primary">
+                  Temporary password
+                </Badge>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
-      {user.mustChangePassword && !user.banned ? (
-        <div className="mt-5 flex items-start gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-primary" />
-          <p className="text-sm leading-relaxed">
-            The password somebody read out to {user.name.split(/\s+/)[0]} still works. It stops the
-            moment they sign in and choose their own — until then, whoever set it knows a live
-            credential.
-          </p>
-        </div>
-      ) : null}
-
       <section className="mt-6">
         <h3 className="text-sm font-medium">Roles</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Tap to give or take away. Permissions from every role they hold are combined; without at
-          least one, the account can sign in and do nothing.
-        </p>
+        <p className="mt-1 text-sm text-muted-foreground">Tap to assign or remove roles.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           {roles.length === 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -755,21 +714,15 @@ function UserDetail({
       <section className="mt-7">
         <h3 className="text-sm font-medium">Account</h3>
         <dl className="mt-3 divide-y divide-border rounded-xl border border-border text-sm">
-          <Field label="Signs in with">
+          <Field label="Phone">
             {phone ? (
               <span className="tabular-nums">{phone}</span>
-            ) : realEmail ? (
-              realEmail
             ) : (
-              <span className="text-muted-foreground">Nothing — they cannot sign in</span>
+              <span className="text-muted-foreground">None</span>
             )}
           </Field>
           <Field label="Email">
-            {realEmail ?? (
-              <span className="text-muted-foreground">
-                None. The account holds a placeholder address only.
-              </span>
-            )}
+            {realEmail ?? <span className="text-muted-foreground">None</span>}
           </Field>
           <Field label="Added">{formatDate(user.createdAt)}</Field>
         </dl>

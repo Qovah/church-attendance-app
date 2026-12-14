@@ -135,26 +135,27 @@ function TasksPage() {
           })}
         </ul>
       )}
-      <div className="mt-5 flex items-center justify-between gap-3">
-        <Button
-          variant="outline"
-          disabled={offset === 0}
-          onClick={() => setOffset(Math.max(0, offset - 50))}
-        >
-          Previous
-        </Button>
-        <span className="text-sm text-muted-foreground">Page {Math.floor(offset / 50) + 1}</span>
-        <Button variant="outline" disabled={!data.hasMore} onClick={() => setOffset(offset + 50)}>
-          Next
-        </Button>
-      </div>
+      {offset > 0 || data.hasMore ? (
+        <div className="mt-5 flex items-center justify-between gap-3">
+          <Button
+            variant="outline"
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(0, offset - 50))}
+          >
+            Previous
+          </Button>
+          <span className="text-sm text-muted-foreground">Page {Math.floor(offset / 50) + 1}</span>
+          <Button variant="outline" disabled={!data.hasMore} onClick={() => setOffset(offset + 50)}>
+            Next
+          </Button>
+        </div>
+      ) : null}
     </div>
   )
 }
 
 function CreateTaskDialog() {
   const [open, setOpen] = useState(false)
-  const [shortcut, setShortcut] = useState('Ctrl+Enter')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [assigneeUserId, setAssigneeUserId] = useState('')
@@ -199,7 +200,6 @@ function CreateTaskDialog() {
       open={open}
       onOpenChange={(next) => {
         if (!create.isPending) {
-          setShortcut(/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘↵' : 'Ctrl+Enter')
           setOpen(next)
           create.reset()
         }
@@ -308,10 +308,10 @@ function CreateTaskDialog() {
               disabled={create.isPending}
               onClick={() => setOpen(false)}
             >
-              Cancel Esc
+              Cancel
             </Button>
             <Button type="submit" disabled={create.isPending || !assigneeUserId}>
-              {create.isPending ? 'Creating…' : `Create task ${shortcut}`}
+              {create.isPending ? 'Creating…' : 'Create task'}
             </Button>
           </DialogFooter>
         </form>

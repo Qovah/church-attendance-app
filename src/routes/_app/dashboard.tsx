@@ -124,25 +124,15 @@ function Dashboard() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">
-            Roster overview
+      <header className="flex flex-wrap items-baseline justify-between gap-4">
+        <h1 className="font-display text-4xl leading-tight font-light sm:text-5xl">
+          {data.active.toLocaleString()} active members
+        </h1>
+        {data.total > data.active ? (
+          <p className="text-sm text-muted-foreground">
+            {(data.total - data.active).toLocaleString()} inactive, relocated or deceased
           </p>
-          <h1 className="mt-2 font-display text-4xl leading-tight font-light sm:text-5xl">
-            {data.active.toLocaleString()} active members
-          </h1>
-        </div>
-        {/*
-         * "Active" is a status on the member record, not a guess from
-         * attendance — so it has to be said, or the headline number is a
-         * word nobody can check. The other statuses are named rather than
-         * summarised as "others" for the same reason.
-         */}
-        <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-          Not marked inactive, relocated or deceased.
-          {data.total > data.active ? ` ${(data.total - data.active).toLocaleString()} are.` : ''}
-        </p>
+        ) : null}
       </header>
 
       {/*
@@ -203,9 +193,7 @@ function Dashboard() {
             <div>
               <h3 className="text-sm font-medium">Birthdays in {thisMonth}</h3>
               <p className="mt-3 font-display text-4xl font-light">{data.birthdaysThisMonth}</p>
-              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                From month of birth, so it cannot tell you the day.
-              </p>
+              <p className="mt-2 text-xs text-muted-foreground">Matched by birth month.</p>
             </div>
           </div>
         </article>
@@ -233,9 +221,7 @@ function ApprovalQueue({ rows }: { rows: PendingApprovalRow[] }) {
             key={row.id}
             className="flex flex-col gap-4 rounded-xl border border-primary/30 bg-primary/5 p-5 sm:flex-row sm:items-center sm:gap-5"
           >
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <ClipboardCheck className="size-5" />
-            </span>
+            <ClipboardCheck className="size-5 shrink-0 text-primary" />
 
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium">
@@ -348,13 +334,9 @@ function TodoSection({ issues }: { issues: RosterHealth['issues'] }) {
             key={item.key}
             className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 sm:flex-row sm:items-center sm:gap-5"
           >
-            <span
-              className={`flex size-11 shrink-0 items-center justify-center rounded-lg ${
-                item.urgent ? 'bg-accent/10 text-accent' : 'bg-muted text-muted-foreground'
-              }`}
-            >
-              <item.icon className="size-5" />
-            </span>
+            <item.icon
+              className={`size-5 shrink-0 ${item.urgent ? 'text-accent' : 'text-muted-foreground'}`}
+            />
 
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-2">

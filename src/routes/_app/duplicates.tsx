@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Check, PartyPopper, Pencil, RefreshCw, Trash2, Users2 } from 'lucide-react'
+import { Check, Pencil, RefreshCw, Trash2, Users2 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { MemberDeleteDialog } from '@/components/member-delete-dialog'
@@ -144,13 +144,11 @@ function DuplicatesPage() {
 
   if (!current) {
     return (
-      <div className="mx-auto max-w-lg text-center">
-        <PartyPopper className="mx-auto size-10 text-accent" />
-        <h1 className="mt-5 font-display text-3xl font-light">No duplicates left to review</h1>
-        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-          Every suspected pair has been decided. New ones appear here when an import or a
-          registration creates another possible match — or you can check the whole roll again now,
-          which also looks for names that were simply spelt two different ways.
+      <div className="mx-auto max-w-lg py-10 text-center">
+        <Check className="mx-auto size-8 text-muted-foreground" />
+        <h1 className="mt-4 font-display text-3xl font-light">No duplicates left to review</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          All suspected pairs have been decided. Run a check again to scan the full roll.
         </p>
         <Button
           variant="outline"
@@ -177,12 +175,7 @@ function DuplicatesPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-[11px] tracking-[0.24em] text-muted-foreground uppercase">
-            Duplicate review
-          </p>
-          <h1 className="mt-2 font-display text-4xl font-light">Are these the same person?</h1>
-        </div>
+        <h1 className="font-display text-4xl font-light">Are these the same person?</h1>
         <div className="flex items-center gap-3">
           <p className="text-sm text-muted-foreground tabular-nums">
             {candidates.length} left to review
@@ -245,11 +238,10 @@ function DuplicatesPage() {
       <div className="mt-6 flex flex-col gap-3 rounded-xl border border-border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <Users2 className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            Families often share one phone, so a shared number alone does{' '}
-            <span className="font-medium text-foreground">not</span> mean one person.{' '}
-            <span className="font-medium text-foreground">Not the same person</span> settles this
-            pair for good — it will not come back the next time the roll is checked.
+          <p className="text-sm text-muted-foreground">
+            Families often share a phone number. Marking{' '}
+            <strong className="font-medium text-foreground">Not the same person</strong> dismisses
+            this pair permanently.
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
@@ -448,7 +440,7 @@ function birthdayText(person: {
   birthDay: number | null
 }): string | null {
   if (person.birthMonth === null) return null
-  const month = MONTHS[person.birthMonth - 1] ?? null
+  const month = MONTHS[person.birthMonth] || null
   if (month === null) return null
   return person.birthDay === null ? month : `${person.birthDay} ${month}`
 }
