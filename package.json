@@ -63,7 +63,7 @@
     "@tanstack/react-virtual": "^3.14.24",
     "@xyflow/react": "^12.12.1",
     "ai": "^7.0.181",
-    "better-auth": "1.7.14",
+    "better-auth": "1.7.16",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.0",
     "drizzle-orm": "0.45.4",
