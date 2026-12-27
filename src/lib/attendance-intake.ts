@@ -1,4 +1,8 @@
-import { scoreRegistrationMatch, SUGGEST_MATCH_THRESHOLD } from '@/lib/duplicate-match'
+import {
+  prepareRegistration,
+  scorePreparedRegistrationMatch,
+  SUGGEST_MATCH_THRESHOLD,
+} from '@/lib/duplicate-match'
 import { nameMatchKey } from '@/lib/names'
 
 export type AttendanceCandidate = {
@@ -13,44 +17,42 @@ export type AttendanceNameMatch = {
   candidates: (AttendanceCandidate & { reasons: string[]; score: number })[]
 }
 
+function prepare(displayName: string) {
+  return prepareRegistration({ displayName, phoneE164: null, gender: null })
+}
+
 /** Scores rank suggestions; they are not calibrated probabilities of identity. */
 export function analyseAttendanceNames(
   names: string[],
   roster: AttendanceCandidate[],
   sourceNeedsReview: readonly boolean[] = [],
 ): AttendanceNameMatch[] {
-  const rows = names.map((displayName, index): AttendanceNameMatch => {
-    const candidates = roster
-      .map((candidate) => {
-        const match = scoreRegistrationMatch(
-          { displayName, phoneE164: null, gender: null },
-          {
-            ...candidate,
-            phoneE164: null,
-            gender: null,
-            birthMonth: null,
-            residentialAddress: null,
-          },
-        )
-        return { ...candidate, ...match }
-      })
-      .filter((candidate) => candidate.score >= SUGGEST_MATCH_THRESHOLD)
-      .toSorted((a, b) => b.score - a.score || a.displayName.localeCompare(b.displayName))
+  const members = roster.map((candidate) => ({
+    candidate,
+    prepared: prepare(candidate.displayName),
+  }))
+  const inputs = names.map(prepare)
+  const rows = inputs.map((typed, index): AttendanceNameMatch => {
+    const candidates: AttendanceNameMatch['candidates'] = []
+    for (const { candidate, prepared } of members) {
+      const match = scorePreparedRegistrationMatch(typed, prepared)
+      if (match.score >= SUGGEST_MATCH_THRESHOLD) candidates.push({ ...candidate, ...match })
+    }
+    candidates.sort((a, b) => b.score - a.score || a.displayName.localeCompare(b.displayName))
     const best = candidates[0]
-    const exact = candidates.filter(
-      (candidate) => nameMatchKey(candidate.displayName) === nameMatchKey(displayName),
-    )
     // Only a unique full-name match is preselected. Fuzzy and partial names need a decision.
     const kind = !best
       ? 'unmatched'
-      : exact.length === 1 && candidates.length === 1 && !sourceNeedsReview[index]
+      : candidates.length === 1 &&
+          nameMatchKey(best.displayName) === typed.key &&
+          !sourceNeedsReview[index]
         ? best.present
           ? 'already_present'
           : 'clear'
         : 'ambiguous'
     return { kind, candidates: candidates.slice(0, 8) }
   })
-  const keys = names.map(nameMatchKey)
+  const keys = inputs.map((typed) => typed.key)
   return rows.map((row, index) => {
     const best = row.candidates[0]
     const repeated = rows.some(
