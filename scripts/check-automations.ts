@@ -348,6 +348,17 @@ try {
   await check(
     'idle runner checks delivery reports and due nodes without reading the roster',
     async () => {
+      const previouslyActive = await db
+        .select({ id: automations.id })
+        .from(automations)
+        .where(eq(automations.status, 'active'))
+      const previouslyActiveIds = previouslyActive.map((row) => row.id)
+      if (previouslyActiveIds.length) {
+        await db
+          .update(automations)
+          .set({ status: 'paused' })
+          .where(inArray(automations.id, previouslyActiveIds))
+      }
       const queries = mock.method(Client.prototype, 'query')
       try {
         const result = await runAutomations({ provider, allowTestSms: true })
@@ -361,6 +372,12 @@ try {
         assert.ok(!statements.some((statement) => statement.includes('from "members"')))
       } finally {
         queries.mock.restore()
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'active' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
       }
     },
   )
