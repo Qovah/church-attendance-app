@@ -5,7 +5,7 @@
 import 'dotenv/config'
 import assert from 'node:assert/strict'
 import { mock } from 'node:test'
-import { and, eq, inArray, like, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm'
 import { Client, type QueryConfig } from 'pg'
 import { toJSON } from 'seroval'
 import { db, pool } from '../src/db'
@@ -1611,15 +1611,20 @@ try {
 
         const t0 = new Date()
 
-        // 1. Initial tick batches all active roster enrollments into 1 upsert query.
+        // 1. Initial tick batches all active roster enrollments into ceil(roster / 500) upsert queries.
+        const [activeRosterRow] = await db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(members)
+          .where(and(isNull(members.mergedIntoId), eq(members.status, 'active')))
+        const expectedInitialBatches = Math.max(1, Math.ceil((activeRosterRow?.count ?? 0) / 500))
         const initialQueries = mock.method(Client.prototype, 'query')
         try {
           await runAutomations({ now: t0, provider, allowTestSms: true })
           const inserts = countEnrollmentInserts(statementsFrom(initialQueries))
           assert.equal(
             inserts,
-            1,
-            `Expected initial audience tick to batch into 1 enrollment upsert, saw ${inserts}`,
+            expectedInitialBatches,
+            `Expected initial audience tick to batch into ${expectedInitialBatches} enrollment upsert(s), saw ${inserts}`,
           )
         } finally {
           initialQueries.mock.restore()
@@ -1773,6 +1778,49 @@ try {
           ).length,
           5,
         )
+        // 5. Crossing the 500-row chunk boundary batches 505 new enrollments into 2 upserts.
+        const boundaryRows = await db
+          .insert(members)
+          .values(
+            Array.from({ length: 505 }, (_, index) => ({
+              displayName: `${PREFIX} chunk-boundary-${index}`,
+              givenName: `Chunk${index}`,
+              membershipStage: 'regular' as const,
+              maritalStatus: 'married' as const,
+              status: 'active' as const,
+              joinedAt: dateOffset(-5),
+              source: 'app' as const,
+            })),
+          )
+          .returning({ id: members.id })
+        const boundaryIds = boundaryRows.map((row) => row.id)
+        localMemberIds.push(...boundaryIds)
+        const boundaryQueries = mock.method(Client.prototype, 'query')
+        try {
+          await runAutomations({
+            now: new Date(t0.getTime() + 240_000),
+            provider,
+            allowTestSms: true,
+          })
+          const inserts = countEnrollmentInserts(statementsFrom(boundaryQueries))
+          assert.equal(
+            inserts,
+            2,
+            `Expected 505 new enrollments to split across 2 chunked upserts, saw ${inserts}`,
+          )
+        } finally {
+          boundaryQueries.mock.restore()
+        }
+        const boundaryEnrollments = await db
+          .select({ id: automationEnrollments.id })
+          .from(automationEnrollments)
+          .where(
+            and(
+              eq(automationEnrollments.automationId, localWorkflowId),
+              inArray(automationEnrollments.memberId, boundaryIds),
+            ),
+          )
+        assert.equal(boundaryEnrollments.length, 505)
         await park(localWorkflowId)
       } finally {
         if (localWorkflowId) {
