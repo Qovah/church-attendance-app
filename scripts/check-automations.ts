@@ -962,7 +962,7 @@ try {
           .insert(services)
           .values({
             serviceTypeId: st.id,
-            serviceDate: dateOffset(-1),
+            serviceDate: dateOffset(10),
             rollClosedAt: new Date(),
             title: `${PREFIX} reuse missed count closed`,
           })
