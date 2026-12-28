@@ -131,13 +131,16 @@ async function createRun(
       .insert(automationNodeRuns)
       .values({ runId: run.id, nodeId: entry.id, path: 'entry', initialFacts: facts })
 }
-async function generateWork(roster: Awaited<ReturnType<typeof rosterFacts>>, now: Date) {
+async function generateWork(now: Date) {
   const definitions = await db
     .select({ id: automations.id })
     .from(automations)
     .where(eq(automations.status, 'active'))
     .orderBy(asc(automations.updatedAt))
     .limit(200)
+  if (!definitions.length) return
+
+  const roster = await rosterFacts()
   for (const item of definitions)
     await db.transaction(async (tx) => {
       const [a] = await tx
@@ -367,8 +370,7 @@ export async function runAutomations(
       }
     }
   }
-  const roster = await rosterFacts()
-  await generateWork(roster, now)
+  await generateWork(now)
   const due = await db
     .select({
       id: automationNodeRuns.id,
