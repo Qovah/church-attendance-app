@@ -30,7 +30,8 @@ import {
   attendance,
 } from '../src/db/schema'
 import { auth, syntheticEmailForPhone } from '../src/lib/auth'
-import { subjectFacts } from '../src/lib/server/automation-context'
+import { prepareRecipientActions } from '../src/lib/server/automation-actions'
+import { recipients, subjectFacts } from '../src/lib/server/automation-context'
 import { runAutomations } from '../src/lib/server/automation-job'
 import { createBlankGraph, createNode } from '../src/lib/automations/catalog'
 import { validateGraph } from '../src/lib/automations/validation'
@@ -1843,6 +1844,598 @@ try {
         }
         if (localServiceTypeId) {
           await db.delete(serviceTypes).where(eq(serviceTypes.id, localServiceTypeId))
+        }
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'active' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
+      }
+    },
+  )
+  await check(
+    'recipient actions batch effects, tasks, notifications, preserve SMS cap/failed cutoff, and dedupe handsets',
+    async () => {
+      const previouslyActive = await db
+        .select({ id: automations.id })
+        .from(automations)
+        .where(eq(automations.status, 'active'))
+      const previouslyActiveIds = previouslyActive.map((row) => row.id)
+      const localWorkflowIds: string[] = []
+      const localMemberIds: string[] = []
+      const localStaffIds: string[] = []
+      const localTaskTitles: string[] = []
+      try {
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'paused' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
+
+        // Part A: 35-recipient task + notify steps batch into constant SQL queries and fire task.created events.
+        for (let i = 0; i < 35; i++) localStaffIds.push(crypto.randomUUID())
+        await db.insert(user).values(
+          localStaffIds.map((id, i) => ({
+            id,
+            name: `${PREFIX} Batch Staff ${i}`,
+            email: `${id}@example.invalid`,
+            banned: false,
+          })),
+        )
+        const taskSubject = await member('batch-recipient-subject', '+233249870000')
+        localMemberIds.push(taskSubject)
+
+        const taskNode = action('task')
+        taskNode.title = `${PREFIX} batched task`
+        taskNode.description = 'Follow up with subject'
+        taskNode.recipients = { kind: 'staff', userIds: localStaffIds }
+        localTaskTitles.push(taskNode.title)
+
+        const notifyNode = action('notify')
+        notifyNode.title = `${PREFIX} batched notify`
+        notifyNode.message = 'Broadcast notice'
+        notifyNode.recipients = { kind: 'staff', userIds: localStaffIds }
+
+        const staffGraph = singleGraph([taskNode, notifyNode])
+        staffGraph.policies.dailyCap = 500
+        const staffWfId = await publish(staffGraph, 'batched task and notify')
+        localWorkflowIds.push(staffWfId)
+        const staffRunId = await seed(staffWfId, staffGraph, taskSubject)
+
+        // Advance entry -> task step
+        const t0 = new Date(Date.now() + 5000)
+        await runAutomations({ now: t0, provider, allowTestSms: true })
+        const taskStep = await nodeFor(staffRunId, taskNode.id)
+        assert.equal(taskStep.status, 'pending')
+
+        const taskQueries = mock.method(Client.prototype, 'query')
+        try {
+          const result = await runAutomations({
+            now: new Date(t0.getTime() + 1000),
+            provider,
+            allowTestSms: true,
+          })
+          assert.deepEqual(result, { checked: 1, advanced: 1, failures: 0 })
+          const statements = statementsFrom(taskQueries)
+          const effectSelects = statements.filter(
+            (s) =>
+              /select .* from "automation_effects".*"node_run_id"/i.test(s) &&
+              !/count\(\*\)/i.test(s),
+          )
+          const effectInserts = statements.filter((s) =>
+            /insert into "automation_effects"/i.test(s),
+          )
+          const taskInserts = statements.filter((s) => /insert into "follow_up_tasks"/i.test(s))
+          assert.equal(effectSelects.length, 1, 'Expected 1 preloaded automation_effects SELECT')
+          assert.equal(effectInserts.length, 1, 'Expected 1 batched automation_effects INSERT')
+          assert.equal(taskInserts.length, 1, 'Expected 1 batched follow_up_tasks INSERT')
+        } finally {
+          taskQueries.mock.restore()
+        }
+
+        const createdTasks = await db
+          .select()
+          .from(followUpTasks)
+          .where(eq(followUpTasks.title, taskNode.title))
+        assert.equal(createdTasks.length, 35)
+        assert.equal(
+          new Set(createdTasks.map((t) => t.assigneeUserId)).size,
+          35,
+          'Expected one follow-up task per staff recipient',
+        )
+        const taskEvents = await db
+          .select()
+          .from(automationEvents)
+          .where(
+            and(
+              eq(automationEvents.type, 'task.created'),
+              eq(automationEvents.originRunId, staffRunId),
+            ),
+          )
+        assert.equal(
+          taskEvents.length,
+          35,
+          'Expected bulk follow_up_tasks insert to fire task.created trigger for all 35 rows',
+        )
+
+        const notifyStep = await nodeFor(staffRunId, notifyNode.id)
+        assert.equal(notifyStep.status, 'pending')
+        const notifyQueries = mock.method(Client.prototype, 'query')
+        try {
+          const result = await runAutomations({
+            now: new Date(t0.getTime() + 2000),
+            provider,
+            allowTestSms: true,
+          })
+          assert.deepEqual(result, { checked: 1, advanced: 1, failures: 0 })
+          const statements = statementsFrom(notifyQueries)
+          const effectSelects = statements.filter(
+            (s) =>
+              /select .* from "automation_effects".*"node_run_id"/i.test(s) &&
+              !/count\(\*\)/i.test(s),
+          )
+          const effectInserts = statements.filter((s) =>
+            /insert into "automation_effects"/i.test(s),
+          )
+          const notifyInserts = statements.filter((s) =>
+            /insert into "staff_notifications"/i.test(s),
+          )
+          assert.equal(effectSelects.length, 1, 'Expected 1 preloaded automation_effects SELECT')
+          assert.equal(effectInserts.length, 1, 'Expected 1 batched automation_effects INSERT')
+          assert.equal(notifyInserts.length, 1, 'Expected 1 batched staff_notifications INSERT')
+        } finally {
+          notifyQueries.mock.restore()
+        }
+
+        const createdNotifs = await db
+          .select()
+          .from(staffNotifications)
+          .where(eq(staffNotifications.title, notifyNode.title))
+        assert.equal(createdNotifs.length, 35)
+        assert.equal(new Set(createdNotifs.map((n) => n.userId)).size, 35)
+        await park(staffWfId)
+
+        // Part B: SMS daily-cap deferred cutoff stops BEFORE a later failed effect, preserves sends order,
+        // and unreachable + duplicate handset deduping works identically.
+        const smsMemberRows = await db
+          .insert(members)
+          .values([
+            {
+              displayName: `${PREFIX} sms-unreach-0`,
+              givenName: 'Unreach0',
+              phoneE164: null,
+              membershipStage: 'first_timer',
+              status: 'active',
+              source: 'app',
+            },
+            {
+              displayName: `${PREFIX} sms-dup-0`,
+              givenName: 'Dup0',
+              phoneE164: '+233249880001',
+              membershipStage: 'first_timer',
+              status: 'active',
+              source: 'app',
+            },
+            {
+              displayName: `${PREFIX} sms-dup-1`,
+              givenName: 'Dup1',
+              phoneE164: '+233249880001',
+              membershipStage: 'first_timer',
+              status: 'active',
+              source: 'app',
+            },
+            {
+              displayName: `${PREFIX} sms-unreach-1`,
+              givenName: 'Unreach1',
+              phoneE164: null,
+              membershipStage: 'first_timer',
+              status: 'active',
+              source: 'app',
+            },
+            ...Array.from({ length: 6 }, (_, i) => ({
+              displayName: `${PREFIX} sms-uniq-${i}`,
+              givenName: `Uniq${i}`,
+              phoneE164: `+23324988000${i + 2}`,
+              membershipStage: 'first_timer' as const,
+              status: 'active' as const,
+              source: 'app' as const,
+            })),
+          ])
+          .returning({ id: members.id })
+        const smsMemberIds = smsMemberRows.map((r) => r.id)
+        localMemberIds.push(...smsMemberIds)
+
+        const resolvedTargets = await recipients({ kind: 'members', memberIds: smsMemberIds }, null)
+        const uniquePhonesInOrder: string[] = []
+        const seenPhones = new Set<string>()
+        for (const t of resolvedTargets) {
+          if (t.phone && !seenPhones.has(t.phone)) {
+            seenPhones.add(t.phone)
+            uniquePhonesInOrder.push(t.phone)
+          }
+        }
+        assert.equal(uniquePhonesInOrder.length, 7)
+
+        // Pre-seed a `failed` effect on the 6th unique phone (index 5). With dailyCap = 4 and 1 existing effect
+        // created today, remaining = 3 -> should prepare phones [0, 1, 2], hit cap on index 3, defer without throwing!
+        const smsCapNode = action('sms')
+        smsCapNode.message = 'Cap test {firstname}'
+        smsCapNode.recipients = { kind: 'members', memberIds: smsMemberIds }
+        const smsCapGraph = singleGraph([smsCapNode])
+        smsCapGraph.policies.dailyCap = 4
+        const smsCapWfId = await publish(smsCapGraph, 'batched sms cap cutoff')
+        localWorkflowIds.push(smsCapWfId)
+        const smsCapRunId = await seed(smsCapWfId, smsCapGraph, taskSubject)
+
+        const tSms = new Date(Date.now() + 5000)
+        const tSmsCapTick = new Date(tSms.getTime() + 1000)
+        await runAutomations({ now: tSms, provider, allowTestSms: true })
+        const smsCapStep = await nodeFor(smsCapRunId, smsCapNode.id)
+        assert.equal(smsCapStep.status, 'pending')
+
+        const smsCapWorkflow = await db.query.automations.findFirst({
+          where: eq(automations.id, smsCapWfId),
+        })
+        const smsCapVersion = await db.query.automationVersions.findFirst({
+          where: and(
+            eq(automationVersions.automationId, smsCapWfId),
+            eq(automationVersions.version, 1),
+          ),
+        })
+        const smsCapRun = await db.query.automationRuns.findFirst({
+          where: eq(automationRuns.id, smsCapRunId),
+        })
+        assert.ok(smsCapWorkflow && smsCapVersion && smsCapRun)
+
+        const failedPhone = uniquePhonesInOrder[5]!
+        await db.insert(automationEffects).values({
+          nodeRunId: smsCapStep.id,
+          recipientKey: failedPhone,
+          status: 'failed',
+          error: 'Simulated prior failure past cap',
+          createdAt: tSmsCapTick,
+        })
+
+        const capQueries = mock.method(Client.prototype, 'query')
+        let capPrepared: Awaited<ReturnType<typeof prepareRecipientActions>>
+        try {
+          capPrepared = await db.transaction((tx) =>
+            prepareRecipientActions({
+              tx,
+              a: smsCapWorkflow,
+              run: smsCapRun,
+              step: smsCapStep,
+              node: smsCapNode,
+              facts: smsCapRun.facts,
+              version: smsCapVersion,
+              now: tSmsCapTick,
+            }),
+          )
+          const statements = statementsFrom(capQueries)
+          const effectSelects = statements.filter(
+            (s) =>
+              /select .* from "automation_effects".*"node_run_id"/i.test(s) &&
+              !/count\(\*\)/i.test(s),
+          )
+          const effectInserts = statements.filter((s) =>
+            /insert into "automation_effects"/i.test(s),
+          )
+          assert.equal(effectSelects.length, 1, 'Expected 1 preloaded automation_effects SELECT')
+          assert.ok(
+            effectInserts.length >= 1 && effectInserts.length <= 2,
+            `Expected 1-2 batched automation_effects INSERTs, got ${effectInserts.length}`,
+          )
+        } finally {
+          capQueries.mock.restore()
+        }
+
+        assert.equal(capPrepared.deferred, true, 'Expected daily cap to defer remaining recipients')
+        assert.deepEqual(
+          capPrepared.sends.map((s) => s.phone),
+          uniquePhonesInOrder.slice(0, 3),
+          'Expected deferred SMS sends to preserve exact recipient ordering',
+        )
+        const deferredStep = await nodeFor(smsCapRunId, smsCapNode.id)
+        assert.equal(deferredStep.status, 'pending')
+        assert.match(deferredStep.result ?? '', /Daily cap reached/)
+
+        // Mark the first 3 dispatching effects as accepted, then advance to the next day: remaining resets to 4,
+        // so the loop reaches failedPhone (index 5) and throws, rolling back queued inserts for indices 3 and 4.
+        await db
+          .update(automationEffects)
+          .set({ status: 'accepted' })
+          .where(
+            and(
+              eq(automationEffects.nodeRunId, smsCapStep.id),
+              inArray(automationEffects.recipientKey, uniquePhonesInOrder.slice(0, 3)),
+            ),
+          )
+        await assert.rejects(
+          () =>
+            db.transaction((tx) =>
+              prepareRecipientActions({
+                tx,
+                a: smsCapWorkflow,
+                run: smsCapRun,
+                step: deferredStep,
+                node: smsCapNode,
+                facts: smsCapRun.facts,
+                version: smsCapVersion,
+                now: new Date(tSmsCapTick.getTime() + 86400000),
+              }),
+            ),
+          /unresolved or failed outcome/,
+        )
+        const postRollbackEffects = await db
+          .select()
+          .from(automationEffects)
+          .where(eq(automationEffects.nodeRunId, smsCapStep.id))
+        const postRollbackKeys = new Set(postRollbackEffects.map((e) => e.recipientKey))
+        assert.equal(postRollbackKeys.has(uniquePhonesInOrder[3]!), false)
+        assert.equal(postRollbackKeys.has(uniquePhonesInOrder[4]!), false)
+        await park(smsCapWfId)
+
+        // Part C: Clean SMS broadcast with unreachable + duplicate handsets completes in constant batched queries.
+        const smsCleanNode = action('sms')
+        smsCleanNode.message = 'Clean batch {firstname}'
+        smsCleanNode.recipients = { kind: 'members', memberIds: smsMemberIds }
+        const smsCleanGraph = singleGraph([smsCleanNode])
+        smsCleanGraph.policies.dailyCap = 500
+        const smsCleanWfId = await publish(smsCleanGraph, 'batched sms clean dedupe')
+        localWorkflowIds.push(smsCleanWfId)
+        const smsCleanRunId = await seed(smsCleanWfId, smsCleanGraph, taskSubject)
+
+        const tClean = new Date(Date.now() + 5000)
+        await runAutomations({ now: tClean, provider, allowTestSms: true })
+        const smsCleanStep = await nodeFor(smsCleanRunId, smsCleanNode.id)
+        const sentBeforeClean = sent.length
+        const cleanQueries = mock.method(Client.prototype, 'query')
+        try {
+          const result = await runAutomations({
+            now: new Date(tClean.getTime() + 1000),
+            provider,
+            allowTestSms: true,
+          })
+          assert.deepEqual(result, { checked: 1, advanced: 0, failures: 0 })
+          const statements = statementsFrom(cleanQueries)
+          const effectPreloadSelects = statements.filter(
+            (s) =>
+              /select .* from "automation_effects".*"node_run_id"/i.test(s) &&
+              !/count\(\*\)/i.test(s) &&
+              !/in \(/i.test(s),
+          )
+          const effectInserts = statements.filter((s) =>
+            /insert into "automation_effects"/i.test(s),
+          )
+          assert.equal(
+            effectPreloadSelects.length,
+            1,
+            'Expected 1 preloaded automation_effects SELECT in prepareRecipientActions',
+          )
+          assert.equal(
+            effectInserts.length,
+            2,
+            'Expected 2 batched automation_effects INSERTs (1 skipped + 1 active)',
+          )
+        } finally {
+          cleanQueries.mock.restore()
+        }
+
+        const cleanSentPhones = sent
+          .slice(sentBeforeClean)
+          .map((req) => req.recipients[0]?.phoneE164 ?? '')
+        assert.deepEqual(
+          cleanSentPhones,
+          uniquePhonesInOrder,
+          'Expected deduped SMS sends in exact recipient order',
+        )
+        const cleanEffects = await db
+          .select()
+          .from(automationEffects)
+          .where(eq(automationEffects.nodeRunId, smsCleanStep.id))
+        assert.equal(cleanEffects.filter((e) => e.status === 'skipped').length, 2)
+        assert.equal(cleanEffects.filter((e) => e.status === 'accepted').length, 7)
+        assert.equal((await nodeFor(smsCleanRunId, smsCleanNode.id)).status, 'completed')
+        await park(smsCleanWfId)
+
+        // Part C: Crossing the 500-row chunk limit in prepareRecipientActions (501 targets)
+        // splits effect, task, and notification inserts across 2 batches and fires all 501 task events.
+        const chunkStaffIds: string[] = []
+        for (let i = 0; i < 501; i++) chunkStaffIds.push(crypto.randomUUID())
+        localStaffIds.push(...chunkStaffIds)
+        await db.insert(user).values(
+          chunkStaffIds.map((id, i) => ({
+            id,
+            name: `${PREFIX} Chunk Staff ${i}`,
+            email: `${id}@example.invalid`,
+            banned: false,
+          })),
+        )
+        const [chunkWf] = await db.select().from(automations).where(eq(automations.id, staffWfId))
+        const [chunkVersion] = await db
+          .select()
+          .from(automationVersions)
+          .where(eq(automationVersions.automationId, staffWfId))
+        assert.ok(chunkWf && chunkVersion)
+        const highCapVersion = {
+          ...chunkVersion,
+          graph: {
+            ...chunkVersion.graph,
+            policies: { ...chunkVersion.graph.policies, dailyCap: 1200 },
+          },
+        }
+        const [chunkRun] = await db
+          .insert(automationRuns)
+          .values({
+            automationId: staffWfId,
+            version: chunkVersion.version,
+            occurrenceKey: crypto.randomUUID(),
+            memberId: taskSubject,
+            facts: { 'member.id': taskSubject, 'member.displayName': `${PREFIX} chunk subject` },
+          })
+          .returning()
+        assert.ok(chunkRun)
+        const chunkTaskNode = action('task')
+        chunkTaskNode.title = `${PREFIX} chunked 501 task`
+        chunkTaskNode.description = 'Multi-batch follow-up'
+        chunkTaskNode.recipients = { kind: 'staff', userIds: chunkStaffIds }
+        localTaskTitles.push(chunkTaskNode.title)
+        const chunkNotifyNode = action('notify')
+        chunkNotifyNode.title = `${PREFIX} chunked 501 notify`
+        chunkNotifyNode.message = 'Multi-batch notice'
+        chunkNotifyNode.recipients = { kind: 'staff', userIds: chunkStaffIds }
+        const [chunkTaskStep, chunkNotifyStep] = await db
+          .insert(automationNodeRuns)
+          .values([
+            {
+              runId: chunkRun.id,
+              nodeId: chunkTaskNode.id,
+              path: 'chunk/task',
+              initialFacts: chunkRun.facts,
+            },
+            {
+              runId: chunkRun.id,
+              nodeId: chunkNotifyNode.id,
+              path: 'chunk/notify',
+              initialFacts: chunkRun.facts,
+            },
+          ])
+          .returning()
+        assert.ok(chunkTaskStep && chunkNotifyStep)
+
+        const chunkNow = new Date(Date.now() + 86_400_000)
+        const chunkTaskQueries = mock.method(Client.prototype, 'query')
+        try {
+          const outcome = await db.transaction(async (tx) => {
+            await tx.execute(sql`select set_config('automation.origin_run', ${chunkRun.id}, true)`)
+            return prepareRecipientActions({
+              tx,
+              a: chunkWf,
+              run: chunkRun,
+              step: chunkTaskStep,
+              node: chunkTaskNode,
+              facts: chunkRun.facts,
+              version: highCapVersion,
+              now: chunkNow,
+            })
+          })
+          assert.equal(outcome.deferred, false)
+          const statements = statementsFrom(chunkTaskQueries)
+          assert.equal(
+            statements.filter((s) => /insert into "automation_effects"/i.test(s)).length,
+            2,
+            'Expected 2 chunked automation_effects INSERTs for 501 task recipients',
+          )
+          assert.equal(
+            statements.filter((s) => /insert into "follow_up_tasks"/i.test(s)).length,
+            2,
+            'Expected 2 chunked follow_up_tasks INSERTs for 501 task recipients',
+          )
+        } finally {
+          chunkTaskQueries.mock.restore()
+        }
+        assert.equal(
+          (
+            await db
+              .select({ id: automationEffects.id })
+              .from(automationEffects)
+              .where(eq(automationEffects.nodeRunId, chunkTaskStep.id))
+          ).length,
+          501,
+        )
+        assert.equal(
+          (
+            await db
+              .select({ id: followUpTasks.id })
+              .from(followUpTasks)
+              .where(eq(followUpTasks.title, chunkTaskNode.title))
+          ).length,
+          501,
+        )
+        assert.equal(
+          (
+            await db
+              .select({ id: automationEvents.id })
+              .from(automationEvents)
+              .where(
+                and(
+                  eq(automationEvents.type, 'task.created'),
+                  eq(automationEvents.originRunId, chunkRun.id),
+                ),
+              )
+          ).length,
+          501,
+        )
+
+        const chunkNotifyQueries = mock.method(Client.prototype, 'query')
+        try {
+          const outcome = await db.transaction((tx) =>
+            prepareRecipientActions({
+              tx,
+              a: chunkWf,
+              run: chunkRun,
+              step: chunkNotifyStep,
+              node: chunkNotifyNode,
+              facts: chunkRun.facts,
+              version: highCapVersion,
+              now: chunkNow,
+            }),
+          )
+          assert.equal(outcome.deferred, false)
+          const statements = statementsFrom(chunkNotifyQueries)
+          assert.equal(
+            statements.filter((s) => /insert into "automation_effects"/i.test(s)).length,
+            2,
+            'Expected 2 chunked automation_effects INSERTs for 501 notify recipients',
+          )
+          assert.equal(
+            statements.filter((s) => /insert into "staff_notifications"/i.test(s)).length,
+            2,
+            'Expected 2 chunked staff_notifications INSERTs for 501 notify recipients',
+          )
+        } finally {
+          chunkNotifyQueries.mock.restore()
+        }
+        assert.equal(
+          (
+            await db
+              .select({ id: automationEffects.id })
+              .from(automationEffects)
+              .where(eq(automationEffects.nodeRunId, chunkNotifyStep.id))
+          ).length,
+          501,
+        )
+        assert.equal(
+          (
+            await db
+              .select({ id: staffNotifications.id })
+              .from(staffNotifications)
+              .where(eq(staffNotifications.title, chunkNotifyNode.title))
+          ).length,
+          501,
+        )
+      } finally {
+        if (localWorkflowIds.length) {
+          await db.delete(automations).where(inArray(automations.id, localWorkflowIds))
+        }
+        if (localTaskTitles.length) {
+          await db.delete(followUpTasks).where(inArray(followUpTasks.title, localTaskTitles))
+        }
+        if (localStaffIds.length) {
+          await db
+            .delete(staffNotifications)
+            .where(inArray(staffNotifications.userId, localStaffIds))
+        }
+        if (localMemberIds.length) {
+          await db
+            .delete(automationEvents)
+            .where(inArray(automationEvents.memberId, localMemberIds))
+          await db.delete(members).where(inArray(members.id, localMemberIds))
+        }
+        if (localStaffIds.length) {
+          await db.delete(user).where(inArray(user.id, localStaffIds))
         }
         if (previouslyActiveIds.length) {
           await db
