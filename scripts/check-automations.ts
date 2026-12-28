@@ -5,7 +5,7 @@
 import 'dotenv/config'
 import assert from 'node:assert/strict'
 import { mock } from 'node:test'
-import { and, eq, inArray, like, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm'
 import { Client, type QueryConfig } from 'pg'
 import { toJSON } from 'seroval'
 import { db, pool } from '../src/db'
@@ -16,6 +16,7 @@ import {
   automationNodeRuns,
   automationEffects,
   automationEvents,
+  automationEnrollments,
   members,
   roles,
   userRoles,
@@ -101,6 +102,10 @@ function statementsFrom(queries: ReturnType<typeof mock.method>): string[] {
     const query: unknown = call.arguments[0]
     return typeof query === 'string' ? query : (query as QueryConfig).text
   })
+}
+function countEnrollmentInserts(statements: string[]): number {
+  return statements.filter((s) => s.toLowerCase().includes('insert into "automation_enrollments"'))
+    .length
 }
 function singleGraph(actions: WorkflowNode[]): WorkflowGraph {
   const graph = createBlankGraph()
@@ -1483,6 +1488,358 @@ try {
             sql`delete from automation_events where facts->>'service.id' = ${localServiceId}`,
           )
           await db.delete(services).where(eq(services.id, localServiceId))
+        }
+        if (localServiceTypeId) {
+          await db.delete(serviceTypes).where(eq(serviceTypes.id, localServiceTypeId))
+        }
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'active' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
+      }
+    },
+  )
+  await check(
+    'audience enrollments batch initial inserts, skip steady-state writes, preserve retainEnrollment facts, and detect transitions',
+    async () => {
+      const previouslyActive = await db
+        .select({ id: automations.id })
+        .from(automations)
+        .where(eq(automations.status, 'active'))
+      const previouslyActiveIds = previouslyActive.map((row) => row.id)
+      const localMemberIds: string[] = []
+      const localServiceIds: string[] = []
+      let localServiceTypeId: string | null = null
+      let localWorkflowId: string | null = null
+      try {
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'paused' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
+
+        const today = new Date().toISOString().slice(0, 10)
+        const dateOffset = (days: number) =>
+          new Date(Date.parse(`${today}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10)
+        const [st] = await db
+          .insert(serviceTypes)
+          .values({
+            name: `${PREFIX} audience batch service`,
+            countsTowardAbsenceStreak: false,
+            cadence: 'occasional',
+          })
+          .returning({ id: serviceTypes.id })
+        assert.ok(st)
+        localServiceTypeId = st.id
+
+        const [earlyService] = await db
+          .insert(services)
+          .values({
+            serviceTypeId: st.id,
+            serviceDate: dateOffset(-2),
+            rollClosedAt: new Date(),
+            title: `${PREFIX} audience batch early`,
+          })
+          .returning({ id: services.id })
+        const [laterService] = await db
+          .insert(services)
+          .values({
+            serviceTypeId: st.id,
+            serviceDate: dateOffset(0),
+            rollClosedAt: new Date(),
+            title: `${PREFIX} audience batch later`,
+          })
+          .returning({ id: services.id })
+        assert.ok(earlyService && laterService)
+        localServiceIds.push(earlyService.id, laterService.id)
+
+        const memberTag = `${PREFIX} audience-batch`
+        const insertedMembers = await db
+          .insert(members)
+          .values(
+            Array.from({ length: 12 }, (_, i) => ({
+              displayName: `${memberTag} ${i}`,
+              givenName: `Audience${i}`,
+              membershipStage: 'first_timer' as const,
+              maritalStatus: i === 0 ? ('single' as const) : ('married' as const),
+              status: 'active' as const,
+              joinedAt: dateOffset(-5),
+              source: 'app' as const,
+            })),
+          )
+          .returning({ id: members.id })
+        assert.equal(insertedMembers.length, 12)
+        for (const row of insertedMembers) localMemberIds.push(row.id)
+        const retainedId = insertedMembers[0]!.id
+        const transitionIds = insertedMembers.slice(1, 4).map((r) => r.id)
+
+        await db.insert(attendance).values({
+          serviceId: earlyService.id,
+          memberId: retainedId,
+          method: 'group_leader',
+        })
+
+        const graph = singleGraph([])
+        graph.trigger = {
+          kind: 'audience',
+          condition: {
+            kind: 'all',
+            conditions: [
+              {
+                kind: 'predicate',
+                field: 'member.displayName',
+                operator: 'contains',
+                value: memberTag,
+              },
+              {
+                kind: 'predicate',
+                field: 'member.membershipStage',
+                operator: 'eq',
+                value: 'first_timer',
+              },
+              { kind: 'predicate', field: 'member.maritalStatus', operator: 'eq', value: 'single' },
+            ],
+          },
+        }
+        graph.policies.includeExisting = true
+        graph.policies.retainEnrollment = true
+        graph.policies.reentry = 'after_end'
+        localWorkflowId = await publish(graph, 'audience batch enrollments')
+
+        const t0 = new Date()
+
+        // 1. Initial tick batches all active roster enrollments into ceil(roster / 500) upsert queries.
+        const [activeRosterRow] = await db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(members)
+          .where(and(isNull(members.mergedIntoId), eq(members.status, 'active')))
+        const expectedInitialBatches = Math.max(1, Math.ceil((activeRosterRow?.count ?? 0) / 500))
+        const initialQueries = mock.method(Client.prototype, 'query')
+        try {
+          await runAutomations({ now: t0, provider, allowTestSms: true })
+          const inserts = countEnrollmentInserts(statementsFrom(initialQueries))
+          assert.equal(
+            inserts,
+            expectedInitialBatches,
+            `Expected initial audience tick to batch into ${expectedInitialBatches} enrollment upsert(s), saw ${inserts}`,
+          )
+        } finally {
+          initialQueries.mock.restore()
+        }
+
+        const initialEnrollments = await db
+          .select()
+          .from(automationEnrollments)
+          .where(
+            and(
+              eq(automationEnrollments.automationId, localWorkflowId),
+              inArray(automationEnrollments.memberId, localMemberIds),
+            ),
+          )
+        assert.equal(initialEnrollments.length, 12)
+        const retainedInitial = initialEnrollments.find((e) => e.memberId === retainedId)
+        assert.ok(retainedInitial)
+        assert.equal(retainedInitial.matches, true)
+        assert.equal(retainedInitial.facts['member.membershipStage'], 'first_timer')
+        assert.equal(retainedInitial.facts['attendance.lastDate'], dateOffset(-2))
+        assert.ok(
+          initialEnrollments
+            .filter((e) => e.memberId !== retainedId)
+            .every((e) => e.matches === false),
+        )
+
+        // 2. Steady-state tick performs 0 enrollment writes.
+        const steadyQueries = mock.method(Client.prototype, 'query')
+        try {
+          await runAutomations({
+            now: new Date(t0.getTime() + 60_000),
+            provider,
+            allowTestSms: true,
+          })
+          const inserts = countEnrollmentInserts(statementsFrom(steadyQueries))
+          assert.equal(
+            inserts,
+            0,
+            `Expected steady-state audience tick to perform 0 enrollment writes, saw ${inserts}`,
+          )
+        } finally {
+          steadyQueries.mock.restore()
+        }
+
+        // Complete the initial run so reentry: 'after_end' allows a second run on attendance.lastDate change.
+        await drain(2, new Date(t0.getTime() + 61_000))
+
+        let runs = await db
+          .select()
+          .from(automationRuns)
+          .where(eq(automationRuns.automationId, localWorkflowId))
+        assert.equal(runs.length, 1)
+        const initialRun = runs[0]
+        assert.ok(initialRun)
+        assert.equal(initialRun.memberId, retainedId)
+        assert.equal(initialRun.status, 'completed')
+
+        // 3. Partial-change tick:
+        //    - Promote retained member to regular AND record new attendance.lastDate;
+        //      retainEnrollment must keep old.facts['member.membershipStage'] === 'first_timer'
+        //      and trigger a new run on the attendance.lastDate change.
+        //    - Flip 3 non-matching members from married -> single (false -> true transition).
+        await db
+          .update(members)
+          .set({ membershipStage: 'regular' })
+          .where(eq(members.id, retainedId))
+        await db.insert(attendance).values({
+          serviceId: laterService.id,
+          memberId: retainedId,
+          method: 'group_leader',
+        })
+        await db
+          .update(members)
+          .set({ maritalStatus: 'single' })
+          .where(inArray(members.id, transitionIds))
+
+        const partialQueries = mock.method(Client.prototype, 'query')
+        try {
+          await runAutomations({
+            now: new Date(t0.getTime() + 120_000),
+            provider,
+            allowTestSms: true,
+          })
+          const inserts = countEnrollmentInserts(statementsFrom(partialQueries))
+          assert.equal(
+            inserts,
+            1,
+            `Expected partial-change audience tick to batch into 1 enrollment upsert, saw ${inserts}`,
+          )
+        } finally {
+          partialQueries.mock.restore()
+        }
+
+        const retainedAfter = await db.query.automationEnrollments.findFirst({
+          where: and(
+            eq(automationEnrollments.automationId, localWorkflowId),
+            eq(automationEnrollments.memberId, retainedId),
+          ),
+        })
+        assert.ok(retainedAfter)
+        assert.equal(retainedAfter.matches, true)
+        assert.equal(
+          retainedAfter.facts['member.membershipStage'],
+          'first_timer',
+          'retainEnrollment must preserve original member.membershipStage across updates',
+        )
+        assert.equal(retainedAfter.facts['attendance.lastDate'], dateOffset(0))
+
+        runs = await db
+          .select()
+          .from(automationRuns)
+          .where(eq(automationRuns.automationId, localWorkflowId))
+        assert.equal(runs.length, 5)
+        const retainedRuns = runs.filter((r) => r.memberId === retainedId)
+        assert.equal(retainedRuns.length, 2)
+        const latestRetainedRun = retainedRuns.find((r) => r.id !== initialRun.id)
+        assert.ok(latestRetainedRun)
+        assert.equal(latestRetainedRun.facts['member.membershipStage'], 'regular')
+        assert.equal(latestRetainedRun.facts['enrollment.membershipStage'], 'first_timer')
+        for (const id of transitionIds) {
+          assert.equal(
+            runs.filter((r) => r.memberId === id).length,
+            1,
+            'Expected false -> true transition to create 1 run per newly matching member',
+          )
+        }
+
+        // 4. Subsequent steady-state tick writes 0 enrollment rows and creates 0 new runs.
+        const postChangeSteady = mock.method(Client.prototype, 'query')
+        try {
+          await runAutomations({
+            now: new Date(t0.getTime() + 180_000),
+            provider,
+            allowTestSms: true,
+          })
+          const inserts = countEnrollmentInserts(statementsFrom(postChangeSteady))
+          assert.equal(
+            inserts,
+            0,
+            `Expected post-change steady-state tick to perform 0 enrollment writes, saw ${inserts}`,
+          )
+        } finally {
+          postChangeSteady.mock.restore()
+        }
+        assert.equal(
+          (
+            await db
+              .select({ id: automationRuns.id })
+              .from(automationRuns)
+              .where(eq(automationRuns.automationId, localWorkflowId))
+          ).length,
+          5,
+        )
+        // 5. Crossing the 500-row chunk boundary batches 505 new enrollments into 2 upserts.
+        const boundaryRows = await db
+          .insert(members)
+          .values(
+            Array.from({ length: 505 }, (_, index) => ({
+              displayName: `${PREFIX} chunk-boundary-${index}`,
+              givenName: `Chunk${index}`,
+              membershipStage: 'regular' as const,
+              maritalStatus: 'married' as const,
+              status: 'active' as const,
+              joinedAt: dateOffset(-5),
+              source: 'app' as const,
+            })),
+          )
+          .returning({ id: members.id })
+        const boundaryIds = boundaryRows.map((row) => row.id)
+        localMemberIds.push(...boundaryIds)
+        const boundaryQueries = mock.method(Client.prototype, 'query')
+        try {
+          await runAutomations({
+            now: new Date(t0.getTime() + 240_000),
+            provider,
+            allowTestSms: true,
+          })
+          const inserts = countEnrollmentInserts(statementsFrom(boundaryQueries))
+          assert.equal(
+            inserts,
+            2,
+            `Expected 505 new enrollments to split across 2 chunked upserts, saw ${inserts}`,
+          )
+        } finally {
+          boundaryQueries.mock.restore()
+        }
+        const boundaryEnrollments = await db
+          .select({ id: automationEnrollments.id })
+          .from(automationEnrollments)
+          .where(
+            and(
+              eq(automationEnrollments.automationId, localWorkflowId),
+              inArray(automationEnrollments.memberId, boundaryIds),
+            ),
+          )
+        assert.equal(boundaryEnrollments.length, 505)
+        await park(localWorkflowId)
+      } finally {
+        if (localWorkflowId) {
+          await db.delete(automations).where(eq(automations.id, localWorkflowId))
+        }
+        if (localMemberIds.length) {
+          await db
+            .delete(automationEvents)
+            .where(inArray(automationEvents.memberId, localMemberIds))
+          await db.delete(members).where(inArray(members.id, localMemberIds))
+        }
+        if (localServiceIds.length) {
+          await db.execute(
+            sql`delete from automation_events where facts->>'service.id' in (${sql.join(
+              localServiceIds.map((id) => sql`${id}`),
+              sql`,`,
+            )})`,
+          )
+          await db.delete(services).where(inArray(services.id, localServiceIds))
         }
         if (localServiceTypeId) {
           await db.delete(serviceTypes).where(eq(serviceTypes.id, localServiceTypeId))

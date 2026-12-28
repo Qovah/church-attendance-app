@@ -46,6 +46,7 @@ import type { AutomationTransaction } from './automation-context'
 
 type Run = typeof automationRuns.$inferSelect
 type NodeRun = typeof automationNodeRuns.$inferSelect
+const ENROLLMENT_UPSERT_BATCH_SIZE = 500
 async function enqueue(
   tx: AutomationTransaction,
   run: Run,
@@ -331,6 +332,8 @@ async function generateWork(now: Date) {
           .from(automationEnrollments)
           .where(eq(automationEnrollments.automationId, a.id))
         const known = new Map(enrolled.map((e) => [e.memberId, e]))
+        const pendingUpserts = new Map<string, typeof automationEnrollments.$inferInsert>()
+        const pendingRuns: Array<{ memberId: string; facts: Facts }> = []
         for (const row of roster) {
           const old = known.get(row.member.id)
           const facts: Facts = {
@@ -347,21 +350,22 @@ async function generateWork(now: Date) {
                 }
               : facts
           const matches = conditionMatches(trigger.condition, comparison)
-          await tx
-            .insert(automationEnrollments)
-            .values({ automationId: a.id, memberId: row.member.id, matches, facts: row.facts })
-            .onConflictDoUpdate({
-              target: [automationEnrollments.automationId, automationEnrollments.memberId],
-              set: {
-                matches,
-                facts: old
-                  ? {
-                      ...old.facts,
-                      'attendance.lastDate': row.facts['attendance.lastDate'] ?? null,
-                    }
-                  : row.facts,
-              },
+          const nextLastDate = row.facts['attendance.lastDate'] ?? null
+          const unchanged =
+            old !== undefined &&
+            old.matches === matches &&
+            old.facts !== null &&
+            typeof old.facts === 'object' &&
+            Object.hasOwn(old.facts, 'attendance.lastDate') &&
+            old.facts['attendance.lastDate'] === nextLastDate
+          if (!unchanged) {
+            pendingUpserts.set(row.member.id, {
+              automationId: a.id,
+              memberId: row.member.id,
+              matches,
+              facts: old ? { ...old.facts, 'attendance.lastDate': nextLastDate } : row.facts,
             })
+          }
           if (
             matches &&
             (!old ||
@@ -370,14 +374,32 @@ async function generateWork(now: Date) {
             (old ||
               a.graph.policies.includeExisting ||
               row.member.createdAt > (a.activatedAt ?? now))
+          ) {
+            pendingRuns.push({ memberId: row.member.id, facts })
+          }
+        }
+        const upsertRows = [...pendingUpserts.values()]
+        for (let i = 0; i < upsertRows.length; i += ENROLLMENT_UPSERT_BATCH_SIZE) {
+          const chunk = upsertRows.slice(i, i + ENROLLMENT_UPSERT_BATCH_SIZE)
+          await tx
+            .insert(automationEnrollments)
+            .values(chunk)
+            .onConflictDoUpdate({
+              target: [automationEnrollments.automationId, automationEnrollments.memberId],
+              set: {
+                matches: sql`excluded.matches`,
+                facts: sql`excluded.facts`,
+              },
+            })
+        }
+        for (const pending of pendingRuns) {
+          await createRun(
+            tx,
+            a,
+            `audience:${pending.memberId}:${now.toISOString()}`,
+            pending.memberId,
+            pending.facts,
           )
-            await createRun(
-              tx,
-              a,
-              `audience:${row.member.id}:${now.toISOString()}`,
-              row.member.id,
-              facts,
-            )
         }
       }
     })
