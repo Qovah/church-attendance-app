@@ -4,7 +4,9 @@
  */
 import 'dotenv/config'
 import assert from 'node:assert/strict'
+import { mock } from 'node:test'
 import { and, eq, inArray, like, sql } from 'drizzle-orm'
+import { Client, type QueryConfig } from 'pg'
 import { toJSON } from 'seroval'
 import { db, pool } from '../src/db'
 import {
@@ -343,6 +345,42 @@ try {
     )
   })
   const subject = await member('subject', '+233240700001')
+  await check(
+    'idle runner checks delivery reports and due nodes without reading the roster',
+    async () => {
+      const previouslyActive = await db
+        .select({ id: automations.id })
+        .from(automations)
+        .where(eq(automations.status, 'active'))
+      const previouslyActiveIds = previouslyActive.map((row) => row.id)
+      if (previouslyActiveIds.length) {
+        await db
+          .update(automations)
+          .set({ status: 'paused' })
+          .where(inArray(automations.id, previouslyActiveIds))
+      }
+      const queries = mock.method(Client.prototype, 'query')
+      try {
+        const result = await runAutomations({ provider, allowTestSms: true })
+        assert.deepEqual(result, { checked: 0, advanced: 0, failures: 0 })
+        const statements = queries.mock.calls.map((call) => {
+          const query: unknown = call.arguments[0]
+          return typeof query === 'string' ? query : (query as QueryConfig).text
+        })
+        assert.ok(statements.some((statement) => statement.includes('from "automation_effects"')))
+        assert.ok(statements.some((statement) => statement.includes('from "automation_node_runs"')))
+        assert.ok(!statements.some((statement) => statement.includes('from "members"')))
+      } finally {
+        queries.mock.restore()
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'active' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
+      }
+    },
+  )
   await check(
     'concurrent runners create each branched notification and follow-up task once',
     async () => {
