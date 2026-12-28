@@ -1874,9 +1874,8 @@ try {
             .where(inArray(automations.id, previouslyActiveIds))
         }
 
-        // Part A: 501-recipient task + notify steps cross the 500-row chunk limit (2 batches each)
-        // and fire task.created trigger events for every inserted row.
-        for (let i = 0; i < 501; i++) localStaffIds.push(crypto.randomUUID())
+        // Part A: 35-recipient task + notify steps batch into constant SQL queries and fire task.created events.
+        for (let i = 0; i < 35; i++) localStaffIds.push(crypto.randomUUID())
         await db.insert(user).values(
           localStaffIds.map((id, i) => ({
             id,
@@ -1900,7 +1899,7 @@ try {
         notifyNode.recipients = { kind: 'staff', userIds: localStaffIds }
 
         const staffGraph = singleGraph([taskNode, notifyNode])
-        staffGraph.policies.dailyCap = 600
+        staffGraph.policies.dailyCap = 500
         const staffWfId = await publish(staffGraph, 'batched task and notify')
         localWorkflowIds.push(staffWfId)
         const staffRunId = await seed(staffWfId, staffGraph, taskSubject)
@@ -1930,33 +1929,20 @@ try {
           )
           const taskInserts = statements.filter((s) => /insert into "follow_up_tasks"/i.test(s))
           assert.equal(effectSelects.length, 1, 'Expected 1 preloaded automation_effects SELECT')
-          assert.equal(
-            effectInserts.length,
-            2,
-            'Expected 2 chunked automation_effects INSERTs for 501 recipients',
-          )
-          assert.equal(
-            taskInserts.length,
-            2,
-            'Expected 2 chunked follow_up_tasks INSERTs for 501 recipients',
-          )
+          assert.equal(effectInserts.length, 1, 'Expected 1 batched automation_effects INSERT')
+          assert.equal(taskInserts.length, 1, 'Expected 1 batched follow_up_tasks INSERT')
         } finally {
           taskQueries.mock.restore()
         }
 
-        const createdTaskEffects = await db
-          .select({ id: automationEffects.id })
-          .from(automationEffects)
-          .where(eq(automationEffects.nodeRunId, taskStep.id))
-        assert.equal(createdTaskEffects.length, 501)
         const createdTasks = await db
           .select()
           .from(followUpTasks)
           .where(eq(followUpTasks.title, taskNode.title))
-        assert.equal(createdTasks.length, 501)
+        assert.equal(createdTasks.length, 35)
         assert.equal(
           new Set(createdTasks.map((t) => t.assigneeUserId)).size,
-          501,
+          35,
           'Expected one follow-up task per staff recipient',
         )
         const taskEvents = await db
@@ -1970,8 +1956,8 @@ try {
           )
         assert.equal(
           taskEvents.length,
-          501,
-          'Expected bulk follow_up_tasks insert to fire task.created trigger for all 501 rows',
+          35,
+          'Expected bulk follow_up_tasks insert to fire task.created trigger for all 35 rows',
         )
 
         const notifyStep = await nodeFor(staffRunId, notifyNode.id)
@@ -1997,31 +1983,18 @@ try {
             /insert into "staff_notifications"/i.test(s),
           )
           assert.equal(effectSelects.length, 1, 'Expected 1 preloaded automation_effects SELECT')
-          assert.equal(
-            effectInserts.length,
-            2,
-            'Expected 2 chunked automation_effects INSERTs for 501 recipients',
-          )
-          assert.equal(
-            notifyInserts.length,
-            2,
-            'Expected 2 chunked staff_notifications INSERTs for 501 recipients',
-          )
+          assert.equal(effectInserts.length, 1, 'Expected 1 batched automation_effects INSERT')
+          assert.equal(notifyInserts.length, 1, 'Expected 1 batched staff_notifications INSERT')
         } finally {
           notifyQueries.mock.restore()
         }
 
-        const createdNotifyEffects = await db
-          .select({ id: automationEffects.id })
-          .from(automationEffects)
-          .where(eq(automationEffects.nodeRunId, notifyStep.id))
-        assert.equal(createdNotifyEffects.length, 501)
         const createdNotifs = await db
           .select()
           .from(staffNotifications)
           .where(eq(staffNotifications.title, notifyNode.title))
-        assert.equal(createdNotifs.length, 501)
-        assert.equal(new Set(createdNotifs.map((n) => n.userId)).size, 501)
+        assert.equal(createdNotifs.length, 35)
+        assert.equal(new Set(createdNotifs.map((n) => n.userId)).size, 35)
         await park(staffWfId)
 
         // Part B: SMS daily-cap deferred cutoff stops BEFORE a later failed effect, preserves sends order,
@@ -2266,6 +2239,183 @@ try {
         assert.equal(cleanEffects.filter((e) => e.status === 'accepted').length, 7)
         assert.equal((await nodeFor(smsCleanRunId, smsCleanNode.id)).status, 'completed')
         await park(smsCleanWfId)
+
+        // Part C: Crossing the 500-row chunk limit in prepareRecipientActions (501 targets)
+        // splits effect, task, and notification inserts across 2 batches and fires all 501 task events.
+        const chunkStaffIds: string[] = []
+        for (let i = 0; i < 501; i++) chunkStaffIds.push(crypto.randomUUID())
+        localStaffIds.push(...chunkStaffIds)
+        await db.insert(user).values(
+          chunkStaffIds.map((id, i) => ({
+            id,
+            name: `${PREFIX} Chunk Staff ${i}`,
+            email: `${id}@example.invalid`,
+            banned: false,
+          })),
+        )
+        const [chunkWf] = await db.select().from(automations).where(eq(automations.id, staffWfId))
+        const [chunkVersion] = await db
+          .select()
+          .from(automationVersions)
+          .where(eq(automationVersions.automationId, staffWfId))
+        assert.ok(chunkWf && chunkVersion)
+        const highCapVersion = {
+          ...chunkVersion,
+          graph: {
+            ...chunkVersion.graph,
+            policies: { ...chunkVersion.graph.policies, dailyCap: 1200 },
+          },
+        }
+        const [chunkRun] = await db
+          .insert(automationRuns)
+          .values({
+            automationId: staffWfId,
+            version: chunkVersion.version,
+            occurrenceKey: crypto.randomUUID(),
+            memberId: taskSubject,
+            facts: { 'member.id': taskSubject, 'member.displayName': `${PREFIX} chunk subject` },
+          })
+          .returning()
+        assert.ok(chunkRun)
+        const chunkTaskNode = action('task')
+        chunkTaskNode.title = `${PREFIX} chunked 501 task`
+        chunkTaskNode.description = 'Multi-batch follow-up'
+        chunkTaskNode.recipients = { kind: 'staff', userIds: chunkStaffIds }
+        localTaskTitles.push(chunkTaskNode.title)
+        const chunkNotifyNode = action('notify')
+        chunkNotifyNode.title = `${PREFIX} chunked 501 notify`
+        chunkNotifyNode.message = 'Multi-batch notice'
+        chunkNotifyNode.recipients = { kind: 'staff', userIds: chunkStaffIds }
+        const [chunkTaskStep, chunkNotifyStep] = await db
+          .insert(automationNodeRuns)
+          .values([
+            {
+              runId: chunkRun.id,
+              nodeId: chunkTaskNode.id,
+              path: 'chunk/task',
+              initialFacts: chunkRun.facts,
+            },
+            {
+              runId: chunkRun.id,
+              nodeId: chunkNotifyNode.id,
+              path: 'chunk/notify',
+              initialFacts: chunkRun.facts,
+            },
+          ])
+          .returning()
+        assert.ok(chunkTaskStep && chunkNotifyStep)
+
+        const chunkNow = new Date(Date.now() + 86_400_000)
+        const chunkTaskQueries = mock.method(Client.prototype, 'query')
+        try {
+          const outcome = await db.transaction(async (tx) => {
+            await tx.execute(sql`select set_config('automation.origin_run', ${chunkRun.id}, true)`)
+            return prepareRecipientActions({
+              tx,
+              a: chunkWf,
+              run: chunkRun,
+              step: chunkTaskStep,
+              node: chunkTaskNode,
+              facts: chunkRun.facts,
+              version: highCapVersion,
+              now: chunkNow,
+            })
+          })
+          assert.equal(outcome.deferred, false)
+          const statements = statementsFrom(chunkTaskQueries)
+          assert.equal(
+            statements.filter((s) => /insert into "automation_effects"/i.test(s)).length,
+            2,
+            'Expected 2 chunked automation_effects INSERTs for 501 task recipients',
+          )
+          assert.equal(
+            statements.filter((s) => /insert into "follow_up_tasks"/i.test(s)).length,
+            2,
+            'Expected 2 chunked follow_up_tasks INSERTs for 501 task recipients',
+          )
+        } finally {
+          chunkTaskQueries.mock.restore()
+        }
+        assert.equal(
+          (
+            await db
+              .select({ id: automationEffects.id })
+              .from(automationEffects)
+              .where(eq(automationEffects.nodeRunId, chunkTaskStep.id))
+          ).length,
+          501,
+        )
+        assert.equal(
+          (
+            await db
+              .select({ id: followUpTasks.id })
+              .from(followUpTasks)
+              .where(eq(followUpTasks.title, chunkTaskNode.title))
+          ).length,
+          501,
+        )
+        assert.equal(
+          (
+            await db
+              .select({ id: automationEvents.id })
+              .from(automationEvents)
+              .where(
+                and(
+                  eq(automationEvents.type, 'task.created'),
+                  eq(automationEvents.originRunId, chunkRun.id),
+                ),
+              )
+          ).length,
+          501,
+        )
+
+        const chunkNotifyQueries = mock.method(Client.prototype, 'query')
+        try {
+          const outcome = await db.transaction((tx) =>
+            prepareRecipientActions({
+              tx,
+              a: chunkWf,
+              run: chunkRun,
+              step: chunkNotifyStep,
+              node: chunkNotifyNode,
+              facts: chunkRun.facts,
+              version: highCapVersion,
+              now: chunkNow,
+            }),
+          )
+          assert.equal(outcome.deferred, false)
+          const statements = statementsFrom(chunkNotifyQueries)
+          assert.equal(
+            statements.filter((s) => /insert into "automation_effects"/i.test(s)).length,
+            2,
+            'Expected 2 chunked automation_effects INSERTs for 501 notify recipients',
+          )
+          assert.equal(
+            statements.filter((s) => /insert into "staff_notifications"/i.test(s)).length,
+            2,
+            'Expected 2 chunked staff_notifications INSERTs for 501 notify recipients',
+          )
+        } finally {
+          chunkNotifyQueries.mock.restore()
+        }
+        assert.equal(
+          (
+            await db
+              .select({ id: automationEffects.id })
+              .from(automationEffects)
+              .where(eq(automationEffects.nodeRunId, chunkNotifyStep.id))
+          ).length,
+          501,
+        )
+        assert.equal(
+          (
+            await db
+              .select({ id: staffNotifications.id })
+              .from(staffNotifications)
+              .where(eq(staffNotifications.title, chunkNotifyNode.title))
+          ).length,
+          501,
+        )
       } finally {
         if (localWorkflowIds.length) {
           await db.delete(automations).where(inArray(automations.id, localWorkflowIds))
