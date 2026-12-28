@@ -169,14 +169,19 @@ export async function subjectFacts(
 ): Promise<Facts | null> {
   const [m] = await tx.select().from(members).where(eq(members.id, memberId)).for('update')
   if (!m || m.mergedIntoId || m.status === 'deceased') return null
-  const [ministries, last, missing] = await Promise.all([
+  const isActiveUnmerged = m.status === 'active' && m.mergedIntoId === null
+  const [ministries, last, missedCount] = await Promise.all([
     tx.select().from(groupMembers).where(eq(groupMembers.memberId, memberId)),
     tx
       .select({ date: sql<string>`max(${services.serviceDate})` })
       .from(attendance)
       .innerJoin(services, eq(services.id, attendance.serviceId))
       .where(eq(attendance.memberId, memberId)),
-    watchlistData(NO_PERMISSIONS, { threshold: 1 }),
+    !isActiveUnmerged
+      ? Promise.resolve(0)
+      : watchlistData(NO_PERMISSIONS, { threshold: 1, memberId: m.id }, tx).then(
+          (missing) => missing.rows.find((r) => r.id === m.id)?.missedCount ?? 0,
+        ),
   ])
   const date = last[0]?.date ?? m.joinedAt ?? m.createdAt.toISOString().slice(0, 10)
   return {
@@ -189,7 +194,7 @@ export async function subjectFacts(
     'member.primaryCellId': m.primaryCellId,
     'member.birthMonth': m.birthMonth,
     'member.ministryIds': ministries.map((g) => g.groupId),
-    missedCount: missing.rows.find((r) => r.id === m.id)?.missedCount ?? 0,
+    missedCount,
     daysSinceAttendance: Math.max(0, Math.floor((Date.now() - Date.parse(date)) / 86400000)),
     'attendance.lastDate': date,
   }
