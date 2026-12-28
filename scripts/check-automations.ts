@@ -386,6 +386,236 @@ try {
     },
   )
   await check(
+    'stop-event checks batch across versions and member partitions without pulling events or facts',
+    async () => {
+      const previouslyActive = await db
+        .select({ id: automations.id })
+        .from(automations)
+        .where(eq(automations.status, 'active'))
+      const previouslyActiveIds = previouslyActive.map((row) => row.id)
+      const insertedEventIds: string[] = []
+      let workflowId: string | null = null
+      try {
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'paused' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
+        const [maxEventRow] = await db
+          .select({ maxCreatedAt: sql<Date | null>`max(${automationEvents.createdAt})` })
+          .from(automationEvents)
+        const floorMs = Math.max(
+          Date.now(),
+          maxEventRow?.maxCreatedAt ? new Date(maxEventRow.maxCreatedAt).getTime() : 0,
+        )
+        const baseTime = new Date(floorMs + 120_000)
+        const tBefore = new Date(baseTime.getTime() - 30_000)
+        const tRunEarly = new Date(baseTime.getTime())
+        const tEventMid = new Date(baseTime.getTime() + 60_000)
+        const tRunLate = new Date(baseTime.getTime() + 120_000)
+        const tNow = new Date(baseTime.getTime() + 180_000)
+        const tFuture = new Date(baseTime.getTime() + 3_600_000)
+
+        const makeScheduleGraph = (
+          stopEvents: WorkflowGraph['policies']['stopEvents'],
+        ): WorkflowGraph => {
+          const graph = createBlankGraph()
+          graph.trigger = {
+            kind: 'schedule',
+            everyMinutes: 60,
+            anchor: tFuture.toISOString(),
+            mode: 'per_member',
+            condition: { kind: 'all', conditions: [] },
+          }
+          graph.policies.stopEvents = stopEvents
+          return graph
+        }
+
+        const v1Graph = makeScheduleGraph([])
+        const v2Graph = makeScheduleGraph(['attendance.recorded', 'member.updated'])
+        const [wf] = await db
+          .insert(automations)
+          .values({
+            name: `${PREFIX} batched stop checks`,
+            graph: v2Graph,
+            version: 2,
+            status: 'active',
+            createdBy: owner,
+            activatedAt: tBefore,
+            nextScheduledAt: tFuture,
+          })
+          .returning({ id: automations.id })
+        assert.ok(wf)
+        workflowId = wf.id
+        workflowIds.push(workflowId)
+        await db.insert(automationVersions).values([
+          { automationId: workflowId, version: 1, graph: v1Graph, snapshots: {} },
+          { automationId: workflowId, version: 2, graph: v2Graph, snapshots: {} },
+        ])
+
+        const batchMembers: string[] = []
+        for (let i = 0; i < 35; i++) {
+          batchMembers.push(await member(`stop-batch-${i}`))
+        }
+
+        const expectedCanceled = new Set<string>()
+        const allRunIds: string[] = []
+        const insertRun = async (
+          version: number,
+          memberId: string | null,
+          createdAt: Date,
+          shouldCancel: boolean,
+        ) => {
+          const [run] = await db
+            .insert(automationRuns)
+            .values({
+              automationId: workflowId!,
+              version,
+              occurrenceKey: crypto.randomUUID(),
+              memberId,
+              createdAt,
+              facts: { 'member.id': memberId },
+            })
+            .returning({ id: automationRuns.id })
+          assert.ok(run)
+          allRunIds.push(run.id)
+          if (shouldCancel) expectedCanceled.add(run.id)
+        }
+        const insertEvent = async (type: string, memberId: string | null, createdAt: Date) => {
+          const [ev] = await db
+            .insert(automationEvents)
+            .values({ type, memberId, createdAt, facts: {} })
+            .returning({ id: automationEvents.id })
+          assert.ok(ev)
+          insertedEventIds.push(ev.id)
+        }
+
+        // Version 1 (no stopEvents): 10 member-scoped + 5 null-member -> all remain running
+        for (let i = 0; i < 10; i++) {
+          await insertRun(1, batchMembers[i]!, tRunEarly, false)
+          await insertEvent('attendance.recorded', batchMembers[i]!, tEventMid)
+        }
+        for (let i = 0; i < 5; i++) {
+          await insertRun(1, null, tRunEarly, false)
+        }
+
+        // Version 2 (with stopEvents):
+        // 10 member-scoped with matching event at/after createdAt -> canceled
+        for (let i = 10; i < 20; i++) {
+          await insertRun(2, batchMembers[i]!, tRunEarly, true)
+          await insertEvent(
+            i % 2 === 0 ? 'attendance.recorded' : 'member.updated',
+            batchMembers[i]!,
+            tEventMid,
+          )
+        }
+        // 10 member-scoped with matching event strictly before createdAt -> ignored
+        for (let i = 20; i < 30; i++) {
+          await insertRun(2, batchMembers[i]!, tRunLate, false)
+          await insertEvent('attendance.recorded', batchMembers[i]!, tBefore)
+        }
+        // 5 member-scoped with non-matching event type after createdAt -> ignored
+        for (let i = 30; i < 35; i++) {
+          await insertRun(2, batchMembers[i]!, tRunEarly, false)
+          await insertEvent('task.created', batchMembers[i]!, tEventMid)
+        }
+        // 5 null-member runs created before a null-member stopEvent -> canceled
+        for (let i = 0; i < 5; i++) {
+          await insertRun(2, null, tRunEarly, true)
+        }
+        await insertEvent('member.updated', null, tEventMid)
+        // 5 null-member runs created after the null-member stopEvent -> ignored even when member-scoped stopEvents occur later
+        for (let i = 0; i < 5; i++) {
+          await insertRun(2, null, tRunLate, false)
+        }
+        await insertEvent(
+          'attendance.recorded',
+          batchMembers[10]!,
+          new Date(tRunLate.getTime() + 10_000),
+        )
+
+        const queries = mock.method(Client.prototype, 'query')
+        let statements: string[] = []
+        try {
+          const result = await runAutomations({ now: tNow, provider })
+          assert.deepEqual(result, { checked: 0, advanced: 0, failures: 0 })
+          statements = queries.mock.calls.map((call) => {
+            const query: unknown = call.arguments[0]
+            return typeof query === 'string' ? query : (query as QueryConfig).text
+          })
+        } finally {
+          queries.mock.restore()
+        }
+
+        const versionSelects = statements.filter((s) =>
+          /select .* from "automation_versions"/i.test(s),
+        )
+        const directEventSelects = statements.filter((s) =>
+          /^\s*select .* from "automation_events"/i.test(s),
+        )
+        const runSelects = statements.filter((s) => /^\s*select .* from "automation_runs"/i.test(s))
+        const runUpdates = statements.filter((s) => /^\s*update "automation_runs"/i.test(s))
+
+        assert.equal(versionSelects.length, 1, 'Expected 1 batched automation_versions query')
+        assert.equal(
+          directEventSelects.length,
+          0,
+          'Expected 0 direct automation_events SELECT queries into Node',
+        )
+        assert.equal(runSelects.length, 1)
+        assert.ok(
+          !runSelects[0]?.includes('"facts"'),
+          'Expected activeRuns SELECT to omit unused facts JSONB',
+        )
+        assert.equal(
+          runUpdates.length,
+          2,
+          'Expected 2 set-based automation_runs UPDATEs (non-null and null memberId partitions)',
+        )
+        assert.ok(
+          statements.length <= 25,
+          `Expected bounded SQL query count (<= 25), got ${statements.length}`,
+        )
+
+        const rows = await db
+          .select({
+            id: automationRuns.id,
+            status: automationRuns.status,
+            error: automationRuns.error,
+            finishedAt: automationRuns.finishedAt,
+          })
+          .from(automationRuns)
+          .where(inArray(automationRuns.id, allRunIds))
+        assert.equal(rows.length, 50)
+        for (const row of rows) {
+          if (expectedCanceled.has(row.id)) {
+            assert.equal(row.status, 'canceled')
+            assert.equal(row.error, 'Configured stop event occurred.')
+            assert.equal(row.finishedAt?.getTime(), tNow.getTime())
+          } else {
+            assert.equal(row.status, 'running')
+            assert.equal(row.error, null)
+            assert.equal(row.finishedAt, null)
+          }
+        }
+      } finally {
+        if (insertedEventIds.length) {
+          await db.delete(automationEvents).where(inArray(automationEvents.id, insertedEventIds))
+        }
+        if (workflowId) {
+          await park(workflowId)
+        }
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'active' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
+      }
+    },
+  )
+  await check(
     'concurrent runners create each branched notification and follow-up task once',
     async () => {
       const branch = action('condition')
