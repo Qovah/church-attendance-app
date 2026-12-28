@@ -1,5 +1,17 @@
 import { prepareRecipientActions } from './automation-actions'
-import { DrizzleQueryError, and, asc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm'
+import {
+  DrizzleQueryError,
+  and,
+  asc,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  or,
+  sql,
+} from 'drizzle-orm'
 import { db } from '@/db'
 import {
   automations,
@@ -164,33 +176,84 @@ async function generateWork(now: Date) {
       }
       await tx.update(automations).set({ updatedAt: now }).where(eq(automations.id, a.id))
       const activeRuns = await tx
-        .select()
+        .select({
+          id: automationRuns.id,
+          version: automationRuns.version,
+          memberId: automationRuns.memberId,
+          createdAt: automationRuns.createdAt,
+        })
         .from(automationRuns)
         .where(and(eq(automationRuns.automationId, a.id), eq(automationRuns.status, 'running')))
         .limit(2000)
-      for (const currentRun of activeRuns) {
-        const published = await tx.query.automationVersions.findFirst({
-          where: and(
-            eq(automationVersions.automationId, a.id),
-            eq(automationVersions.version, currentRun.version),
-          ),
-        })
-        const stops = published?.graph.policies.stopEvents ?? []
-        if (!stops.length) continue
-        const event = await tx.query.automationEvents.findFirst({
-          where: and(
-            inArray(automationEvents.type, stops),
-            currentRun.memberId
-              ? eq(automationEvents.memberId, currentRun.memberId)
-              : isNull(automationEvents.memberId),
-            gte(automationEvents.createdAt, currentRun.createdAt),
-          ),
-        })
-        if (event)
-          await tx
-            .update(automationRuns)
-            .set({ status: 'canceled', finishedAt: now, error: 'Configured stop event occurred.' })
-            .where(eq(automationRuns.id, currentRun.id))
+      if (activeRuns.length) {
+        const distinctVersions = [...new Set(activeRuns.map((run) => run.version))]
+        const versions = await tx
+          .select({
+            version: automationVersions.version,
+            graph: automationVersions.graph,
+          })
+          .from(automationVersions)
+          .where(
+            and(
+              eq(automationVersions.automationId, a.id),
+              inArray(automationVersions.version, distinctVersions),
+            ),
+          )
+        const versionByNumber = new Map(versions.map((v) => [v.version, v]))
+        const runsByVersion = new Map<number, typeof activeRuns>()
+        for (const currentRun of activeRuns) {
+          const group = runsByVersion.get(currentRun.version)
+          if (group) group.push(currentRun)
+          else runsByVersion.set(currentRun.version, [currentRun])
+        }
+        for (const [versionNumber, versionRuns] of runsByVersion) {
+          const stops = versionByNumber.get(versionNumber)?.graph.policies.stopEvents ?? []
+          if (!stops.length) continue
+          const nonNullRunIds: string[] = []
+          const nullRunIds: string[] = []
+          for (const currentRun of versionRuns) {
+            if (currentRun.memberId !== null) nonNullRunIds.push(currentRun.id)
+            else nullRunIds.push(currentRun.id)
+          }
+          const partitions = [
+            {
+              ids: nonNullRunIds,
+              memberMatch: eq(automationEvents.memberId, automationRuns.memberId),
+            },
+            {
+              ids: nullRunIds,
+              memberMatch: isNull(automationEvents.memberId),
+            },
+          ]
+          for (const { ids, memberMatch } of partitions) {
+            if (!ids.length) continue
+            await tx
+              .update(automationRuns)
+              .set({
+                status: 'canceled',
+                finishedAt: now,
+                error: 'Configured stop event occurred.',
+              })
+              .where(
+                and(
+                  inArray(automationRuns.id, ids),
+                  eq(automationRuns.status, 'running'),
+                  exists(
+                    tx
+                      .select({ one: sql`1` })
+                      .from(automationEvents)
+                      .where(
+                        and(
+                          inArray(automationEvents.type, stops),
+                          memberMatch,
+                          gte(automationEvents.createdAt, automationRuns.createdAt),
+                        ),
+                      ),
+                  ),
+                ),
+              )
+          }
+        }
       }
       const trigger = a.graph.trigger
       if (trigger.kind === 'event') {
