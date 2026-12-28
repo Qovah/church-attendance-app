@@ -29,7 +29,7 @@ import { getSmsProvider, smsProviderStatus } from '@/lib/sms'
 import type { SmsProvider } from '@/lib/sms'
 import { resolveAccess } from './role-resolution'
 import { requiredWorkflowPermissions } from './automation-permissions'
-import { missedCountByMember, rosterFacts, subjectFacts } from './automation-context'
+import { rosterFacts, subjectFacts } from './automation-context'
 import type { AutomationTransaction } from './automation-context'
 
 type Run = typeof automationRuns.$inferSelect
@@ -138,7 +138,7 @@ async function generateWork(now: Date) {
     .where(eq(automations.status, 'active'))
     .orderBy(asc(automations.updatedAt))
     .limit(200)
-  if (!definitions.length) return null
+  if (!definitions.length) return
 
   const roster = await rosterFacts()
   for (const item of definitions)
@@ -318,7 +318,6 @@ async function generateWork(now: Date) {
         }
       }
     })
-  return roster
 }
 /** Test injection is internal only; HTTP and server functions never accept a provider. */
 export async function runAutomations(
@@ -371,16 +370,12 @@ export async function runAutomations(
       }
     }
   }
-  const roster = await generateWork(now)
-  let missedByMember: Map<string, number> | undefined = roster
-    ? new Map(roster.map((r) => [r.member.id, Number(r.facts.missedCount ?? 0)]))
-    : undefined
+  await generateWork(now)
   const due = await db
     .select({
       id: automationNodeRuns.id,
       runId: automationNodeRuns.runId,
       automationId: automationRuns.automationId,
-      memberId: automationRuns.memberId,
     })
     .from(automationNodeRuns)
     .innerJoin(automationRuns, eq(automationRuns.id, automationNodeRuns.runId))
@@ -398,9 +393,6 @@ export async function runAutomations(
   let advanced = 0
   let failures = 0
   for (const candidate of due) {
-    if (candidate.memberId && missedByMember === undefined) {
-      missedByMember = await missedCountByMember()
-    }
     const sends: Array<{
       effectId: string
       nodeId: string
@@ -409,7 +401,6 @@ export async function runAutomations(
       last: string
       message: string
     }> = []
-    let mutatedMemberStatus = false
     try {
       await db.transaction(async (tx) => {
         const [a] = await tx
@@ -445,7 +436,7 @@ export async function runAutomations(
         })
         if (!version) throw new Error('Published workflow version is missing.')
         const graph = version.graph
-        const live = run.memberId ? await subjectFacts(tx, run.memberId, missedByMember) : null
+        const live = run.memberId ? await subjectFacts(tx, run.memberId) : null
         const taskId = run.facts['task.id']
         const task =
           typeof taskId === 'string'
@@ -619,7 +610,6 @@ export async function runAutomations(
               .update(members)
               .set({ [node.field]: node.value, updatedAt: now })
               .where(eq(members.id, run.memberId))
-            if (node.field === 'status') mutatedMemberStatus = true
           } else {
             const group = await tx.query.groups.findFirst({
               where: and(
@@ -674,7 +664,6 @@ export async function runAutomations(
           advanced++
         }
       })
-      if (mutatedMemberStatus) missedByMember = undefined
       for (const send of sends) {
         try {
           const provider = options.provider ?? getSmsProvider()

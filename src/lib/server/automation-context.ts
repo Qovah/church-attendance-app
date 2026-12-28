@@ -15,24 +15,21 @@ import { watchlistData } from './absence'
 import { resolveSegment, segmentDefinitionSchema } from './segment-engine'
 
 export type AutomationTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
-export async function missedCountByMember(): Promise<Map<string, number>> {
-  const missing = await watchlistData(NO_PERMISSIONS, { threshold: 1 })
-  return new Map(missing.rows.map((r) => [r.id, r.missedCount]))
-}
 export async function rosterFacts() {
-  const [roster, ministries, missed, lastSeen] = await Promise.all([
+  const [roster, ministries, missing, lastSeen] = await Promise.all([
     db
       .select()
       .from(members)
       .where(and(isNull(members.mergedIntoId), eq(members.status, 'active'))),
     db.select().from(groupMembers),
-    missedCountByMember(),
+    watchlistData(NO_PERMISSIONS, { threshold: 1 }),
     db
       .select({ memberId: attendance.memberId, date: sql<string>`max(${services.serviceDate})` })
       .from(attendance)
       .innerJoin(services, eq(services.id, attendance.serviceId))
       .groupBy(attendance.memberId),
   ])
+  const missed = new Map(missing.rows.map((r) => [r.id, r.missedCount]))
   const seen = new Map(lastSeen.map((r) => [r.memberId, r.date]))
   return roster.map((m) => {
     const last = seen.get(m.id) ?? m.joinedAt ?? m.createdAt.toISOString().slice(0, 10)
@@ -169,7 +166,6 @@ export async function recipients(
 export async function subjectFacts(
   tx: AutomationTransaction,
   memberId: string,
-  missedByMember?: ReadonlyMap<string, number>,
 ): Promise<Facts | null> {
   const [m] = await tx.select().from(members).where(eq(members.id, memberId)).for('update')
   if (!m || m.mergedIntoId || m.status === 'deceased') return null
@@ -183,11 +179,9 @@ export async function subjectFacts(
       .where(eq(attendance.memberId, memberId)),
     !isActiveUnmerged
       ? Promise.resolve(0)
-      : missedByMember !== undefined
-        ? Promise.resolve(missedByMember.get(m.id) ?? 0)
-        : watchlistData(NO_PERMISSIONS, { threshold: 1 }).then(
-            (missing) => missing.rows.find((r) => r.id === m.id)?.missedCount ?? 0,
-          ),
+      : watchlistData(NO_PERMISSIONS, { threshold: 1, memberId: m.id }, tx).then(
+          (missing) => missing.rows.find((r) => r.id === m.id)?.missedCount ?? 0,
+        ),
   ])
   const date = last[0]?.date ?? m.joinedAt ?? m.createdAt.toISOString().slice(0, 10)
   return {

@@ -1001,26 +1001,68 @@ try {
         assert.ok(inactiveRow)
         localMemberIds.push(inactiveRow.id)
 
-        // Inactive members always get missedCount = 0 even with a stale map entry,
-        // and omitting missedByMember preserves the direct fallback lookup.
-        await db.transaction(async (tx) => {
-          const inactiveFacts = await subjectFacts(
-            tx,
-            inactiveRow.id,
-            new Map([[inactiveRow.id, 5]]),
-          )
-          assert.equal(inactiveFacts?.missedCount, 0)
-          const firstActiveId = activePeople[0]
-          assert.ok(firstActiveId)
-          const directActiveFacts = await subjectFacts(tx, firstActiveId)
+        // Inactive members short-circuit to missedCount = 0 with zero watchlist queries.
+        const inactiveQueries = mock.method(Client.prototype, 'query')
+        try {
+          await db.transaction(async (tx) => {
+            const inactiveFacts = await subjectFacts(tx, inactiveRow.id)
+            assert.equal(inactiveFacts?.missedCount, 0)
+          })
+          const statements = statementsFrom(inactiveQueries)
           assert.ok(
-            typeof directActiveFacts?.missedCount === 'number' &&
-              directActiveFacts.missedCount >= 1,
-            `Expected active member fallback missedCount >= 1, got ${String(directActiveFacts?.missedCount)}`,
+            !statements.some((s) => s.includes('from "app_settings"')),
+            'Inactive member should skip watchlistData completely',
           )
-        })
+        } finally {
+          inactiveQueries.mock.restore()
+        }
 
-        // 5 due member-scoped condition steps should run watchlistData only once (in rosterFacts).
+        // Active member subjectFacts scopes watchlistData to that single member inside tx,
+        // and reflects attendance corrections immediately.
+        const firstActiveId = activePeople[0]
+        assert.ok(firstActiveId)
+        const scopedQueries = mock.method(Client.prototype, 'query')
+        try {
+          await db.transaction(async (tx) => {
+            const directActiveFacts = await subjectFacts(tx, firstActiveId)
+            assert.ok(
+              typeof directActiveFacts?.missedCount === 'number' &&
+                directActiveFacts.missedCount >= 1,
+              `Expected active member missedCount >= 1, got ${String(directActiveFacts?.missedCount)}`,
+            )
+          })
+          const statements = statementsFrom(scopedQueries)
+          const watchlistMemberQueries = statements.filter(
+            (s) => s.includes('from "members"') && s.includes('left join "groups"'),
+          )
+          const watchlistAttendanceQueries = statements.filter(
+            (s) => s.includes('from "attendance"') && !s.includes('inner join "services"'),
+          )
+          assert.equal(watchlistMemberQueries.length, 1)
+          assert.ok(watchlistMemberQueries[0]?.includes('"members"."id" ='))
+          assert.equal(watchlistAttendanceQueries.length, 1)
+          assert.ok(watchlistAttendanceQueries[0]?.includes('"attendance"."member_id" ='))
+        } finally {
+          scopedQueries.mock.restore()
+        }
+
+        // A roll correction committed right before subjectFacts is reflected immediately.
+        await db.insert(attendance).values({
+          serviceId: localServiceId,
+          memberId: firstActiveId,
+          method: 'group_leader',
+        })
+        await db.transaction(async (tx) => {
+          const correctedFacts = await subjectFacts(tx, firstActiveId)
+          assert.equal(correctedFacts?.missedCount, 0)
+        })
+        await db
+          .delete(attendance)
+          .where(
+            and(eq(attendance.serviceId, localServiceId), eq(attendance.memberId, firstActiveId)),
+          )
+
+        // 5 due member-scoped condition steps never trigger unscoped full-church watchlist scans.
         const cond = action('condition')
         cond.condition = { kind: 'predicate', field: 'missedCount', operator: 'gte', value: 1 }
         const reuseGraph = singleGraph([cond])
@@ -1076,11 +1118,27 @@ try {
           const result = await runAutomations({ now: reuseNow, provider, allowTestSms: true })
           assert.deepEqual(result, { checked: 5, advanced: 5, failures: 0 })
           const statements = statementsFrom(reuseQueries)
-          const watchlistRuns = statements.filter((s) => s.includes('from "app_settings"')).length
+          const unscopedWatchlistMemberScans = statements.filter(
+            (s) =>
+              s.includes('from "members"') &&
+              s.includes('left join "groups"') &&
+              !s.includes('"members"."id" ='),
+          ).length
+          const unscopedWatchlistAttendanceScans = statements.filter(
+            (s) =>
+              s.includes('from "attendance"') &&
+              !s.includes('inner join "services"') &&
+              !s.includes('"attendance"."member_id" ='),
+          ).length
           assert.equal(
-            watchlistRuns,
+            unscopedWatchlistMemberScans,
             1,
-            `Expected watchlistData once per tick across 5 due steps, saw ${watchlistRuns}`,
+            `Expected only rosterFacts to scan all members, saw ${unscopedWatchlistMemberScans}`,
+          )
+          assert.equal(
+            unscopedWatchlistAttendanceScans,
+            1,
+            `Expected only rosterFacts to scan all attendance, saw ${unscopedWatchlistAttendanceScans}`,
           )
         } finally {
           reuseQueries.mock.restore()
@@ -1174,20 +1232,8 @@ try {
           },
         ])
 
-        const invalidationQueries = mock.method(Client.prototype, 'query')
-        try {
-          const result = await runAutomations({ now, provider, allowTestSms: true })
-          assert.deepEqual(result, { checked: 2, advanced: 2, failures: 0 })
-          const statements = statementsFrom(invalidationQueries)
-          const watchlistRuns = statements.filter((s) => s.includes('from "app_settings"')).length
-          assert.equal(
-            watchlistRuns,
-            2,
-            `Expected initial rosterFacts + 1 recompute after status update, saw ${watchlistRuns}`,
-          )
-        } finally {
-          invalidationQueries.mock.restore()
-        }
+        const result = await runAutomations({ now, provider, allowTestSms: true })
+        assert.deepEqual(result, { checked: 2, advanced: 2, failures: 0 })
         const statusCondNode = await nodeFor(run2.id, statusCond.id)
         assert.equal(statusCondNode.status, 'completed')
         assert.equal(statusCondNode.result, 'Follow yes.')

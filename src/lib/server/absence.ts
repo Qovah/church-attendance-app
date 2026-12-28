@@ -66,9 +66,12 @@ export type WatchlistPayload = {
   canSeeContacts: boolean
 }
 
+type WatchlistReader = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0]
+
 export async function watchlistData(
   permissions: PermissionSet,
-  data: { threshold: number | null },
+  data: { threshold: number | null; memberId?: string },
+  reader: WatchlistReader = db,
 ): Promise<WatchlistPayload> {
   {
     const threshold =
@@ -94,7 +97,7 @@ export async function watchlistData(
      * over. A church carrying a backlog of unclosed gatherings would
      * otherwise get a quietly shorter history, and shorter streaks with it.
      */
-    const recent = await db
+    const recent = await reader
       .select({
         id: services.id,
         date: services.serviceDate,
@@ -164,7 +167,7 @@ export async function watchlistData(
     const allServiceIds = counting.map((s) => s.id)
 
     const [roster, presentRows] = await Promise.all([
-      db
+      reader
         .select({
           id: members.id,
           displayName: members.displayName,
@@ -176,12 +179,23 @@ export async function watchlistData(
         .from(members)
         .leftJoin(groups, eq(groups.id, members.primaryCellId))
         .leftJoin(sql`${members} as leader`, sql`leader.id = ${groups.leaderMemberId}`)
-        .where(and(notMerged, eq(members.status, 'active'))),
+        .where(
+          and(
+            notMerged,
+            eq(members.status, 'active'),
+            ...(data.memberId ? [eq(members.id, data.memberId)] : []),
+          ),
+        ),
 
-      db
+      reader
         .select({ memberId: attendance.memberId, serviceId: attendance.serviceId })
         .from(attendance)
-        .where(inArray(attendance.serviceId, allServiceIds)),
+        .where(
+          and(
+            inArray(attendance.serviceId, allServiceIds),
+            ...(data.memberId ? [eq(attendance.memberId, data.memberId)] : []),
+          ),
+        ),
     ])
 
     const presentByMember = new Map<string, Set<string>>()
