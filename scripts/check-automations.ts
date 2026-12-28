@@ -29,6 +29,7 @@ import {
   attendance,
 } from '../src/db/schema'
 import { auth, syntheticEmailForPhone } from '../src/lib/auth'
+import { subjectFacts } from '../src/lib/server/automation-context'
 import { runAutomations } from '../src/lib/server/automation-job'
 import { createBlankGraph, createNode } from '../src/lib/automations/catalog'
 import { validateGraph } from '../src/lib/automations/validation'
@@ -94,6 +95,12 @@ async function check(label: string, fn: () => Promise<void>): Promise<void> {
   await fn()
   passed++
   process.stdout.write(`PASS ${label}\n`)
+}
+function statementsFrom(queries: ReturnType<typeof mock.method>): string[] {
+  return queries.mock.calls.map((call) => {
+    const query: unknown = call.arguments[0]
+    return typeof query === 'string' ? query : (query as QueryConfig).text
+  })
 }
 function singleGraph(actions: WorkflowNode[]): WorkflowGraph {
   const graph = createBlankGraph()
@@ -363,10 +370,7 @@ try {
       try {
         const result = await runAutomations({ provider, allowTestSms: true })
         assert.deepEqual(result, { checked: 0, advanced: 0, failures: 0 })
-        const statements = queries.mock.calls.map((call) => {
-          const query: unknown = call.arguments[0]
-          return typeof query === 'string' ? query : (query as QueryConfig).text
-        })
+        const statements = statementsFrom(queries)
         assert.ok(statements.some((statement) => statement.includes('from "automation_effects"')))
         assert.ok(statements.some((statement) => statement.includes('from "automation_node_runs"')))
         assert.ok(!statements.some((statement) => statement.includes('from "members"')))
@@ -920,6 +924,300 @@ try {
             event.facts['event.newValue'] === 'regular',
         ),
       )
+    },
+  )
+  await check(
+    'due member-scoped steps reuse missed counts from roster facts and recompute after status updates',
+    async () => {
+      const previouslyActive = await db
+        .select({ id: automations.id })
+        .from(automations)
+        .where(eq(automations.status, 'active'))
+      const previouslyActiveIds = previouslyActive.map((row) => row.id)
+      const localWorkflowIds: string[] = []
+      const localMemberIds: string[] = []
+      let localServiceId: string | null = null
+      let localServiceTypeId: string | null = null
+      try {
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'paused' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
+        const today = new Date().toISOString().slice(0, 10)
+        const dateOffset = (days: number) =>
+          new Date(Date.parse(`${today}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10)
+        const [st] = await db
+          .insert(serviceTypes)
+          .values({
+            name: `${PREFIX} reuse missed count service`,
+            countsTowardAbsenceStreak: true,
+            cadence: 'weekly',
+          })
+          .returning({ id: serviceTypes.id })
+        assert.ok(st)
+        localServiceTypeId = st.id
+        const [svc] = await db
+          .insert(services)
+          .values({
+            serviceTypeId: st.id,
+            serviceDate: dateOffset(-1),
+            rollClosedAt: new Date(),
+            title: `${PREFIX} reuse missed count closed`,
+          })
+          .returning({ id: services.id })
+        assert.ok(svc)
+        localServiceId = svc.id
+
+        const activePeople: string[] = []
+        for (let i = 0; i < 5; i++) {
+          const [row] = await db
+            .insert(members)
+            .values({
+              displayName: `${PREFIX} missed-reuse active ${i}`,
+              givenName: `Active${i}`,
+              membershipStage: 'regular',
+              status: 'active',
+              joinedAt: dateOffset(-3),
+              source: 'app',
+            })
+            .returning({ id: members.id })
+          assert.ok(row)
+          activePeople.push(row.id)
+          localMemberIds.push(row.id)
+        }
+        const [inactiveRow] = await db
+          .insert(members)
+          .values({
+            displayName: `${PREFIX} missed-reuse inactive`,
+            givenName: 'Inactive',
+            membershipStage: 'regular',
+            status: 'inactive',
+            joinedAt: dateOffset(-3),
+            source: 'app',
+          })
+          .returning({ id: members.id })
+        assert.ok(inactiveRow)
+        localMemberIds.push(inactiveRow.id)
+
+        // Inactive members always get missedCount = 0 even with a stale map entry,
+        // and omitting missedByMember preserves the direct fallback lookup.
+        await db.transaction(async (tx) => {
+          const inactiveFacts = await subjectFacts(
+            tx,
+            inactiveRow.id,
+            new Map([[inactiveRow.id, 5]]),
+          )
+          assert.equal(inactiveFacts?.missedCount, 0)
+          const firstActiveId = activePeople[0]
+          assert.ok(firstActiveId)
+          const directActiveFacts = await subjectFacts(tx, firstActiveId)
+          assert.ok(
+            typeof directActiveFacts?.missedCount === 'number' &&
+              directActiveFacts.missedCount >= 1,
+            `Expected active member fallback missedCount >= 1, got ${String(directActiveFacts?.missedCount)}`,
+          )
+        })
+
+        // 5 due member-scoped condition steps should run watchlistData only once (in rosterFacts).
+        const cond = action('condition')
+        cond.condition = { kind: 'predicate', field: 'missedCount', operator: 'gte', value: 1 }
+        const reuseGraph = singleGraph([cond])
+        const reuseEnd = reuseGraph.nodes.at(-1)
+        assert.ok(reuseEnd)
+        const reuseCondEdge = reuseGraph.edges.find((e) => e.source === cond.id)
+        assert.ok(reuseCondEdge)
+        reuseCondEdge.port = 'yes'
+        reuseGraph.edges.push({
+          id: crypto.randomUUID(),
+          source: cond.id,
+          target: reuseEnd.id,
+          port: 'no',
+        })
+        reuseGraph.trigger = {
+          kind: 'event',
+          event: 'member.created',
+          condition: {
+            kind: 'predicate',
+            field: 'member.displayName',
+            operator: 'contains',
+            value: PREFIX,
+          },
+        }
+        const reuseWfId = await publish(reuseGraph, 'reuse missed count')
+        localWorkflowIds.push(reuseWfId)
+        const reuseNow = new Date()
+        const reuseRunIds: string[] = []
+        for (const memberId of activePeople) {
+          const [run] = await db
+            .insert(automationRuns)
+            .values({
+              automationId: reuseWfId,
+              version: 1,
+              occurrenceKey: crypto.randomUUID(),
+              memberId,
+              facts: { 'member.id': memberId, 'member.displayName': `${PREFIX} missed-reuse` },
+            })
+            .returning()
+          assert.ok(run)
+          reuseRunIds.push(run.id)
+          await db.insert(automationNodeRuns).values({
+            runId: run.id,
+            nodeId: cond.id,
+            path: 'entry/next',
+            dueAt: new Date(reuseNow.getTime() - 1000),
+            initialFacts: run.facts,
+          })
+        }
+
+        const reuseQueries = mock.method(Client.prototype, 'query')
+        try {
+          const result = await runAutomations({ now: reuseNow, provider, allowTestSms: true })
+          assert.deepEqual(result, { checked: 5, advanced: 5, failures: 0 })
+          const statements = statementsFrom(reuseQueries)
+          const watchlistRuns = statements.filter((s) => s.includes('from "app_settings"')).length
+          assert.equal(
+            watchlistRuns,
+            1,
+            `Expected watchlistData once per tick across 5 due steps, saw ${watchlistRuns}`,
+          )
+        } finally {
+          reuseQueries.mock.restore()
+        }
+        const completedReuse = await db
+          .select()
+          .from(automationNodeRuns)
+          .where(
+            and(
+              inArray(automationNodeRuns.runId, reuseRunIds),
+              eq(automationNodeRuns.nodeId, cond.id),
+            ),
+          )
+        assert.equal(completedReuse.length, 5)
+        assert.ok(
+          completedReuse.every((n) => n.status === 'completed' && n.result === 'Follow yes.'),
+        )
+        await park(reuseWfId)
+
+        // Updating member.status in-batch invalidates missedByMember and recomputes once outside tx.
+        const reactivate = action('update_member')
+        reactivate.field = 'status'
+        reactivate.value = 'active'
+        const statusCond = action('condition')
+        statusCond.condition = {
+          kind: 'predicate',
+          field: 'missedCount',
+          operator: 'gte',
+          value: 1,
+        }
+        const statusGraph = singleGraph([reactivate, statusCond])
+        const statusEnd = statusGraph.nodes.at(-1)
+        assert.ok(statusEnd)
+        const statusCondEdge = statusGraph.edges.find((e) => e.source === statusCond.id)
+        assert.ok(statusCondEdge)
+        statusCondEdge.port = 'yes'
+        statusGraph.edges.push({
+          id: crypto.randomUUID(),
+          source: statusCond.id,
+          target: statusEnd.id,
+          port: 'no',
+        })
+        statusGraph.trigger = {
+          kind: 'event',
+          event: 'member.created',
+          condition: {
+            kind: 'predicate',
+            field: 'member.displayName',
+            operator: 'contains',
+            value: PREFIX,
+          },
+        }
+        const statusWfId = await publish(statusGraph, 'invalidate missed count on status update')
+        localWorkflowIds.push(statusWfId)
+        const now = new Date()
+        const [run1] = await db
+          .insert(automationRuns)
+          .values({
+            automationId: statusWfId,
+            version: 1,
+            occurrenceKey: crypto.randomUUID(),
+            memberId: inactiveRow.id,
+            facts: { 'member.id': inactiveRow.id, 'member.displayName': `${PREFIX} inactive` },
+          })
+          .returning()
+        const [run2] = await db
+          .insert(automationRuns)
+          .values({
+            automationId: statusWfId,
+            version: 1,
+            occurrenceKey: crypto.randomUUID(),
+            memberId: inactiveRow.id,
+            facts: { 'member.id': inactiveRow.id, 'member.displayName': `${PREFIX} inactive` },
+          })
+          .returning()
+        assert.ok(run1 && run2)
+        await db.insert(automationNodeRuns).values([
+          {
+            runId: run1.id,
+            nodeId: reactivate.id,
+            path: 'entry/next',
+            dueAt: new Date(now.getTime() - 2000),
+            initialFacts: run1.facts,
+          },
+          {
+            runId: run2.id,
+            nodeId: statusCond.id,
+            path: 'entry/next/next',
+            dueAt: new Date(now.getTime() - 1000),
+            initialFacts: run2.facts,
+          },
+        ])
+
+        const invalidationQueries = mock.method(Client.prototype, 'query')
+        try {
+          const result = await runAutomations({ now, provider, allowTestSms: true })
+          assert.deepEqual(result, { checked: 2, advanced: 2, failures: 0 })
+          const statements = statementsFrom(invalidationQueries)
+          const watchlistRuns = statements.filter((s) => s.includes('from "app_settings"')).length
+          assert.equal(
+            watchlistRuns,
+            2,
+            `Expected initial rosterFacts + 1 recompute after status update, saw ${watchlistRuns}`,
+          )
+        } finally {
+          invalidationQueries.mock.restore()
+        }
+        const statusCondNode = await nodeFor(run2.id, statusCond.id)
+        assert.equal(statusCondNode.status, 'completed')
+        assert.equal(statusCondNode.result, 'Follow yes.')
+        await park(statusWfId)
+      } finally {
+        if (localWorkflowIds.length) {
+          await db.delete(automations).where(inArray(automations.id, localWorkflowIds))
+        }
+        if (localMemberIds.length) {
+          await db
+            .delete(automationEvents)
+            .where(inArray(automationEvents.memberId, localMemberIds))
+          await db.delete(members).where(inArray(members.id, localMemberIds))
+        }
+        if (localServiceId) {
+          await db.execute(
+            sql`delete from automation_events where facts->>'service.id' = ${localServiceId}`,
+          )
+          await db.delete(services).where(eq(services.id, localServiceId))
+        }
+        if (localServiceTypeId) {
+          await db.delete(serviceTypes).where(eq(serviceTypes.id, localServiceTypeId))
+        }
+        if (previouslyActiveIds.length) {
+          await db
+            .update(automations)
+            .set({ status: 'active' })
+            .where(inArray(automations.id, previouslyActiveIds))
+        }
+      }
     },
   )
   process.stdout.write(
