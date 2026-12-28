@@ -61,6 +61,18 @@ function matches(
   return { ...result, flagged: result.score >= SUGGEST_MATCH_THRESHOLD }
 }
 
+// One edit in seven characters falls just below the fuzzy threshold.
+// One edit in eight is above it, including an insertion at either end.
+for (const [typed, existing, flagged] of [
+  ['Abigail', 'Abigall', false],
+  ['Abigail', 'Abigaill', true],
+  ['Abigaill', 'Abigail', true],
+  ['Abigaill', 'Abigaile', true],
+] as const) {
+  const result = matches({ displayName: typed }, member(existing))
+  expect(`fuzzy boundary: ${typed} / ${existing}`, result.flagged === flagged, String(result.score))
+}
+
 console.log('\nNames that must be flagged as possible duplicates\n')
 
 {

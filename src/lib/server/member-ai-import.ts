@@ -47,7 +47,11 @@ import { Output, generateText } from 'ai'
 import { eq, isNull } from 'drizzle-orm'
 import { db } from '@/db'
 import { groups, members } from '@/db/schema'
-import { SUGGEST_MATCH_THRESHOLD, scoreRegistrationMatch } from '@/lib/duplicate-match'
+import {
+  SUGGEST_MATCH_THRESHOLD,
+  prepareRegistration,
+  scorePreparedRegistrationMatch,
+} from '@/lib/duplicate-match'
 import {
   type DraftMatch,
   type DraftRow,
@@ -674,6 +678,9 @@ export function analyseRows(
   },
 ): DraftRow[] {
   const matchRoster = options.matchRoster !== false
+  const preparedRoster = matchRoster
+    ? roster.map((row) => ({ row, prepared: prepareRegistration(row) }))
+    : []
   const rows: DraftRow[] = people.map((person, index) => {
     const flags: RowFlag[] = []
 
@@ -726,11 +733,15 @@ export function analyseRows(
      * for two complete records and would stay quiet about precisely the
      * near-miss spellings a model reading handwriting produces.
      */
-    const typed = { displayName: person.name, phoneE164, gender: person.gender }
+    const typed = prepareRegistration({
+      displayName: person.name,
+      phoneE164,
+      gender: person.gender,
+    })
     const matches: DraftMatch[] = !matchRoster
       ? []
-      : roster
-          .map((row) => ({ row, ...scoreRegistrationMatch(typed, row) }))
+      : preparedRoster
+          .map(({ row, prepared }) => ({ row, ...scorePreparedRegistrationMatch(typed, prepared) }))
           .filter((m) => m.score >= SUGGEST_MATCH_THRESHOLD)
           .toSorted(
             (a, b) => b.score - a.score || a.row.displayName.localeCompare(b.row.displayName),
@@ -795,21 +806,14 @@ export function analyseRows(
    */
   if (!matchRoster) return rows
 
+  const preparedRows = rows.map(({ person, phoneE164 }) =>
+    prepareRegistration({ displayName: person.name, phoneE164, gender: person.gender }),
+  )
   for (let i = 0; i < rows.length; i++) {
     for (let j = i + 1; j < rows.length; j++) {
       const a = rows[i] as DraftRow
       const b = rows[j] as DraftRow
-      const { score } = scoreRegistrationMatch(
-        { displayName: a.person.name, phoneE164: a.phoneE164, gender: a.person.gender },
-        {
-          id: b.id,
-          displayName: b.person.name,
-          phoneE164: b.phoneE164,
-          gender: b.person.gender,
-          birthMonth: b.person.birthMonth,
-          residentialAddress: b.person.residentialAddress,
-        },
-      )
+      const { score } = scorePreparedRegistrationMatch(preparedRows[i]!, preparedRows[j]!)
       if (score >= SUGGEST_MATCH_THRESHOLD) {
         if (!a.flags.includes('duplicate-in-batch')) a.flags.push('duplicate-in-batch')
         if (!b.flags.includes('duplicate-in-batch')) b.flags.push('duplicate-in-batch')

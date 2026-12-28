@@ -171,32 +171,39 @@ export function nameMatchKey(raw: string | null | undefined): string {
   return [...new Set(tokens)].toSorted().join(' ')
 }
 
-/** Jaro-Winkler-ish cheap similarity on the sorted key, 0..1. */
+/** Levenshtein similarity on the sorted key, 0..1. */
 export function nameSimilarity(a: string, b: string): number {
-  const x = nameMatchKey(a)
-  const y = nameMatchKey(b)
+  return nameKeySimilarity(nameMatchKey(a), nameMatchKey(b))
+}
+
+/** Compare precomputed keys. Scores at or below the cutoff may return zero. */
+export function nameKeySimilarity(x: string, y: string, cutoff = 0): number {
   if (!x || !y) return 0
   if (x === y) return 1
 
   const longer = x.length >= y.length ? x : y
   const shorter = x.length >= y.length ? y : x
-  if (longer.length === 0) return 1
+  // Even a perfect match of the shorter key needs this many insertions.
+  if (1 - (longer.length - shorter.length) / longer.length <= cutoff) return 0
 
   // Levenshtein distance, single-row DP.
-  let prev = Array.from({ length: shorter.length + 1 }, (_, i) => i)
+  const row = Array.from({ length: shorter.length + 1 }, (_, i) => i)
   for (let i = 1; i <= longer.length; i++) {
-    const curr = [i]
+    let diagonal = i - 1
+    let minimum = i
+    row[0] = i
     for (let j = 1; j <= shorter.length; j++) {
       const cost = longer[i - 1] === shorter[j - 1] ? 0 : 1
-      curr[j] = Math.min(
-        (curr[j - 1] as number) + 1,
-        (prev[j] as number) + 1,
-        (prev[j - 1] as number) + cost,
-      )
+      const above = row[j] as number
+      const distance = Math.min((row[j - 1] as number) + 1, above + 1, diagonal + cost)
+      row[j] = distance
+      diagonal = above
+      minimum = Math.min(minimum, distance)
     }
-    prev = curr
+    // No later row can have a smaller minimum edit distance.
+    if (1 - minimum / longer.length <= cutoff) return 0
   }
 
-  const distance = prev[shorter.length] as number
+  const distance = row[shorter.length] as number
   return 1 - distance / longer.length
 }

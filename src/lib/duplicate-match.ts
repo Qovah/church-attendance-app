@@ -20,7 +20,7 @@
  * Keeping them separate is the point. Loosening the importer to match the form
  * would re-raise hundreds of settled pairs the next time a sheet is imported.
  */
-import { nameMatchKey, nameSimilarity } from '@/lib/names'
+import { nameKeySimilarity, nameMatchKey, nameSimilarity } from '@/lib/names'
 
 /** The shape duplicate scoring needs. Both new and existing members fit it. */
 export type MatchCandidate = {
@@ -285,10 +285,12 @@ export function findDuplicatePairs(
 /* Live registration matching                                          */
 /* ------------------------------------------------------------------ */
 
-/** Distinct name tokens, honorifics and suffixes already stripped. */
-function tokensOf(name: string): string[] {
-  const key = nameMatchKey(name)
-  return key ? key.split(' ') : []
+type Registration = Pick<MatchCandidate, 'displayName' | 'phoneE164' | 'gender'>
+
+/** Prepare each roster entry and each incoming row once per batch. */
+export function prepareRegistration({ displayName, phoneE164, gender }: Registration) {
+  const key = nameMatchKey(displayName)
+  return { displayName, phoneE164, gender, key, tokens: key ? key.split(' ') : [] }
 }
 
 /**
@@ -304,14 +306,11 @@ function tokensOf(name: string): string[] {
  * roster would be a match for every "Kojo <anything>", which on a roster full
  * of Akan day-names means the warning fires constantly and stops being read.
  */
-function isSubsetName(a: string, b: string): boolean {
-  const ta = tokensOf(a)
-  const tb = tokensOf(b)
+function isSubsetName(ta: string[], tb: string[]): boolean {
   if (ta.length < 2 || tb.length < 2) return false
   const [shorter, longer] = ta.length <= tb.length ? [ta, tb] : [tb, ta]
   if (shorter.length === longer.length) return false
-  const set = new Set(longer)
-  return shorter.every((t) => set.has(t))
+  return shorter.every((t) => longer.includes(t))
 }
 
 /**
@@ -337,9 +336,13 @@ export const SUGGEST_MATCH_THRESHOLD = 0.25
  * anything. It still *reports* a contradiction in `reasons`, so a registrar
  * reading the suggestion can dismiss it on sight.
  */
-export function scoreRegistrationMatch(
-  typed: { displayName: string; phoneE164: string | null; gender: string | null },
-  existing: MatchCandidate,
+export function scoreRegistrationMatch(typed: Registration, existing: MatchCandidate): MatchScore {
+  return scorePreparedRegistrationMatch(prepareRegistration(typed), prepareRegistration(existing))
+}
+
+export function scorePreparedRegistrationMatch(
+  typed: ReturnType<typeof prepareRegistration>,
+  existing: ReturnType<typeof prepareRegistration>,
 ): MatchScore {
   let score = 0
   const reasons: string[] = []
@@ -349,17 +352,14 @@ export function scoreRegistrationMatch(
     reasons.push('same phone number')
   }
 
-  const typedKey = nameMatchKey(typed.displayName)
-  const existingKey = nameMatchKey(existing.displayName)
-
-  if (typedKey && typedKey === existingKey) {
+  if (typed.key && typed.key === existing.key) {
     score += 0.4
     reasons.push(
       typed.displayName.trim().toLowerCase() === existing.displayName.trim().toLowerCase()
         ? 'same name'
         : 'same names, different order',
     )
-  } else if (isSubsetName(typed.displayName, existing.displayName)) {
+  } else if (isSubsetName(typed.tokens, existing.tokens)) {
     /*
      * Deliberately below an exact key match: a contained name is a weaker
      * signal than the same tokens reordered, and it should sort below it.
@@ -367,8 +367,9 @@ export function scoreRegistrationMatch(
     score += 0.3
     reasons.push('one name is part of the other')
   } else {
-    const similarity = nameSimilarity(typed.displayName, existing.displayName)
-    if (similarity > 0.86) {
+    const cutoff = 0.86
+    const similarity = nameKeySimilarity(typed.key, existing.key, cutoff)
+    if (similarity > cutoff) {
       score += 0.25 + (0.1 * (similarity - 0.86)) / 0.14
       reasons.push(`names ${(similarity * 100).toFixed(0)}% alike`)
     }
